@@ -34,7 +34,7 @@ func (c *castHost) Stream(ctx context.Context, endpoint, agentToken string, req 
 func TestExportShowsTheTokenOnce(t *testing.T) {
 	ip := "203.0.113.210:9"
 	h, fake, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-cli", "https://demo.microvm.ondigitalocean.com", "running", ""); err != nil {
@@ -150,7 +150,7 @@ func TestHistoryParity(t *testing.T) {
 	}
 	guest := httptest.NewServer(sup)
 	t.Cleanup(guest.Close)
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-cli", guest.URL, "running", ""); err != nil {
@@ -235,7 +235,7 @@ func TestWebTurnsStayOnTheDMThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	app := httptest.NewServer(h.srv.Handler())
@@ -308,7 +308,7 @@ func TestRevokeReportsAPushFailure(t *testing.T) {
 	ip := "203.0.113.214:9"
 	h, fake, agent := machineUser(t, ip)
 	h.srv.SetHost(&failPush{Fake: fake}, "example.invalid/castbot-runtime:s06", "https://castbot.example")
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-cli", "https://demo.microvm.ondigitalocean.com", "running", ""); err != nil {
@@ -367,7 +367,7 @@ func TestCLIUseUpdatesLastUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	app := httptest.NewServer(h.srv.Handler())
@@ -396,7 +396,7 @@ func TestCLIUseUpdatesLastUsed(t *testing.T) {
 func TestApplyPendingRechecksStatus(t *testing.T) {
 	ip := "203.0.113.213:9"
 	h, fake, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-pause", "https://vm.example", "running", ""); err != nil {

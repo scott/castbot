@@ -284,7 +284,7 @@ func TestSpecialistWakeAndCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(ctx, user.ID, specs[0].ID, host.MachineName(specs[0].ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(ctx, user.ID, specs[0].ID, host.MachineName(specs[0].Name, specs[0].ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(ctx, user.ID, specs[0].ID, "vm-ada", "https://vm.example", "paused", ""); err != nil {

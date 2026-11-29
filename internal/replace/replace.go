@@ -375,7 +375,7 @@ func (r *runner) create() error {
 	if idle <= 0 {
 		idle = host.DefaultIdle
 	}
-	name := machineName(r.opt.AgentID)
+	name := machineReplaceName(r.agent.Name, r.opt.AgentID)
 	created, err := r.h.Create(r.ctx, host.CreateSpec{
 		Name: name, AgentID: r.opt.AgentID, Image: r.opt.Image,
 		Region: host.DefaultRegion, CPU: host.DefaultCPU, MemoryMiB: host.DefaultMemoryMiB,
@@ -954,10 +954,10 @@ func oneName(name string) bool {
 	return true
 }
 
-func machineName(agentID string) string {
+func machineReplaceName(agentName, agentID string) string {
 	var b [2]byte
 	_, _ = rand.Read(b[:])
-	return "castbot-" + strings.ToLower(agentID) + "-r" + hex.EncodeToString(b[:])
+	return host.MachineName(agentName, agentID) + "-r" + hex.EncodeToString(b[:])
 }
 
 // Recover rolls back a replace that stopped before the switch, and finishes

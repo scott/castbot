@@ -155,7 +155,7 @@ func s07ShotAgent(t *testing.T, theme, kind string) (*harness, store.Agent) {
 			DataEvent: true,
 		}}
 	}
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-shot", "https://vm.example", state, ""); err != nil {

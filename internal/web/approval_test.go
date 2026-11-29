@@ -335,7 +335,7 @@ func TestPausedMachineWakesBeforeApproval(t *testing.T) {
 	ap := waitPending(t, h, user.ID)
 	fake := host.NewFake()
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:s07b", "https://castbot.example")
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07b"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07b"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-paused", "https://vm.example", "paused", ""); err != nil {
@@ -866,7 +866,7 @@ func TestExpiryDoesNotWakePausedMachine(t *testing.T) {
 	ap := waitPending(t, h, user.ID)
 	fake := host.NewFake()
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:s07b", "https://castbot.example")
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07b"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07b"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-paused", "https://vm.example", "paused", ""); err != nil {

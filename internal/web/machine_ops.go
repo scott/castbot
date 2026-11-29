@@ -183,7 +183,7 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 	started := time.Now()
 	cpu, mem := sizePair(agent.Size)
 	created, err := h.Create(ctx, host.CreateSpec{
-		Name: host.MachineName(agent.ID), AgentID: agent.ID, Image: image,
+		Name: host.MachineName(agent.Name, agent.ID), AgentID: agent.ID, Image: image,
 		Region: host.DefaultRegion, CPU: cpu, MemoryMiB: mem,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: publicURL, Bootstrap: boot,

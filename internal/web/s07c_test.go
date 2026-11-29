@@ -540,7 +540,7 @@ func seedClaim(t *testing.T, h *harness, user store.User, agent store.Agent, req
 
 func readyMachine(t *testing.T, h *harness, fake *host.Fake, agent store.Agent, microID, state string) string {
 	t.Helper()
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, microID, "https://vm.example", state, ""); err != nil {
@@ -557,7 +557,7 @@ func readyMachine(t *testing.T, h *harness, fake *host.Fake, agent store.Agent, 
 	if err := h.st.SaveVMToken(context.Background(), agent.ID, token); err != nil {
 		t.Fatal(err)
 	}
-	fake.Machines[microID] = host.Machine{ID: microID, Name: host.MachineName(agent.ID), State: state, Endpoint: "https://vm.example"}
+	fake.Machines[microID] = host.Machine{ID: microID, Name: host.MachineName(agent.Name, agent.ID), State: state, Endpoint: "https://vm.example"}
 	return token
 }
 

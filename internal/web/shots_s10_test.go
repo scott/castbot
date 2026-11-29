@@ -187,7 +187,11 @@ func s10Shot(t *testing.T, theme, kind string, width int) (*harness, string, str
 
 func s10Machine(t *testing.T, h *harness, fake *host.Fake, userID, agentID, state string) {
 	t.Helper()
-	if _, err := h.st.BeginVM(context.Background(), userID, agentID, host.MachineName(agentID), "example.invalid/castbot-runtime:s10"); err != nil {
+	agent, err := h.st.GetAgent(context.Background(), userID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.BeginVM(context.Background(), userID, agentID, host.MachineName(agent.Name, agentID), "example.invalid/castbot-runtime:s10"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), userID, agentID, "vm-shot", "https://vm.example", state, ""); err != nil {

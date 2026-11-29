@@ -761,9 +761,13 @@ func waitBusy(t *testing.T, h *harness, userID, agentID string) {
 
 func pauseMachine(t *testing.T, h *harness, userID, agentID, state string) *host.Fake {
 	t.Helper()
+	agent, err := h.st.GetAgent(context.Background(), userID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fake := host.NewFake()
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:s09", "https://castbot.example")
-	if _, err := h.st.BeginVM(context.Background(), userID, agentID, host.MachineName(agentID), "example.invalid/castbot-runtime:s09"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), userID, agentID, host.MachineName(agent.Name, agentID), "example.invalid/castbot-runtime:s09"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), userID, agentID, "vm-shot", "https://vm.example", state, ""); err != nil {

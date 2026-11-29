@@ -42,7 +42,7 @@ func TestSweepCopiedDatabaseKeepsUnknownAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
+	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReleaseVM(ctx, user.ID, agent.ID); err != nil {
@@ -126,13 +126,13 @@ func TestSweepSkipsAnAgentThatStillHasALiveRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
+	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReleaseVM(ctx, user.ID, agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
+	if _, err := st.BeginVM(ctx, user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.FinishVM(ctx, user.ID, agent.ID, "vm-live", "https://vm.example", "running", ""); err != nil {

@@ -582,7 +582,7 @@ func fileMachineFor(t *testing.T, h *harness, user store.User, agent store.Agent
 	if user.ID == "" {
 		user.ID = agent.UserID
 	}
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s10"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s10"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-files", "https://vm.example", state, ""); err != nil {

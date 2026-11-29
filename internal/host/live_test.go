@@ -92,7 +92,7 @@ func TestLiveTiming(t *testing.T) {
 
 	agentID := "s04" + strings.ToLower(time.Now().UTC().Format("150405"))
 	spec := CreateSpec{
-		Name: MachineName(agentID), AgentID: agentID, Image: image,
+		Name: MachineName("live", agentID), AgentID: agentID, Image: image,
 		Region: DefaultRegion, CPU: DefaultCPU, MemoryMiB: DefaultMemoryMiB,
 		Idle: DefaultIdle, HTTPPort: DefaultHTTPPort, ControlURL: publicURL,
 		Bootstrap: "cbt_live_bootstrap_not_logged",
@@ -120,7 +120,7 @@ func TestLiveTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := client.WaitUnlisted(waitCtx, func(got Machine) bool {
-		return got.Name == spec.Name || (hasTag(got, "castbot-live") && strings.Contains(got.Name, agentID))
+		return got.Name == spec.Name || (hasTag(got, "castbot-live") && strings.HasSuffix(got.Name, machineNameSuffix(agentID)))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestLiveTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, got := range after {
-		if got.Name == spec.Name || (hasTag(got, "castbot-live") && strings.Contains(got.Name, agentID)) {
+		if got.Name == spec.Name || (hasTag(got, "castbot-live") && strings.HasSuffix(got.Name, machineNameSuffix(agentID))) {
 			t.Fatalf("machine still listed %s", got.ID)
 		}
 	}
