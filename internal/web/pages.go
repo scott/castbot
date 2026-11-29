@@ -206,13 +206,13 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			for _, row := range rows {
 				cards = append(cards, s.presentApproval(row, user, from(r).CSRF))
 			}
-			p.Messages = weaveCards(p.Messages, cards, live)
+			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, cards, live))
 		}
 		if len(p.Lives) == 0 {
 			secrets := s.secretCardViews(r.Context(), user, agent.ID, from(r).CSRF)
 			connects := s.connectCardViews(r.Context(), user, agent.ID, from(r).CSRF)
 			deletes := s.secretDeleteViews(r.Context(), user, agent.ID, from(r).CSRF)
-			p.Messages = weaveCards(p.Messages, append(append(connects, deletes...), secrets...), map[string]bool{})
+			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, append(append(connects, deletes...), secrets...), map[string]bool{}))
 		}
 	}
 	panelAsk := requestedPanel(r)
@@ -901,6 +901,42 @@ func weaveCards(msgs []msgView, cards []cardView, live map[string]bool) []msgVie
 		out = append(out, msgView{HasCard: true, Card: card, At: card.At})
 	}
 	out = append(out, msgs[i:]...)
+	return out
+}
+
+func foldableApproval(m msgView) bool {
+	return m.HasCard && !m.Card.Secret && m.Card.Fold != "" && !m.Card.Pending
+}
+
+// groupFoldedApprovals merges consecutive settled approval cards in chat into
+// one accordion that shows N approvals until expanded.
+func groupFoldedApprovals(msgs []msgView) []msgView {
+	if len(msgs) == 0 {
+		return msgs
+	}
+	var out []msgView
+	i := 0
+	for i < len(msgs) {
+		if !foldableApproval(msgs[i]) {
+			out = append(out, msgs[i])
+			i++
+			continue
+		}
+		start := i
+		for i < len(msgs) && foldableApproval(msgs[i]) {
+			i++
+		}
+		run := msgs[start:i]
+		if len(run) < 2 {
+			out = append(out, run...)
+			continue
+		}
+		group := msgView{HasCardGroup: true, At: run[0].At, ShowDay: run[0].ShowDay}
+		for _, m := range run {
+			group.CardGroup = append(group.CardGroup, m.Card)
+		}
+		out = append(out, group)
+	}
 	return out
 }
 
