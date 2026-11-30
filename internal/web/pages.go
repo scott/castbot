@@ -206,13 +206,13 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			for _, row := range rows {
 				cards = append(cards, s.presentApproval(row, user, from(r).CSRF))
 			}
-			p.Messages = weaveCards(p.Messages, cards, live)
+			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, cards, live))
 		}
 		if len(p.Lives) == 0 {
 			secrets := s.secretCardViews(r.Context(), user, agent.ID, from(r).CSRF)
 			connects := s.connectCardViews(r.Context(), user, agent.ID, from(r).CSRF)
 			deletes := s.secretDeleteViews(r.Context(), user, agent.ID, from(r).CSRF)
-			p.Messages = weaveCards(p.Messages, append(append(connects, deletes...), secrets...), map[string]bool{})
+			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, append(append(connects, deletes...), secrets...), map[string]bool{}))
 		}
 	}
 	panelAsk := requestedPanel(r)
@@ -901,6 +901,74 @@ func weaveCards(msgs []msgView, cards []cardView, live map[string]bool) []msgVie
 		out = append(out, msgView{HasCard: true, Card: card, At: card.At})
 	}
 	out = append(out, msgs[i:]...)
+	return out
+}
+
+func foldableApproval(m msgView) bool {
+	return m.HasCard && !m.Card.Secret && m.Card.Fold != "" && !m.Card.Pending
+}
+
+// approvalGap is filler that can sit between settled approval cards and still
+// allow them to collapse, such as a short agent note between tool approvals.
+func approvalGap(m msgView) bool {
+	if m.Hide || m.Sys || m.Prompt || m.Marker {
+		return true
+	}
+	return m.Author == "agent"
+}
+
+// groupFoldedApprovals merges consecutive settled approval cards in chat into
+// one accordion that shows N approvals until expanded.
+func groupFoldedApprovals(msgs []msgView) []msgView {
+	if len(msgs) == 0 {
+		return msgs
+	}
+	var out []msgView
+	i := 0
+	for i < len(msgs) {
+		if !foldableApproval(msgs[i]) {
+			out = append(out, msgs[i])
+			i++
+			continue
+		}
+		j := i
+		var cards []cardView
+		var trailing []msgView
+		showDay := msgs[i].ShowDay
+		at := msgs[i].At
+		for j < len(msgs) {
+			if foldableApproval(msgs[j]) {
+				cards = append(cards, msgs[j].Card)
+				j++
+				continue
+			}
+			if len(cards) > 0 && approvalGap(msgs[j]) {
+				k := j + 1
+				for k < len(msgs) && approvalGap(msgs[k]) {
+					k++
+				}
+				if k < len(msgs) && foldableApproval(msgs[k]) {
+					j++
+					continue
+				}
+				trailing = append(trailing, msgs[j])
+				j++
+				continue
+			}
+			break
+		}
+		if len(cards) < 2 {
+			if len(cards) == 1 {
+				out = append(out, msgView{HasCard: true, Card: cards[0], ShowDay: showDay, At: at})
+			}
+			out = append(out, trailing...)
+			i = j
+			continue
+		}
+		out = append(out, msgView{HasCardGroup: true, CardGroup: cards, ShowDay: showDay, At: at})
+		out = append(out, trailing...)
+		i = j
+	}
 	return out
 }
 

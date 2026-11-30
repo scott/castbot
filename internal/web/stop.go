@@ -227,7 +227,7 @@ func (s *Server) stoppedTurnHTML(ctx context.Context, user store.User, row store
 		for _, item := range rows {
 			cards = append(cards, s.presentApproval(item, user, csrf))
 		}
-		views = weaveCards(views, cards, nil)
+		views = groupFoldedApprovals(weaveCards(views, cards, nil))
 	}
 	if rows, err := s.store.ListConnectApprovals(ctx, user.ID, row.AgentID, s.store.Now().Add(-2*time.Hour)); err == nil {
 		var cards []cardView
@@ -237,7 +237,7 @@ func (s *Server) stoppedTurnHTML(ctx context.Context, user store.User, row store
 			}
 			cards = append(cards, s.presentConnect(user, item, csrf))
 		}
-		views = weaveCards(views, cards, nil)
+		views = groupFoldedApprovals(weaveCards(views, cards, nil))
 	}
 	body, err := execTemplate("messages", page{Messages: views})
 	if err != nil {

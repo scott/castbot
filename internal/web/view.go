@@ -64,6 +64,8 @@ type msgView struct {
 	ShowDay                                                     bool
 	HasCard                                                     bool
 	Card                                                        cardView
+	HasCardGroup                                                bool
+	CardGroup                                                   []cardView
 	Prompt, Marker, Hide, Waiting, Sys, Pre                     bool
 	Wait                                                        string
 	Href, Pill, PillClass, Sub                                  string

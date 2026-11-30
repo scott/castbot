@@ -716,6 +716,17 @@ textarea.ta { width: 100%; min-height: 92px; border-radius: 10px; border: 1px so
 .appr.appr-fold[open] > summary .chev { transform: rotate(90deg); }
 .appr.appr-fold .ico { width: 28px; height: 28px; }
 .appr.appr-fold .appr-more { display: grid; gap: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--line); }
+.appr.appr-stack { padding: 0; gap: 0; border-color: var(--line); background: var(--surf); }
+.appr.appr-stack > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; list-style: none; cursor: pointer; min-width: 0; }
+.appr.appr-stack > summary::-webkit-details-marker { display: none; }
+.appr.appr-stack > summary::marker { content: ""; }
+.appr.appr-stack > summary:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.appr.appr-stack > summary .st { font-weight: 700; flex: none; }
+.appr.appr-stack > summary .chev { margin-left: auto; flex: none; color: var(--tx3); }
+.appr.appr-stack[open] > summary .chev { transform: rotate(90deg); }
+.appr.appr-stack .ico { width: 28px; height: 28px; background: var(--raise); color: var(--tx2); }
+.appr.appr-stack .appr-stack-more { display: grid; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+.appr.appr-stack .appr-fold { border: 1px solid var(--line); border-radius: var(--rad); }
 .appr-filter { margin: 2px 0 10px; }
 #approval-earlier { display: grid; gap: 14px; }
 .appr-day { display: grid; gap: 8px; }
