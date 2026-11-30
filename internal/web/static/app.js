@@ -361,34 +361,19 @@ function restoreDraft() {
   }
 }
 
-function threadKey() {
-  var form = document.getElementById("composer");
-  if (!form) {
-    return "";
-  }
-  var thread = form.querySelector('input[name="thread"]');
-  return "scroll:" + (form.getAttribute("data-agent-id") || "") + ":" + (thread ? thread.value : "");
+function scrollBox() {
+  return document.querySelector(".ch-body");
 }
 
-function saveScroll() {
-  var box = document.getElementById("msgs");
-  var key = threadKey();
-  if (!box || !key) {
+function scrollChatBottom() {
+  var box = scrollBox();
+  if (!box) {
     return;
   }
-  sessionSet(key, String(box.scrollTop));
-}
-
-function restoreScroll() {
-  var box = document.getElementById("msgs");
-  var key = threadKey();
-  if (!box || !key) {
-    return;
-  }
-  var saved = sessionGet(key);
-  if (saved) {
-    box.scrollTop = Number(saved);
-  }
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(function () {
+    box.scrollTop = box.scrollHeight;
+  });
 }
 
 function onGroupChat() {
@@ -812,7 +797,6 @@ function switchChat(url, fromPop) {
   }
   window.__castbotSwitch = { url: clean, push: !fromPop };
   saveDraft();
-  saveScroll();
   if (!window.htmx || !document.getElementById("stage")) {
     location.assign(url);
     return;
@@ -863,14 +847,10 @@ function settleSwitchedChat() {
   bindGroupSetup(panel);
   filterApprovals();
   restoreDraft();
-  restoreScroll();
+  scrollChatBottom();
   var form = document.getElementById("composer");
   if (form && form.getAttribute("data-agent-id")) {
     sessionSet("castbot.lastAgent", form.getAttribute("data-agent-id"));
-  }
-  var box = document.querySelector(".ch-body");
-  if (box && !sessionGet(threadKey())) {
-    box.scrollTop = box.scrollHeight;
   }
   rememberView();
 }
@@ -1208,11 +1188,6 @@ document.addEventListener("click", function (ev) {
   filterApprovals();
 });
 
-document.addEventListener("scroll", function (ev) {
-  if (ev.target && ev.target.id === "msgs") {
-    saveScroll();
-  }
-}, true);
 
 document.addEventListener("click", function (ev) {
   var opener = ev.target.closest && ev.target.closest("[data-open-panel], [data-panel-toggle], [data-panel-tab]");
@@ -1253,7 +1228,7 @@ document.addEventListener("DOMContentLoaded", function () {
   openDefaultPanel();
   rememberView();
   restoreDraft();
-  restoreScroll();
+  scrollChatBottom();
   var form = document.getElementById("composer");
   if (form && form.getAttribute("data-agent-id")) {
     sessionSet("castbot.lastAgent", form.getAttribute("data-agent-id"));
