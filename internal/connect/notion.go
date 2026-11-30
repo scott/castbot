@@ -21,13 +21,20 @@ func init() {
 func notionEntry() Entry {
 	return Entry{
 		ID: Notion, Title: "Notion", SecretName: SecretNameNotion,
-		Detail:     "Integration token for pages shared with it. Stored in your vault.",
+		Detail:     "Connect Notion for pages shared with the integration. Stored in your vault.",
 		TokenLabel: "Integration token",
 		Hosts:      []string{"api.notion.com"},
 		APIHost:    "api.notion.com",
 		Auth:       AuthBearer,
 		Aliases:    []string{"NOTION_API_KEY", "NOTION_TOKEN", "NOTION_INTEGRATION_TOKEN"},
 		Tools:      notionTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL:   "https://api.notion.com/v1/oauth/authorize",
+			TokenURL:       "https://api.notion.com/v1/oauth/token",
+			Auth:           "basic",
+			ExtraAuthorize: map[string]string{"owner": "user"},
+			OmitScope:      true,
+		},
 	}
 }
 

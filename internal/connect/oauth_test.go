@@ -36,7 +36,9 @@ func testOAuthEntry(spec *OAuthSpec) Entry {
 }
 
 func TestCatalogOAuth(t *testing.T) {
-	wired := map[string]bool{Slack: true}
+	wired := map[string]bool{
+		Slack: true, Notion: true,
+	}
 	for _, id := range []string{"telegram", "web", "stripe"} {
 		entry, ok := Lookup(id)
 		if !ok || entry.OAuth != nil {

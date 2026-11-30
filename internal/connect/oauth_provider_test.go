@@ -47,7 +47,12 @@ func authorizeParts(t *testing.T, spec *OAuthSpec) (string, string, url.Values) 
 
 func exchangeGrant(t *testing.T, spec *OAuthSpec, status int, response string) (grantCapture, OAuthToken) {
 	t.Helper()
-	cap, copy := serveGrant(t, spec, status, response)
+	return exchangeGrantAt(t, spec, "/token", status, response)
+}
+
+func exchangeGrantAt(t *testing.T, spec *OAuthSpec, path string, status int, response string) (grantCapture, OAuthToken) {
+	t.Helper()
+	cap, copy := serveGrant(t, spec, path, status, response)
 	tok, err := Exchange(context.Background(), copy, oauthClientID, oauthClientSecret, "code-test", oauthRedirect, oauthVerifier)
 	if err != nil {
 		t.Fatal("exchange")
@@ -57,7 +62,7 @@ func exchangeGrant(t *testing.T, spec *OAuthSpec, status int, response string) (
 
 func refreshGrant(t *testing.T, spec *OAuthSpec, status int, response string, previous OAuthToken) (grantCapture, OAuthToken) {
 	t.Helper()
-	cap, copy := serveGrant(t, spec, status, response)
+	cap, copy := serveGrant(t, spec, "/token", status, response)
 	tok, err := Refresh(context.Background(), copy, oauthClientID, oauthClientSecret, previous)
 	if err != nil {
 		t.Fatal("refresh")
@@ -65,7 +70,7 @@ func refreshGrant(t *testing.T, spec *OAuthSpec, status int, response string, pr
 	return *cap, tok
 }
 
-func serveGrant(t *testing.T, spec *OAuthSpec, status int, response string) (*grantCapture, *OAuthSpec) {
+func serveGrant(t *testing.T, spec *OAuthSpec, path string, status int, response string) (*grantCapture, *OAuthSpec) {
 	t.Helper()
 	cap := &grantCapture{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +94,7 @@ func serveGrant(t *testing.T, spec *OAuthSpec, status int, response string) (*gr
 	}))
 	t.Cleanup(ts.Close)
 	copy := *spec
-	copy.TokenURL = ts.URL + "/token"
+	copy.TokenURL = ts.URL + path
 	return cap, &copy
 }
 
