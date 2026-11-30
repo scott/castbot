@@ -7,7 +7,7 @@ func init() {
 func digitalOceanEntry() Entry {
 	return Entry{
 		ID: DigitalOcean, Title: "DigitalOcean", SecretName: SecretNameDigitalOcean,
-		Detail:     "API token. Calls use the MCP server only. You choose what it can access. Stored in your vault.",
+		Detail:     "Connect DigitalOcean. You choose what it can access. Calls use the MCP server only. Stored in your vault.",
 		TokenLabel: "DigitalOcean token",
 		// The MCP host is the tool path. The API host stays for doctl HTTP.
 		Hosts:     []string{"mcp.digitalocean.com", "api.digitalocean.com"},
@@ -17,6 +17,13 @@ func digitalOceanEntry() Entry {
 		Aliases:   []string{"DIGITALOCEAN_API_TOKEN", "DIGITALOCEAN_TOKEN", "DIGITALOCEAN_ACCESS_TOKEN"},
 		Tools:     digitalOceanTools,
 		Retired:   retiredDigitalOceanTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://cloud.digitalocean.com/v1/oauth/authorize",
+			TokenURL:     "https://cloud.digitalocean.com/v1/oauth/token",
+			Auth:         "body",
+			PKCE:         true,
+			OmitScope:    true,
+		},
 	}
 }
 
