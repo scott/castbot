@@ -1,6 +1,8 @@
 # Linear
 
-Issues and comments for the work queue. The personal API key stays in the vault under `LINEAR_CONNECTION`. The agent never sees it. GitHub issues stay on the GitHub connection.
+Issues and comments for the work queue. The token stays in the vault under `LINEAR_CONNECTION`. The agent never sees it. GitHub issues stay on the GitHub connection.
+
+When `CASTBOT_OAUTH_LINEAR_CLIENT_ID`, `CASTBOT_OAUTH_LINEAR_CLIENT_SECRET`, and `CASTBOT_PUBLIC_URL` are set, Settings shows Connect. The authorize URL requests `read` and `write` only. A pasted API key keeps working until the owner connects again. Leave the client pair empty to keep the paste field.
 
 Every call is a POST to `api.linear.app` with a fixed document. The tool arguments fill the variables. The agent does not send the document.
 

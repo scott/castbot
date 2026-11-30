@@ -32,13 +32,20 @@ func init() {
 func linearEntry() Entry {
 	return Entry{
 		ID: Linear, Title: "Linear", SecretName: SecretNameLinear,
-		Detail:     "Personal API key for issues and comments. Stored in your vault.",
+		Detail:     "Connect Linear for issues and comments. Stored in your vault.",
 		TokenLabel: "API key",
 		Hosts:      []string{"api.linear.app"},
 		APIHost:    "api.linear.app",
 		Auth:       AuthBearer,
 		Aliases:    []string{"LINEAR_API_KEY", "LINEAR_TOKEN"},
 		Tools:      linearTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://linear.app/oauth/authorize",
+			TokenURL:     "https://api.linear.app/oauth/token",
+			Scopes:       []string{"read", "write"},
+			Auth:         "body",
+			PKCE:         true,
+		},
 	}
 }
 
