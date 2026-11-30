@@ -512,7 +512,11 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		out, err = connect.HandleRPC(connect.WithVault(r.Context(), secret, extra), server, msg, true, func(ctx context.Context, call connect.Call) (connect.Result, error) {
+		ctx := connect.WithVault(r.Context(), secret, extra)
+		if connect.OAuthVault(rawVault) {
+			ctx = connect.WithOAuthGrant(ctx)
+		}
+		out, err = connect.HandleRPC(ctx, server, msg, true, func(ctx context.Context, call connect.Call) (connect.Result, error) {
 			return connect.Do(ctx, secret, call, s.dial())
 		})
 		if err != nil && !connect.IsRequest(err) {

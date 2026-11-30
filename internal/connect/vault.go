@@ -130,6 +130,26 @@ func VaultSecret(value string) string {
 	return secret
 }
 
+type oauthGrantKey struct{}
+
+// WithOAuthGrant marks the vault value as an authorization code grant.
+// The access token is still attached with WithVault.
+func WithOAuthGrant(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, oauthGrantKey{}, true)
+}
+
+// OAuthGrant reports the mark set by WithOAuthGrant.
+func OAuthGrant(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(oauthGrantKey{}).(bool)
+	return on
+}
+
 // WithVault attaches the secret and the extra field for a tool builder.
 func WithVault(ctx context.Context, secret, extra string) context.Context {
 	if ctx == nil {
