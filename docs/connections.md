@@ -14,7 +14,7 @@ The catalog ships the connections in the table. Each connection is one catalog e
 | DigitalOcean | `DIGITALOCEAN_CONNECTION` | `mcp.digitalocean.com`, `api.digitalocean.com` |
 | Web | `WEB_CONNECTION` | `api.search.brave.com` |
 | Linear | `LINEAR_CONNECTION` | `api.linear.app` |
-| Google | `GOOGLE_CONNECTION` | `imap.gmail.com`, `smtp.gmail.com`, `apidata.googleusercontent.com` |
+| Google | `GOOGLE_CONNECTION` | `imap.gmail.com`, `smtp.gmail.com`, `apidata.googleusercontent.com`, `gmail.googleapis.com`, `www.googleapis.com` |
 | Slack | `SLACK_CONNECTION` | `slack.com` |
 | Notion | `NOTION_CONNECTION` | `api.notion.com` |
 | Telegram | `TELEGRAM_CONNECTION` | `api.telegram.org` |

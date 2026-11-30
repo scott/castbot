@@ -248,6 +248,9 @@ func googleBanned(line string) bool {
 }
 
 func googleListMessages(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPIListMessages(ctx, args)
+	}
 	limit, err := googleLimit(args, "limit", 10, 20)
 	if err != nil {
 		return nil, err
@@ -278,6 +281,9 @@ func googleListMessages(ctx context.Context, args map[string]any) ([]byte, error
 }
 
 func googleGetMessage(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPIGetMessage(ctx, args)
+	}
 	uid, err := googleUID(args)
 	if err != nil {
 		return nil, err
@@ -316,6 +322,9 @@ func googleGetMessage(ctx context.Context, args map[string]any) ([]byte, error) 
 }
 
 func googleCreateDraft(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPICreateDraft(ctx, args)
+	}
 	to, subject, body, err := googleCompose(args)
 	if err != nil {
 		return nil, err
@@ -336,6 +345,9 @@ func googleCreateDraft(ctx context.Context, args map[string]any) ([]byte, error)
 }
 
 func googleSend(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPISend(ctx, args)
+	}
 	to, subject, body, err := googleCompose(args)
 	if err != nil {
 		return nil, err
@@ -478,7 +490,9 @@ func googleBody(s string) (string, error) {
 
 func googleRFC822(from, to, subject, body string) string {
 	var b strings.Builder
-	b.WriteString("From: " + from + "\r\n")
+	if from != "" {
+		b.WriteString("From: " + from + "\r\n")
+	}
 	b.WriteString("To: " + to + "\r\n")
 	b.WriteString("Subject: " + subject + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")

@@ -11,6 +11,9 @@ import (
 )
 
 func googleListEvents(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPIListEvents(ctx, args)
+	}
 	start, end, err := googleRange(args)
 	if err != nil {
 		return nil, err
@@ -27,6 +30,9 @@ func googleListEvents(ctx context.Context, args map[string]any) ([]byte, error) 
 }
 
 func googleCreateEvent(ctx context.Context, args map[string]any) ([]byte, error) {
+	if OAuthGrant(ctx) {
+		return googleAPICreateEvent(ctx, args)
+	}
 	title, start, end, description, err := googleEventArgs(args)
 	if err != nil {
 		return nil, err

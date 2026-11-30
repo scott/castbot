@@ -16,15 +16,17 @@ const (
 	Google           = "google"
 	SecretNameGoogle = "GOOGLE_CONNECTION"
 
-	googleIMAP = "imap.gmail.com"
-	googleSMTP = "smtp.gmail.com"
-	googleCal  = "apidata.googleusercontent.com"
+	googleIMAP        = "imap.gmail.com"
+	googleSMTP        = "smtp.gmail.com"
+	googleCal         = "apidata.googleusercontent.com"
+	googleGmailAPI    = "gmail.googleapis.com"
+	googleCalendarAPI = "www.googleapis.com"
 
 	googleTextCap = 64 << 10
 )
 
 // googleDial replaces the public dial in tests. Production leaves it nil.
-// googleRoots is the test certificate pool for the calendar host.
+// googleRoots is the test certificate pool for the calendar and API hosts.
 var (
 	googleDial  func(ctx context.Context, host, port string) (net.Conn, error)
 	googleRoots *x509.CertPool
@@ -37,14 +39,30 @@ func init() {
 func googleEntry() Entry {
 	return Entry{
 		ID: Google, Title: "Google", SecretName: SecretNameGoogle,
-		Detail:     "Gmail address and an app password. Mail and calendar for that account. Stored in your vault.",
+		Detail:     "Connect Google for mail and calendar on that account. Stored in your vault.",
 		TokenLabel: "App password",
 		ExtraLabel: "Gmail address",
-		Hosts:      []string{googleIMAP, googleSMTP, googleCal},
+		Hosts:      []string{googleIMAP, googleSMTP, googleCal, googleGmailAPI, googleCalendarAPI},
 		APIHost:    googleCal,
 		Auth:       AuthBasicPair,
 		Aliases:    []string{"GMAIL_APP_PASSWORD", "GOOGLE_APP_PASSWORD"},
 		Tools:      googleTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://accounts.google.com/o/oauth2/v2/auth",
+			TokenURL:     "https://oauth2.googleapis.com/token",
+			Scopes: []string{
+				"https://www.googleapis.com/auth/gmail.readonly",
+				"https://www.googleapis.com/auth/gmail.compose",
+				"https://www.googleapis.com/auth/gmail.send",
+				"https://www.googleapis.com/auth/calendar.events",
+			},
+			Auth: "body",
+			PKCE: true,
+			ExtraAuthorize: map[string]string{
+				"access_type": "offline",
+				"prompt":      "consent",
+			},
+		},
 	}
 }
 
@@ -128,7 +146,7 @@ func googleEndpoint(host, port string) bool {
 		return port == "993"
 	case googleSMTP:
 		return port == "465"
-	case googleCal:
+	case googleCal, googleGmailAPI, googleCalendarAPI:
 		return port == "443"
 	default:
 		return false

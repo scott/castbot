@@ -23,7 +23,7 @@ func TestGoogleCatalog(t *testing.T) {
 	if !ok || entry.SecretName != SecretNameGoogle || entry.Auth != AuthBasicPair || entry.ExtraLabel != "Gmail address" || entry.TokenLabel != "App password" {
 		t.Fatalf("%+v %v", entry, ok)
 	}
-	if len(entry.Hosts) != 3 || entry.Hosts[0] != googleIMAP || entry.Hosts[1] != googleSMTP || entry.Hosts[2] != googleCal || entry.APIHost != googleCal {
+	if len(entry.Hosts) != 5 || entry.Hosts[0] != googleIMAP || entry.Hosts[1] != googleSMTP || entry.Hosts[2] != googleCal || entry.Hosts[3] != googleGmailAPI || entry.Hosts[4] != googleCalendarAPI || entry.APIHost != googleCal {
 		t.Fatal(entry.Hosts)
 	}
 	if !BlocksGuest(SecretNameGoogle) || !BlocksGuest("GMAIL_APP_PASSWORD") || !BlocksGuest("GOOGLE_APP_PASSWORD") || BlocksGuest("SAFE_TOKEN") {
