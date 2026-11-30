@@ -20,13 +20,20 @@ func init() {
 func slackEntry() Entry {
 	return Entry{
 		ID: Slack, Title: "Slack", SecretName: SecretNameSlack,
-		Detail:     "Bot token for channels the bot has joined. Direct messages stay off. Stored in your vault.",
+		Detail:     "Connect the bot. It can read channels it has joined and post there. Direct messages stay off. Stored in your vault.",
 		TokenLabel: "Bot token",
 		Hosts:      []string{"slack.com"},
 		APIHost:    "slack.com",
 		Auth:       AuthBearer,
 		Aliases:    []string{"SLACK_BOT_TOKEN", "SLACK_TOKEN", "SLACK_API_TOKEN"},
 		Tools:      slackTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://slack.com/oauth/v2/authorize",
+			TokenURL:     "https://slack.com/api/oauth.v2.access",
+			Scopes:       []string{"channels:read", "channels:history", "groups:read", "groups:history", "chat:write"},
+			Auth:         "body",
+			PKCE:         true,
+		},
 	}
 }
 
