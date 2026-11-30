@@ -22,13 +22,20 @@ func init() {
 func todoistEntry() Entry {
 	return Entry{
 		ID: Todoist, Title: "Todoist", SecretName: SecretNameTodoist,
-		Detail:     "API token for this account's tasks. Stored in your vault.",
+		Detail:     "Connect Todoist for this account's tasks. Stored in your vault.",
 		TokenLabel: "API token",
 		Hosts:      []string{todoistHost},
 		APIHost:    todoistHost,
 		Auth:       AuthBearer,
 		Aliases:    []string{"TODOIST_API_TOKEN", "TODOIST_TOKEN"},
 		Tools:      todoistTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://todoist.com/oauth/authorize",
+			TokenURL:     "https://todoist.com/oauth/access_token",
+			Scopes:       []string{"data:read_write"},
+			Auth:         "body",
+			PKCE:         true,
+		},
 	}
 }
 
