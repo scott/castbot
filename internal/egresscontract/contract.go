@@ -18,6 +18,9 @@ const (
 	RedirectRefused = "The connection proxy refused a redirect."
 	// Rejected is the fixed sentence for a malformed or unsupported call.
 	Rejected = "The connection request was rejected."
+	// Reconnect is the fixed sentence when an authorization code grant
+	// cannot be refreshed. The upstream API is not called.
+	Reconnect = "This connection needs to be connected again."
 
 	// DummyCredential is the non-secret placeholder a CLI must present
 	// when its own client refuses to run without a token. It is not a
@@ -38,6 +41,8 @@ func SafeMessage(code string) string {
 		return NeedsApproval
 	case "redirect_refused":
 		return RedirectRefused
+	case "reconnect":
+		return Reconnect
 	default:
 		return Rejected
 	}

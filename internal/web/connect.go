@@ -330,13 +330,17 @@ func (s *Server) machineEgress(w http.ResponseWriter, r *http.Request, git bool)
 			return
 		}
 	}
-	token, err := s.store.ConnectionValue(r.Context(), userID, call.Connection)
+	rawVault, err := s.store.ConnectionValue(r.Context(), userID, call.Connection)
 	if err != nil {
 		s.finishProxy(w, userID, agentID, call, "", connect.Result{Outcome: connect.OutcomeNoGrant}, connect.ErrNoGrant)
 		return
 	}
-	secret, _, okVault := connect.SplitVault(token)
-	if !okVault || secret == "" {
+	secret, _, err := s.connectionAccess(r.Context(), userID, call.Connection, rawVault)
+	if err != nil {
+		if errors.Is(err, connect.ErrReconnect) {
+			s.finishProxy(w, userID, agentID, call, "", connect.Result{Outcome: connect.OutcomeReconnect}, connect.ErrReconnect)
+			return
+		}
 		s.finishProxy(w, userID, agentID, call, "", connect.Result{Outcome: connect.OutcomeNoGrant}, connect.ErrNoGrant)
 		return
 	}
@@ -473,17 +477,24 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := s.store.ConnectionValue(r.Context(), userID, server)
+	rawVault, err := s.store.ConnectionValue(r.Context(), userID, server)
 	if err != nil {
 		writeMCPFail(w, msg.ID, "not_connected", "")
 		return
 	}
-	secret, extra, okVault := connect.SplitVault(token)
-	if !okVault || secret == "" {
-		writeMCPFail(w, msg.ID, "not_connected", "")
+	secret, extra, err := s.connectionAccess(r.Context(), userID, server, rawVault)
+	if err != nil {
+		failCode := "not_connected"
+		if errors.Is(err, connect.ErrReconnect) {
+			failCode = "reconnect"
+			_ = s.store.RecordConnectAudit(r.Context(), userID, "connection.mcp", agentID, map[string]string{
+				"connection": server, "outcome": connect.OutcomeReconnect, "tool": clipAudit(rpcTool(msg)),
+			})
+		}
+		writeMCPFail(w, msg.ID, failCode, "")
 		return
 	}
-	token = secret
+	token := secret
 	var out json.RawMessage
 	if entry, ok := connect.Lookup(server); ok && entry.RemoteMCP != "" {
 		out, err = s.digitalOceanMCP().RoundTrip(r.Context(), server, token, entry.RemoteMCP, body.Message, s.dial())
@@ -766,16 +777,24 @@ func (s *Server) submitSecret(w http.ResponseWriter, r *http.Request) {
 		s.writeSecretCard(w, r, user, row)
 		return
 	}
-	if _, catalog := connect.Lookup(row.Connection); !catalog {
+	entry, catalog := connect.Lookup(row.Connection)
+	if !catalog {
 		s.submitEnvSecret(w, r, user, row)
 		return
 	}
+	oauthOn := connect.OAuthReady(entry, s.publicBase())
 	value := trimSecretInput(r.FormValue("value"))
+	if oauthOn {
+		// A crafted card post must not paste over an authorization code grant.
+		value = ""
+	}
 	_, secretErr := s.store.ConnectionSecret(r.Context(), user.ID, row.Connection)
 	has := secretErr == nil
 	if value == "" && !has {
 		view := s.presentSecret(user, row, from(r).CSRF)
-		view.Line = "A token is required."
+		if !oauthOn {
+			view.Line = "A token is required."
+		}
 		s.renderConnectCard(w, r, agentID, "secretCard", view)
 		return
 	}
@@ -948,6 +967,7 @@ func (s *Server) presentSecret(user store.User, row store.SecretRequest, csrf st
 		label = entry.TokenLabel
 	}
 	_, err := s.store.ConnectionSecret(context.Background(), user.ID, row.Connection)
+	oauthOn := connect.OAuthReady(entry, s.publicBase())
 	view := cardView{
 		ID: row.ID, Tool: title, CSRF: csrf, Secret: true,
 		Reason: connect.ScrubReason(row.Reason), FieldLabel: label,
@@ -955,6 +975,8 @@ func (s *Server) presentSecret(user store.User, row store.SecretRequest, csrf st
 		DeclineURL:  "/agents/" + url.PathEscape(row.AgentID) + "/secret-requests/" + url.PathEscape(row.ID) + "/decline",
 		SubmitLabel: "Save token",
 		NeedsValue:  err != nil,
+		OAuth:       oauthOn,
+		SettingsURL: "/settings/connections/" + url.PathEscape(row.Connection),
 		At:          row.CreatedAt,
 		When:        clockLabel(row.CreatedAt, userLocation(user.Timezone)),
 	}
@@ -964,7 +986,9 @@ func (s *Server) presentSecret(user store.User, row store.SecretRequest, csrf st
 	switch row.Status {
 	case "pending":
 		view.Pending = true
-		view.Extra = "The token is saved in your vault. The agent does not see it. Connecting turns this on for every agent you own. This request expires in 60 minutes."
+		if !oauthOn {
+			view.Extra = "The token is saved in your vault. The agent does not see it. Connecting turns this on for every agent you own. This request expires in 60 minutes."
+		}
 	case "saved":
 		view.Line = "Saved. Every agent you own can use this on the next turn."
 	case "declined":
@@ -1112,6 +1136,8 @@ func egressCode(outcome string) string {
 		return "approval_required"
 	case connect.OutcomeRedirect:
 		return "redirect_refused"
+	case connect.OutcomeReconnect:
+		return "reconnect"
 	default:
 		return "bad_request"
 	}
@@ -1125,6 +1151,8 @@ func egressMessage(code string) string {
 		return "This action needs approval."
 	case "redirect_refused":
 		return "The connection proxy refused a redirect."
+	case "reconnect":
+		return "This connection needs to be connected again."
 	case "ssh_key":
 		return "The SSH key is not registered yet."
 	default:
@@ -1134,7 +1162,7 @@ func egressMessage(code string) string {
 
 func writeEgressFail(w http.ResponseWriter, code string) {
 	switch code {
-	case "not_connected", "approval_required", "redirect_refused", "bad_request":
+	case "not_connected", "approval_required", "redirect_refused", "bad_request", "reconnect":
 	default:
 		code = "bad_request"
 	}
@@ -1146,7 +1174,7 @@ func writeEgressFail(w http.ResponseWriter, code string) {
 // sentence has to travel inside a 200 for the agent to see it.
 func writeMCPFail(w http.ResponseWriter, id json.RawMessage, code, token string) {
 	switch code {
-	case "not_connected", "approval_required", "redirect_refused", "bad_request", "ssh_key":
+	case "not_connected", "approval_required", "redirect_refused", "bad_request", "ssh_key", "reconnect":
 	default:
 		code = "bad_request"
 	}

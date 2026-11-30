@@ -147,6 +147,8 @@ type Server struct {
 	statusWant map[string]statusJob
 
 	connectDial *connect.Dial
+	oauthMu     sync.Mutex
+	oauthGates  map[string]*sync.Mutex
 	mcp         *connect.Pool
 	doMCP       *connect.Remote
 	models      *modellist.Catalog
@@ -295,6 +297,11 @@ func (s *Server) hostConfig() (host.AgentHost, string, string) {
 	return s.machine, s.image, s.publicURL
 }
 
+func (s *Server) publicBase() string {
+	_, _, public := s.hostConfig()
+	return public
+}
+
 // Close cancels run goroutines and waits until they record an outcome.
 func (s *Server) Close() {
 	if s.cancel != nil {
@@ -399,6 +406,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/two-factor/start", s.twoFactorStart)
 	mux.HandleFunc("POST /settings/two-factor/confirm", s.twoFactorConfirm)
 	mux.HandleFunc("GET /settings/keys", s.stubKeys)
+	mux.HandleFunc("POST /settings/connections/{id}/oauth/start", s.connectionOAuthStart)
+	mux.HandleFunc("GET /settings/connections/oauth/callback", s.connectionOAuthCallback)
 	mux.HandleFunc("GET /settings/connections", s.connectionsList)
 	mux.HandleFunc("GET /settings/connections/{id}", s.connectionShow)
 	mux.HandleFunc("POST /settings/connections/{id}", s.connectionSave)

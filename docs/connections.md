@@ -50,6 +50,10 @@ Each tool has a level: Ask, Always allow, or Deny. Deny keeps a named tool liste
 
 Shell Actions is the builtin tool policy: bash, read, glob, and the git tools. It is not an egress provider, it has no token, and `request_secret` does not accept it. While it is on, every agent you own gets those tools at the levels you chose. While it is off, those tools are removed. A missing Shell Actions row stays on, so an existing agent keeps shell access until you disconnect it. The first save replaces a per-agent subset with the account levels.
 
+## OAuth
+
+OAuth is used when the catalog entry has a spec and both client environment variables and `CASTBOT_PUBLIC_URL` are set. Otherwise the paste field stays. The access token and the refresh token stay in the vault. The settings page shows no characters of an OAuth token. A failed refresh says "This connection needs to be connected again." Telegram, Web, and Stripe have no spec. A pasted token already saved keeps working until the owner connects again. There is no new guest secret result.
+
 ## How a call is made
 
 The guest does not talk to GitHub or DigitalOcean with the real token. The image slice runs castlet on `127.0.0.1:8090` inside the guest. That listener is loopback only and takes no bearer. castlet calls this control plane with the machine capability, the same bearer it uses for the bundle and for env secrets. That value is not a connection token.
@@ -79,9 +83,9 @@ HTTP and git refusals are HTTP 403:
 {"error": "not_connected", "message": "Connections are not available on this machine."}
 ```
 
-`error` is `not_connected`, `approval_required`, `redirect_refused`, or `bad_request`. The messages are fixed sentences. HTTP and git copy those four codes and the four card results. They do not copy any other host text.
+`error` is `not_connected`, `approval_required`, `redirect_refused`, `bad_request`, or `reconnect`. The messages are fixed sentences. HTTP and git copy those codes and the four card results. They do not copy any other host text.
 
-An MCP refusal, once the JSON-RPC message has been read, is HTTP 200. The `message` is a JSON-RPC error whose text is one of those four sentences. The guest shim turns any non-200 into the not-connected sentence, so the real sentence has to travel inside a 200. A body that is not a JSON-RPC object stays HTTP 403.
+An MCP refusal, once the JSON-RPC message has been read, is HTTP 200. The `message` is a JSON-RPC error whose text is one of those sentences. The guest shim turns any non-200 into the not-connected sentence, so the real sentence has to travel inside a 200. A body that is not a JSON-RPC object stays HTTP 403.
 
 `/egress/http`, `/egress/git`, and `/egress/mcp` run only when that provider is in the live list. `/egress/secret-request` runs whenever the status says `enabled`, including when `providers` is empty, so an agent can ask for a token it does not have yet.
 

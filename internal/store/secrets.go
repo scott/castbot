@@ -84,6 +84,10 @@ func secretValueOK(value string) bool {
 	if value == "" || len(value) > SecretValueMax {
 		return false
 	}
+	if connect.OAuthVault(value) {
+		_, _, _, _, ok := connect.ParseOAuth(value)
+		return ok && !strings.Contains(value, "\x00")
+	}
 	return !strings.ContainsAny(value, "\x00\n\r")
 }
 

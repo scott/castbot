@@ -27,7 +27,7 @@ type connCard struct {
 
 type connDetail struct {
 	ID, Title, Body, TokenLabel, TokenMask, SSHKey, ExtraLabel, ExtraValue string
-	NeedsSecret, On, HasSecret, EditToken                                  bool
+	NeedsSecret, On, HasSecret, EditToken, OAuth                           bool
 	Tools                                                                  []connTool
 }
 
@@ -46,7 +46,9 @@ func (s *Server) connectionsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderConnections(w, r, user, connPage{
-		Phone: "Connections", Cards: cards, Notice: connectionNotice(r.URL.Query().Get("notice")),
+		Phone: "Connections", Cards: cards,
+		Notice: connectionNotice(r.URL.Query().Get("notice")),
+		Error:  connectionError(r.URL.Query().Get("error")),
 	}, http.StatusOK)
 }
 
@@ -65,7 +67,11 @@ func (s *Server) connectionShow(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	view := connPage{Phone: panel.Title, Back: true, Detail: detail, Notice: connectionNotice(r.URL.Query().Get("notice"))}
+	view := connPage{
+		Phone: panel.Title, Back: true, Detail: detail,
+		Notice: connectionNotice(r.URL.Query().Get("notice")),
+		Error:  connectionError(r.URL.Query().Get("error")),
+	}
 	s.renderConnections(w, r, user, view, http.StatusOK)
 }
 
@@ -86,8 +92,15 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 	levels, levelErr := postedLevels(r, panel)
 	token := trimSecretInput(r.FormValue("token"))
 	postedToken := token != ""
+	entry, _ := connect.Lookup(panel.ID)
+	oauthOn := connect.OAuthReady(entry, s.publicBase())
+	if oauthOn {
+		// A hidden field must not paste over an authorization code grant.
+		token = ""
+		postedToken = false
+	}
 	tokenErr := ""
-	if panel.NeedsSecret && token != "" && !secretValueOK(token) {
+	if panel.NeedsSecret && !oauthOn && token != "" && !secretValueOK(token) {
 		tokenErr = "That token cannot be saved."
 	}
 	hasSecret := false
@@ -95,14 +108,14 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 		_, err := s.store.ConnectionSecret(r.Context(), user.ID, panel.ID)
 		hasSecret = err == nil
 	}
-	if panel.NeedsSecret && token == "" && !hasSecret && tokenErr == "" {
+	if panel.NeedsSecret && !oauthOn && token == "" && !hasSecret && tokenErr == "" {
 		tokenErr = panel.Title + " needs a token."
 	}
-	if panel.NeedsSecret && panel.ExtraLabel != "" && tokenErr == "" {
+	if panel.NeedsSecret && !oauthOn && panel.ExtraLabel != "" && tokenErr == "" {
 		extra := trimSecretInput(r.FormValue("extra"))
 		var oldSecret, oldExtra string
 		if hasSecret {
-			if raw, err := s.store.ConnectionValue(r.Context(), user.ID, panel.ID); err == nil {
+			if raw, err := s.store.ConnectionValue(r.Context(), user.ID, panel.ID); err == nil && !connect.OAuthVault(raw) {
 				oldSecret, oldExtra, _ = connect.SplitVault(raw)
 			}
 		}
@@ -153,6 +166,10 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.SaveConnectionLevels(r.Context(), user.ID, panel.ID, levels); err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if oauthOn && !hasSecret {
+		http.Redirect(w, r, "/settings/connections/"+url.PathEscape(panel.ID)+"?notice=saved", http.StatusSeeOther)
 		return
 	}
 	if err := s.store.SetConnectionSwitch(r.Context(), user.ID, panel.ID, true); err != nil {
@@ -256,7 +273,7 @@ func (s *Server) connectionDetail(ctx context.Context, userID string, panel conn
 				return connDetail{}, verr
 			}
 			secret, extra, okVault := connect.SplitVault(value)
-			if okVault {
+			if okVault && !connect.OAuthVault(value) {
 				mask = tokenMask(secret)
 				extraValue = extra
 			}
@@ -288,10 +305,14 @@ func (s *Server) connectionDetail(ctx context.Context, userID string, panel conn
 		}
 		tools = append(tools, connTool{Name: tool.Name, Title: tool.Title, Level: level})
 	}
+	oauthOn := false
+	if entry, ok := connect.Lookup(panel.ID); ok {
+		oauthOn = connect.OAuthReady(entry, s.publicBase())
+	}
 	return connDetail{
 		ID: panel.ID, Title: panel.Title, Body: panel.Body, TokenLabel: panel.TokenLabel,
 		TokenMask: mask, SSHKey: sshKey, ExtraLabel: panel.ExtraLabel, ExtraValue: extraValue,
-		NeedsSecret: panel.NeedsSecret, On: on, HasSecret: has, Tools: tools,
+		NeedsSecret: panel.NeedsSecret, On: on, HasSecret: has, OAuth: oauthOn, Tools: tools,
 	}, nil
 }
 
@@ -359,6 +380,15 @@ func connectionNotice(kind string) string {
 		return "Connected. The SSH key could not be registered yet."
 	case "ssh-saved":
 		return "Saved. The SSH key could not be registered yet."
+	default:
+		return ""
+	}
+}
+
+func connectionError(kind string) string {
+	switch kind {
+	case "oauth":
+		return "The connection could not be connected. Try again."
 	default:
 		return ""
 	}

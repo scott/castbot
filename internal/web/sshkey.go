@@ -75,7 +75,11 @@ func (s *Server) ensureDigitalOceanSSH(ctx context.Context, userID string) (stri
 	if err != nil || !store.SSHFingerprintOK(localFP) {
 		return "", errSSHKey
 	}
-	token, err := s.store.ConnectionValue(ctx, userID, connect.DigitalOcean)
+	rawVault, err := s.store.ConnectionValue(ctx, userID, connect.DigitalOcean)
+	if err != nil {
+		return "", err
+	}
+	token, _, err := s.connectionAccess(ctx, userID, connect.DigitalOcean, rawVault)
 	if err != nil {
 		return "", err
 	}
