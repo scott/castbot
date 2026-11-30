@@ -16,6 +16,24 @@
     window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
   }
 
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) {
+      return;
+    }
+    var box = ev.target;
+    if (!box || box.tagName !== "TEXTAREA") {
+      return;
+    }
+    var composer = box.closest && box.closest("#composer");
+    if (!composer || !composer.requestSubmit) {
+      return;
+    }
+    ev.preventDefault();
+    if (box.value.trim() !== "") {
+      composer.requestSubmit();
+    }
+  }, true);
+
   document.addEventListener("DOMContentLoaded", function () {
     var search = document.getElementById("search");
 
@@ -26,21 +44,6 @@
         search.focus();
       }
     });
-
-    var composer = document.getElementById("composer");
-    if (composer) {
-      var box = composer.querySelector("textarea");
-      if (box) {
-        box.addEventListener("keydown", function (ev) {
-          if (ev.key === "Enter" && !ev.shiftKey) {
-            ev.preventDefault();
-            if (box.value.trim() !== "") {
-              composer.requestSubmit();
-            }
-          }
-        });
-      }
-    }
 
     document.body.addEventListener("htmx:afterRequest", function (ev) {
       var elt = ev.detail && ev.detail.elt;

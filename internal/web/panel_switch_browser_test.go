@@ -66,6 +66,13 @@ func TestAgentSwitchBrowser(t *testing.T) {
 	}
 	wait := fmt.Sprintf(`(function(){var sb=document.querySelector('.sb'); var col=document.getElementById('chat-col'); var nm=document.querySelector('.who-btn .nm'); var box=col&&col.getBoundingClientRect(); var same=window.__chatBox&&box&&Math.abs(Math.round(box.width)-window.__chatBox.w)<=1&&Math.abs(Math.round(box.top)-window.__chatBox.t)<=1; var comp=document.getElementById('composer'); return window.__stay===1 && sb===window.__sb && sb.dataset.stay==='1' && same && history.length===window.__hist+1 && location.pathname.indexOf(%q)>=0 && location.search.indexOf('panel=machine')>=0 && nm&&nm.textContent==='Pip' && comp&&comp.getAttribute('data-agent-id')===%q && (document.body.innerText||'').indexOf('State from the cloud API')>=0 && document.querySelectorAll('.app').length===1 && document.querySelectorAll('#stage').length===1 && !document.getElementById('agent-panel').hidden;})()`, pip.ID, pip.ID)
 	browserWait(t, ctx, "pip without reload", wait)
+	var enterOK bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){var ta=document.querySelector('#composer textarea');if(!ta)return false;ta.focus();ta.value='keep one line';var ev=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});ta.dispatchEvent(ev);return ev.defaultPrevented&&ta.value.indexOf('\n')===-1;})()`, &enterOK)); err != nil {
+		t.Fatal(err)
+	}
+	if !enterOK {
+		t.Fatal("Enter in the swapped composer should submit, not insert a newline")
+	}
 	browserNoScroll(t, ctx, "agent switch")
 	browserNoDash(t, ctx, "agent switch")
 }
