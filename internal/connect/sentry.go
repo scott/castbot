@@ -21,13 +21,20 @@ func init() {
 func sentryEntry() Entry {
 	return Entry{
 		ID: Sentry, Title: "Sentry", SecretName: SecretNameSentry,
-		Detail:     "Auth token for the orgs it can see. Stored in your vault.",
+		Detail:     "Connect Sentry for the orgs it can see. Stored in your vault.",
 		TokenLabel: "Auth token",
 		Hosts:      []string{sentryHost},
 		APIHost:    sentryHost,
 		Auth:       AuthBearer,
 		Aliases:    []string{"SENTRY_AUTH_TOKEN", "SENTRY_TOKEN", "SENTRY_API_TOKEN"},
 		Tools:      sentryTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://sentry.io/oauth/authorize/",
+			TokenURL:     "https://sentry.io/oauth/token/",
+			Scopes:       []string{"org:read", "project:read", "event:read", "event:write"},
+			Auth:         "body",
+			PKCE:         true,
+		},
 	}
 }
 
