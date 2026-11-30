@@ -22,13 +22,22 @@ func init() {
 func cloudflareEntry() Entry {
 	return Entry{
 		ID: Cloudflare, Title: "Cloudflare", SecretName: SecretNameCloudflare,
-		Detail:     "API token for the zones it can see. Stored in your vault.",
+		Detail:     "Connect Cloudflare for the zones it can see. Stored in your vault.",
 		TokenLabel: "API token",
 		Hosts:      []string{cloudflareHost},
 		APIHost:    cloudflareHost,
 		Auth:       AuthBearer,
 		Aliases:    []string{"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_TOKEN", "CF_API_TOKEN"},
 		Tools:      cloudflareTools,
+		// Scope ids are the published labels for Zone Read, DNS Read, DNS Write,
+		// and Cache Purge. That list has no refresh scope.
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://dash.cloudflare.com/oauth2/auth",
+			TokenURL:     "https://dash.cloudflare.com/oauth2/token",
+			Scopes:       []string{"zone.read", "dns.read", "dns.write", "cache.purge"},
+			Auth:         "basic",
+			PKCE:         true,
+		},
 	}
 }
 
