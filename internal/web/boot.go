@@ -62,7 +62,7 @@ func (s *Server) launchNewAgent(ctx context.Context, userID string, agent store.
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if _, err := s.store.BeginVM(ctx, userID, agent.ID, host.MachineName(agent.ID), image); err != nil {
+	if _, err := s.store.BeginVM(ctx, userID, agent.ID, host.MachineName(agent.Name, agent.ID), image); err != nil {
 		return err
 	}
 	s.noteVM(ctx, userID, agent.ID, "", store.EventCreateRequested, 0)

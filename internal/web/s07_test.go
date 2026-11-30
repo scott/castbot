@@ -310,7 +310,7 @@ func TestMissingProviderKeyFailsFast(t *testing.T) {
 	if err := h.st.SetAgentModel(context.Background(), agent.UserID, agent.ID, model); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-key", "https://vm.example", "running", ""); err != nil {
@@ -399,7 +399,7 @@ func TestMissingProviderKeyFailsFast(t *testing.T) {
 func TestUnseenCLITokenIsRevokedWhenThePageIsNotSent(t *testing.T) {
 	ip := "203.0.113.234:9"
 	h, fake, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-cli", "https://vm.example", "running", ""); err != nil {
@@ -450,7 +450,7 @@ func TestProviderKeyReloadAfterBoot(t *testing.T) {
 	if err := h.st.SetAgentModel(context.Background(), agent.UserID, agent.ID, model); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-key", "https://vm.example", "running", ""); err != nil {
@@ -508,7 +508,7 @@ func TestProviderKeyReloadAfterBoot(t *testing.T) {
 func TestEdgeResumeAndUnknownFirstRunning(t *testing.T) {
 	ip := "203.0.113.238:9"
 	h, fake, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-edge", "https://vm.example", "paused", ""); err != nil {
@@ -538,7 +538,7 @@ func TestEdgeResumeAndUnknownFirstRunning(t *testing.T) {
 func TestGuestReadyIsPerMachine(t *testing.T) {
 	ip := "203.0.113.239:9"
 	h, _, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-a", "https://vm.example", "running", ""); err != nil {
@@ -553,7 +553,7 @@ func TestGuestReadyIsPerMachine(t *testing.T) {
 	if err := h.st.MarkVMDeleted(ctx, agent.UserID, agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.BeginVM(ctx, agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+	if _, err := h.st.BeginVM(ctx, agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(ctx, agent.UserID, agent.ID, "vm-b", "https://vm.example", "running", ""); err != nil {

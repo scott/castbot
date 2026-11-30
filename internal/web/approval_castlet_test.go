@@ -172,7 +172,7 @@ func TestRecoveryThroughRealCastlet(t *testing.T) {
 			t.Cleanup(cs.Close)
 			ctx := context.Background()
 			vm := fmt.Sprintf("vm-recover-%d", i)
-			if _, err := h.st.BeginVM(ctx, agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+			if _, err := h.st.BeginVM(ctx, agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s07"); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.st.FinishVM(ctx, agent.UserID, agent.ID, vm, "https://vm.example", "running", ""); err != nil {

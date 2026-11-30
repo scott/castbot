@@ -1030,7 +1030,7 @@ func shootMachine(t *testing.T, browser context.Context, dir string, width, heig
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:s04", "https://castbot.example")
 	user, _ := h.account("machine@example.com", "Machine User", "correct-horse-1")
 	agent := seedAgent(t, h.st, user.ID, "Wren")
-	vm, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s04")
+	vm, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s04")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1072,7 +1072,7 @@ func shootMachine(t *testing.T, browser context.Context, dir string, width, heig
 func shootCLIExport(t *testing.T, browser context.Context, dir string, width, height int, theme, name string) {
 	t.Helper()
 	h, fake, agent, token, ts := cliShot(t, theme, name)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	endpoint := "https://demo.microvm.ondigitalocean.com"
@@ -1110,7 +1110,7 @@ func shootCLIExport(t *testing.T, browser context.Context, dir string, width, he
 func shootCLITokens(t *testing.T, browser context.Context, dir string, width, height int, theme, name string) {
 	t.Helper()
 	h, fake, agent, token, ts := cliShot(t, theme, name)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s06"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), agent.UserID, agent.ID, "vm-shot", "https://vm.example", "paused", ""); err != nil {

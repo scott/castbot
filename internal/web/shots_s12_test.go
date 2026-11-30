@@ -50,7 +50,7 @@ func shootS12(t *testing.T, browser context.Context, dir string, width, height i
 		t.Fatal(err)
 	}
 	agent := seedAgent(t, h.st, user.ID, "Atlas")
-	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.ID), current); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, host.MachineName(agent.Name, agent.ID), current); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-s12", "https://vm.example", "running", ""); err != nil {
@@ -70,7 +70,7 @@ func shootS12(t *testing.T, browser context.Context, dir string, width, height i
 	if err := h.st.NoteRuntimeRollback(context.Background(), user.ID, agent.ID, "s12", previous); err != nil {
 		t.Fatal(err)
 	}
-	fake.Machines["vm-s12"] = host.Machine{ID: "vm-s12", Name: host.MachineName(agent.ID), State: "running", Endpoint: "https://vm.example", Image: current, Tags: []string{"agent:" + agent.ID}}
+	fake.Machines["vm-s12"] = host.Machine{ID: "vm-s12", Name: host.MachineName(agent.Name, agent.ID), State: "running", Endpoint: "https://vm.example", Image: current, Tags: []string{"agent:" + agent.ID}}
 	fake.LogTail = "machine ready\n"
 	fake.SeedDisk("https://vm.example", nil, map[string][]byte{"notes.md": []byte("hello")})
 

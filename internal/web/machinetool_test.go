@@ -314,7 +314,11 @@ func TestMachinePowerFenceUpdatesTheChip(t *testing.T) {
 func seedPower(t *testing.T, h *harness, userID, agentID, microID, state string, fake *host.Fake) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := h.st.BeginVM(ctx, userID, agentID, host.MachineName(agentID), "example.invalid/castbot-runtime:s09"); err != nil {
+	agent, err := h.st.GetAgent(ctx, userID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.BeginVM(ctx, userID, agentID, host.MachineName(agent.Name, agentID), "example.invalid/castbot-runtime:s09"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.st.FinishVM(ctx, userID, agentID, microID, "https://"+microID+".example", state, ""); err != nil {

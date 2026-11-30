@@ -180,14 +180,58 @@ func ReplaceTag(id string) string {
 	return "castbot-replace:" + strings.TrimSpace(id)
 }
 
-// MachineName is the API name for one agent. It is lowercase and fits the
-// 63-character name limit.
-func MachineName(agentID string) string {
-	name := "castbot-" + strings.ToLower(strings.TrimSpace(agentID))
+// MachineName is the DigitalOcean machine API name for one agent.
+// It is castbot-{slug}-{short id}, lowercase, within the 63-character limit.
+func MachineName(agentName, agentID string) string {
+	base := machineNameSlug(agentName)
+	if base == "" {
+		base = "agent"
+	}
+	suffix := machineNameSuffix(agentID)
+	name := "castbot-" + base + "-" + suffix
 	if len(name) > 63 {
-		name = name[:63]
+		maxBase := 63 - len("castbot--") - len(suffix)
+		if maxBase < 1 {
+			maxBase = 1
+		}
+		base = strings.Trim(base[:maxBase], "-")
+		if base == "" {
+			base = "agent"
+		}
+		name = "castbot-" + base + "-" + suffix
 	}
 	return strings.TrimRight(name, "-")
+}
+
+func machineNameSlug(name string) string {
+	var b strings.Builder
+	prevHyphen := false
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+			prevHyphen = false
+		case r == '\'' || r == '\u2019':
+		default:
+			if b.Len() > 0 && !prevHyphen {
+				b.WriteByte('-')
+				prevHyphen = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 48 {
+		out = strings.Trim(out[:48], "-")
+	}
+	return out
+}
+
+func machineNameSuffix(agentID string) string {
+	id := strings.ToLower(strings.TrimSpace(agentID))
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // LiveLeftovers returns castbot-live machines this process may delete.

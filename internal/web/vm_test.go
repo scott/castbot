@@ -40,7 +40,7 @@ func TestMachineHandlers(t *testing.T) {
 			if spec.CPU != 1 || spec.MemoryMiB != 2048 || spec.HTTPPort != 8080 || spec.Region != "mkc1" {
 				t.Fatalf("size %+v", spec)
 			}
-			if spec.Idle != 5*time.Minute || spec.Name != host.MachineName(agent.ID) || spec.Bootstrap == "" {
+			if spec.Idle != 5*time.Minute || spec.Name != host.MachineName(agent.Name, agent.ID) || spec.Bootstrap == "" {
 				t.Fatalf("idle %s name %s", spec.Idle, spec.Name)
 			}
 			inst, err := h.st.InstanceID(context.Background())
@@ -469,7 +469,7 @@ func TestSweepReleasesStaleAndOrphans(t *testing.T) {
 	h, fake, agent := machineUser(t, ip)
 	past := time.Now().Add(-20 * time.Minute)
 	h.st.SetNow(func() time.Time { return past })
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s04"); err != nil {
 		t.Fatal(err)
 	}
 	h.st.SetNow(nil)
@@ -554,7 +554,7 @@ func TestStartingMachineIsNotReady(t *testing.T) {
 func TestCreatingCopyMatchesTheChip(t *testing.T) {
 	ip := "203.0.113.187:9"
 	h, _, agent := machineUser(t, ip)
-	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.ID), "example.invalid/castbot-runtime:s05"); err != nil {
+	if _, err := h.st.BeginVM(context.Background(), agent.UserID, agent.ID, host.MachineName(agent.Name, agent.ID), "example.invalid/castbot-runtime:s05"); err != nil {
 		t.Fatal(err)
 	}
 	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)

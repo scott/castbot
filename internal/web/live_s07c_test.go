@@ -57,7 +57,7 @@ func TestLiveReplaceMachine(t *testing.T) {
 			return
 		}
 		for _, vm := range listed {
-			if !strings.Contains(vm.Name, rig.agent.ID) {
+			if !agentTagged(vm.Tags, rig.agent.ID) {
 				continue
 			}
 			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -92,4 +92,14 @@ func TestLiveReplaceMachine(t *testing.T) {
 	if err != nil || string(raw) != "hello file" {
 		t.Fatalf("file %q %v", raw, err)
 	}
+}
+
+func agentTagged(tags []string, agentID string) bool {
+	want := "agent:" + agentID
+	for _, tag := range tags {
+		if tag == want {
+			return true
+		}
+	}
+	return false
 }
