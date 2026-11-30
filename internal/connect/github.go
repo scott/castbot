@@ -7,7 +7,7 @@ func init() {
 func githubEntry() Entry {
 	return Entry{
 		ID: GitHub, Title: "GitHub", SecretName: SecretNameGitHub,
-		Detail:     "Fine-grained personal access token. Stored in your vault.",
+		Detail:     "Connect GitHub. The app can read and write contents, issues, and pull requests. Stored in your vault.",
 		TokenLabel: "GitHub token",
 		Hosts:      []string{"api.github.com", "github.com"},
 		APIHost:    "api.github.com",
@@ -15,6 +15,13 @@ func githubEntry() Entry {
 		Auth:       AuthGitHub,
 		Aliases:    []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN"},
 		Tools:      githubTools,
+		OAuth: &OAuthSpec{
+			AuthorizeURL: "https://github.com/login/oauth/authorize",
+			TokenURL:     "https://github.com/login/oauth/access_token",
+			Auth:         "body",
+			PKCE:         true,
+			OmitScope:    true,
+		},
 	}
 }
 
