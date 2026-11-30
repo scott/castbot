@@ -113,7 +113,7 @@ func TestPanelSwapKeepsComposer(t *testing.T) {
 		t.Fatal("full panel page dropped the composer")
 	}
 	_, js, _ := h.do(http.MethodGet, "/static/app.js", "", ip, nil)
-	for _, needle := range []string{"draft:", "sessionStorage", "function closeAgentPanel", "scroll:"} {
+	for _, needle := range []string{"draft:", "sessionStorage", "function closeAgentPanel", "function scrollChatBottom"} {
 		if !strings.Contains(js, needle) {
 			t.Fatalf("app.js missing %s", needle)
 		}
@@ -261,6 +261,25 @@ func TestSettingsCloseReturns(t *testing.T) {
 	}
 	if !strings.Contains(jsFunc(t, js, "settleSwitchedChat"), "rememberView()") {
 		t.Fatal("switching chats does not remember the page settings should return to")
+	}
+}
+
+func TestAgentSwitchScrollsChatToBottom(t *testing.T) {
+	h, _, ip := panelSession(t, "scroll-s19@example.com", "Alex Rivera")
+	_, js, _ := h.do(http.MethodGet, "/static/app.js", "", ip, nil)
+	settle := jsFunc(t, js, "settleSwitchedChat")
+	if strings.Contains(settle, "restoreScroll") || strings.Contains(settle, "sessionGet(threadKey") {
+		t.Fatal("agent switch still restores a saved scroll position")
+	}
+	if !strings.Contains(settle, "scrollChatBottom") {
+		t.Fatal("agent switch does not scroll the chat to the bottom")
+	}
+	if strings.Contains(js, "function saveScroll") || strings.Contains(js, "function restoreScroll") {
+		t.Fatal("app.js still saves or restores scroll in session storage")
+	}
+	boxFn := jsFunc(t, js, "scrollBox")
+	if !strings.Contains(boxFn, ".ch-body") {
+		t.Fatal("chat scroll does not use .ch-body")
 	}
 }
 
