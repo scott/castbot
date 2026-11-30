@@ -908,6 +908,15 @@ func foldableApproval(m msgView) bool {
 	return m.HasCard && !m.Card.Secret && m.Card.Fold != "" && !m.Card.Pending
 }
 
+// approvalGap is filler that can sit between settled approval cards and still
+// allow them to collapse, such as a short agent note between tool approvals.
+func approvalGap(m msgView) bool {
+	if m.Hide || m.Sys || m.Prompt || m.Marker {
+		return true
+	}
+	return m.Author == "agent"
+}
+
 // groupFoldedApprovals merges consecutive settled approval cards in chat into
 // one accordion that shows N approvals until expanded.
 func groupFoldedApprovals(msgs []msgView) []msgView {
@@ -922,20 +931,31 @@ func groupFoldedApprovals(msgs []msgView) []msgView {
 			i++
 			continue
 		}
-		start := i
-		for i < len(msgs) && foldableApproval(msgs[i]) {
-			i++
+		j := i
+		var cards []cardView
+		showDay := msgs[i].ShowDay
+		at := msgs[i].At
+		for j < len(msgs) {
+			if foldableApproval(msgs[j]) {
+				cards = append(cards, msgs[j].Card)
+				j++
+				continue
+			}
+			if len(cards) > 0 && approvalGap(msgs[j]) {
+				j++
+				continue
+			}
+			break
 		}
-		run := msgs[start:i]
-		if len(run) < 2 {
-			out = append(out, run...)
+		if len(cards) < 2 {
+			if len(cards) == 1 {
+				out = append(out, msgView{HasCard: true, Card: cards[0], ShowDay: showDay, At: at})
+			}
+			i = j
 			continue
 		}
-		group := msgView{HasCardGroup: true, At: run[0].At, ShowDay: run[0].ShowDay}
-		for _, m := range run {
-			group.CardGroup = append(group.CardGroup, m.Card)
-		}
-		out = append(out, group)
+		out = append(out, msgView{HasCardGroup: true, CardGroup: cards, ShowDay: showDay, At: at})
+		i = j
 	}
 	return out
 }

@@ -38,6 +38,23 @@ func TestGroupFoldedApprovalsMergesRuns(t *testing.T) {
 	}
 }
 
+func TestGroupFoldedApprovalsSpansAgentGaps(t *testing.T) {
+	card := func(id string) msgView {
+		return msgView{HasCard: true, Card: cardView{ID: id, Fold: "Approved", Tool: "bash", Approved: true}}
+	}
+	in := []msgView{
+		card("a1"),
+		{Author: "agent", Body: "PASS"},
+		card("a2"),
+		{Author: "agent", Body: "PASS"},
+		card("a3"),
+	}
+	out := groupFoldedApprovals(in)
+	if len(out) != 1 || !out[0].HasCardGroup || len(out[0].CardGroup) != 3 {
+		t.Fatalf("group %+v", out)
+	}
+}
+
 func TestGroupFoldedApprovalsSkipsPendingAndSecrets(t *testing.T) {
 	pending := msgView{HasCard: true, Card: cardView{ID: "p1", Tool: "bash", Pending: true}}
 	secret := msgView{HasCard: true, Card: cardView{ID: "s1", Tool: "secret", Secret: true, Fold: "Closed"}}
