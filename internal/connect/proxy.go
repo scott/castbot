@@ -31,6 +31,9 @@ const (
 	OutcomeRedirect = "redirect_refused"
 	OutcomeUpstream = "upstream"
 	OutcomeBad      = "bad_request"
+	// OutcomeReconnect means the grant must be connected again.
+	// The upstream API was not called.
+	OutcomeReconnect = "reconnect"
 )
 
 var (
@@ -50,6 +53,9 @@ var (
 	ErrRedirect = errors.New("redirect_refused")
 	// ErrApproval means a write is waiting on a host card.
 	ErrApproval = errors.New("approval_required")
+	// ErrReconnect means a refresh failed or the grant is due and cannot be refreshed.
+	// Callers must not send the old access token upstream.
+	ErrReconnect = errors.New("reconnect")
 
 	errAllow    = ErrAllow
 	errPrivate  = ErrAllow
@@ -451,6 +457,8 @@ func Code(err error) string {
 		return OutcomeExpired
 	case errors.Is(err, errBad):
 		return OutcomeBad
+	case errors.Is(err, ErrReconnect):
+		return OutcomeReconnect
 	default:
 		return OutcomeUpstream
 	}

@@ -63,6 +63,7 @@ The fixed sentences are:
 - `This action needs approval.`
 - `The connection proxy refused a redirect.`
 - `The connection request was rejected.`
+- `This connection needs to be connected again.`
 
 A host body is not copied into the guest unless it is one of those sentences, a known card result (`saved`, `declined`, `expired`, `already_configured`, `rejected`, `deleted`, `not_found`), or an upstream response the host already accepted. Connection cards still use the first four.
 
@@ -112,7 +113,7 @@ Failure:
 {"error": "not_connected", "message": "Connections are not available on this machine."}
 ```
 
-`error` is `not_connected`, `approval_required`, `redirect_refused`, or `bad_request`.
+`error` is `not_connected`, `approval_required`, `redirect_refused`, `bad_request`, or `reconnect`.
 
 Control-plane routes, all under `{CASTBOT_URL}/api/castlet/agents/{agentID}` with `Authorization: Bearer` set to the machine capability:
 

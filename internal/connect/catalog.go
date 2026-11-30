@@ -6,8 +6,10 @@ package connect
 import (
 	"context"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
+	"testing"
 
 	"github.com/scott/castbot/internal/egresscontract"
 )
@@ -69,6 +71,23 @@ type Entry struct {
 	Tools      []Tool
 	// Retired are tool names the host must not forward.
 	Retired []string
+	// OAuth is set when this connection can use an authorization code grant.
+	// Nil means the paste field stays.
+	OAuth *OAuthSpec
+}
+
+// OAuthSpec is an authorization code grant. Values in ExtraAuthorize are
+// not secrets. Auth is "body" or "basic". Empty means body.
+type OAuthSpec struct {
+	AuthorizeURL string
+	TokenURL     string
+	Scopes       []string
+	Auth         string
+	PKCE         bool
+	// ExtraAuthorize are fixed query keys. Values are not secrets.
+	ExtraAuthorize map[string]string
+	// OmitScope drops the scope parameter. DigitalOcean uses this later.
+	OmitScope bool
 }
 
 // Tool is one host-adapter tool. Write tools need an approval on the host.
@@ -143,7 +162,57 @@ func register(e Entry) {
 			panic("connection " + e.ID + " remote")
 		}
 	}
+	if e.OAuth != nil {
+		if !oauthHTTPS(e.OAuth.AuthorizeURL) || !oauthHTTPS(e.OAuth.TokenURL) {
+			panic("connection " + e.ID + " oauth")
+		}
+		switch e.OAuth.Auth {
+		case "", "body", "basic":
+		default:
+			panic("connection " + e.ID + " oauth")
+		}
+	}
 	registry = append(registry, e)
+}
+
+// oauthHTTPS reports an https URL with a host and no userinfo.
+func oauthHTTPS(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	return true
+}
+
+// RegisterForTest adds one entry and removes it when the test ends.
+// Production Catalog does not include a test entry.
+func RegisterForTest(t *testing.T, e Entry) {
+	t.Helper()
+	prev := append([]Entry(nil), registry...)
+	t.Cleanup(func() { registry = prev })
+	register(e)
+}
+
+// OAuthClient reads the optional client pair for a catalog id.
+// ID is the catalog id in upper case. The values are not logged.
+func OAuthClient(id string) (clientID, clientSecret string) {
+	key := strings.ToUpper(strings.TrimSpace(id))
+	return os.Getenv("CASTBOT_OAUTH_" + key + "_CLIENT_ID"), os.Getenv("CASTBOT_OAUTH_" + key + "_CLIENT_SECRET")
+}
+
+// OAuthReady is true when this entry can start an authorization code grant.
+// The public URL is the control plane address used in the redirect.
+func OAuthReady(entry Entry, publicURL string) bool {
+	if entry.OAuth == nil {
+		return false
+	}
+	clientID, clientSecret := OAuthClient(entry.ID)
+	return clientID != "" && clientSecret != "" && strings.TrimSpace(publicURL) != ""
+}
+
+// RedirectURI is the callback on the control plane. The path is fixed.
+func RedirectURI(publicURL string) string {
+	return strings.TrimRight(strings.TrimSpace(publicURL), "/") + "/settings/connections/oauth/callback"
 }
 
 // Catalog is the only set request_secret will accept.

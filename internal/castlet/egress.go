@@ -641,7 +641,7 @@ func failureCode(body []byte) string {
 		return "not_connected"
 	}
 	switch fail.Error {
-	case "not_connected", "approval_required", "redirect_refused", "bad_request":
+	case "not_connected", "approval_required", "redirect_refused", "bad_request", "reconnect":
 		return fail.Error
 	default:
 		return "not_connected"

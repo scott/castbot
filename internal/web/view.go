@@ -123,12 +123,12 @@ type liveView struct {
 
 type cardView struct {
 	ID, RunID, Tool, Line, CSRF, When, At                  string
-	Extra, From, Reason                                    string
+	Extra, From, Reason, SettingsURL                       string
 	SubmitURL, DeclineURL, ApproveURL, DenyURL, AlwaysURL  string
 	FieldLabel, SubmitLabel, Fold, Find                    string
 	Args                                                   []argView
 	Pending, ReadOnly, Approved, Secret, OOB, Hist, Hidden bool
-	NeedsValue                                             bool
+	NeedsValue, OAuth                                      bool
 }
 
 type chromeView struct {
