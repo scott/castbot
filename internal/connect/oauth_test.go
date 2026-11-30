@@ -35,16 +35,17 @@ func testOAuthEntry(spec *OAuthSpec) Entry {
 	}
 }
 
-func TestProductionCatalogHasNoOAuth(t *testing.T) {
-	for _, entry := range Catalog() {
-		if entry.ID == "oauthtest" || entry.OAuth != nil {
-			t.Fatalf("production catalog %s", entry.ID)
-		}
-	}
-	for _, id := range []string{GitHub, DigitalOcean, "telegram", "web", "stripe"} {
+func TestCatalogOAuth(t *testing.T) {
+	wired := map[string]bool{Slack: true}
+	for _, id := range []string{"telegram", "web", "stripe"} {
 		entry, ok := Lookup(id)
 		if !ok || entry.OAuth != nil {
-			t.Fatalf("%s spec", id)
+			t.Fatalf("%s stays paste", id)
+		}
+	}
+	for _, entry := range Catalog() {
+		if entry.OAuth != nil != wired[entry.ID] {
+			t.Fatalf("%s oauth %v", entry.ID, entry.OAuth != nil)
 		}
 	}
 }
