@@ -55,6 +55,15 @@ func TestGroupFoldedApprovalsSpansAgentGaps(t *testing.T) {
 	}
 }
 
+func TestGroupFoldedApprovalsKeepsTrailingAgentLine(t *testing.T) {
+	card := msgView{HasCard: true, Card: cardView{ID: "a1", Fold: "Expired", Tool: "bash"}}
+	denial := msgView{Author: "agent", Body: "Error: Permission denied for bash."}
+	out := groupFoldedApprovals([]msgView{card, denial})
+	if len(out) != 2 || !out[0].HasCard || out[0].Card.ID != "a1" || out[1].Body != denial.Body {
+		t.Fatalf("out %+v", out)
+	}
+}
+
 func TestGroupFoldedApprovalsSkipsPendingAndSecrets(t *testing.T) {
 	pending := msgView{HasCard: true, Card: cardView{ID: "p1", Tool: "bash", Pending: true}}
 	secret := msgView{HasCard: true, Card: cardView{ID: "s1", Tool: "secret", Secret: true, Fold: "Closed"}}

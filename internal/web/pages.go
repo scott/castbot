@@ -933,6 +933,7 @@ func groupFoldedApprovals(msgs []msgView) []msgView {
 		}
 		j := i
 		var cards []cardView
+		var trailing []msgView
 		showDay := msgs[i].ShowDay
 		at := msgs[i].At
 		for j < len(msgs) {
@@ -942,6 +943,15 @@ func groupFoldedApprovals(msgs []msgView) []msgView {
 				continue
 			}
 			if len(cards) > 0 && approvalGap(msgs[j]) {
+				k := j + 1
+				for k < len(msgs) && approvalGap(msgs[k]) {
+					k++
+				}
+				if k < len(msgs) && foldableApproval(msgs[k]) {
+					j++
+					continue
+				}
+				trailing = append(trailing, msgs[j])
 				j++
 				continue
 			}
@@ -951,10 +961,12 @@ func groupFoldedApprovals(msgs []msgView) []msgView {
 			if len(cards) == 1 {
 				out = append(out, msgView{HasCard: true, Card: cards[0], ShowDay: showDay, At: at})
 			}
+			out = append(out, trailing...)
 			i = j
 			continue
 		}
 		out = append(out, msgView{HasCardGroup: true, CardGroup: cards, ShowDay: showDay, At: at})
+		out = append(out, trailing...)
 		i = j
 	}
 	return out
