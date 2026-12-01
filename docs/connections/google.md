@@ -8,4 +8,4 @@ An app password that is already saved keeps working. That vault value is the add
 
 Reads: `google_list_messages`, `google_get_message`, `google_list_events`. Writes, which ask first: `google_create_draft`, `google_send`, `google_create_event`. Message reads return headers and text, capped around 64 KB. Attachments stay metadata. There is no delete, no sharing change, and no mailbox rule.
 
-Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect keeps the vault row and turns the connection off for every agent.
+Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect removes the vault row and turns the connection off for every agent.

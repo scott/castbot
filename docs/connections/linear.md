@@ -10,4 +10,4 @@ Reads: `linear_list_teams`, `linear_list_issues`, `linear_get_issue`, `linear_li
 
 `linear_update_status` takes the workflow state id returned with the team or the issue.
 
-Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect keeps the vault row and turns the connection off for every agent.
+Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect removes the vault row and turns the connection off for every agent.

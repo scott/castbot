@@ -217,20 +217,42 @@ func TestConnectionPageShowsTheSSHFingerprint(t *testing.T) {
 	if code != 200 || !strings.Contains(page, `id="conn-ssh"`) || !strings.Contains(page, fp) || !strings.Contains(page, "The private key stays in your vault.") || strings.Contains(page, seed) || strings.Contains(page, connectCanary) || strings.Contains(page, "ssh-ed25519") {
 		t.Fatalf("detail %d", code)
 	}
+	otherUser, otherSecret := h.account("ssh-page-other@example.com", "Bea", "correct-horse-1")
+	h.login("ssh-page-other@example.com", "correct-horse-1", otherSecret, ip, false)
+	code, _, _ = h.do(http.MethodPost, "/settings/connections/digitalocean/disconnect", h.form(url.Values{}), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("other disconnect %d", code)
+	}
+	row, err := h.st.ConnectionSSHKey(context.Background(), user.ID, connect.DigitalOcean)
+	if err != nil || row.Fingerprint != fp {
+		t.Fatal("another user removed the key")
+	}
+	if got, err := h.st.ConnectionValue(context.Background(), user.ID, connect.DigitalOcean); err != nil || got != connectCanary {
+		t.Fatal("another user removed the token")
+	}
+	h.login("ssh-page@example.com", "correct-horse-1", secret, ip, false)
 	code, _, _ = h.do(http.MethodPost, "/settings/connections/digitalocean/disconnect", h.form(url.Values{}), ip, nil)
 	if code != http.StatusSeeOther {
 		t.Fatalf("disconnect %d", code)
 	}
-	row, err := h.st.ConnectionSSHKey(context.Background(), user.ID, connect.DigitalOcean)
-	if err != nil || row.Fingerprint != fp {
-		t.Fatal("disconnect removed the key")
+	if _, err := h.st.ConnectionSSHKey(context.Background(), user.ID, connect.DigitalOcean); err != store.ErrNotFound {
+		t.Fatal("disconnect left the key")
+	}
+	if _, err := h.st.SSHKeySeed(context.Background(), user.ID, connect.DigitalOcean); err != store.ErrNotFound {
+		t.Fatal("disconnect left the seed")
+	}
+	if _, err := h.st.ConnectionValue(context.Background(), user.ID, connect.DigitalOcean); err != store.ErrNotFound {
+		t.Fatal("disconnect left the token")
+	}
+	code, cleared, _ := h.do(http.MethodGet, "/settings/connections/digitalocean?notice=disconnected", "", ip, nil)
+	if code != 200 || strings.Contains(cleared, `id="conn-ssh"`) || strings.Contains(cleared, fp) || strings.Contains(cleared, seed) || strings.Contains(cleared, connectCanary) || strings.Contains(cleared, ">Disconnect<") || !strings.Contains(cleared, "Saved credentials are removed from your vault.") {
+		t.Fatalf("cleared %d", code)
 	}
 	guest := guestToken(t, h, agent)
 	code, pull, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{"Authorization": "Bearer " + guest})
 	if code != 200 || strings.Contains(pull, seed) || strings.Contains(pull, connectCanary) || strings.Contains(pull, "DIGITALOCEAN_SSH_KEY") || strings.Contains(pull, fp) {
 		t.Fatalf("pull %d", code)
 	}
-	otherUser, otherSecret := h.account("ssh-page-other@example.com", "Bea", "correct-horse-1")
 	h.login("ssh-page-other@example.com", "correct-horse-1", otherSecret, ip, false)
 	code, otherPage, _ := h.do(http.MethodGet, "/settings/connections/digitalocean", "", ip, nil)
 	if code != 200 || strings.Contains(otherPage, fp) || strings.Contains(otherPage, seed) || strings.Contains(otherPage, `id="conn-ssh"`) {

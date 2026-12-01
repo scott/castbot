@@ -8,4 +8,4 @@ Search the public web and read one public page. The search key stays in the vaul
 
 There is no POST, no stored cookie, and no browser on the control plane.
 
-Reads are always-allow until you change them. Disconnect keeps the vault row and turns the connection off for every agent.
+Reads are always-allow until you change them. Disconnect removes the vault row and turns the connection off for every agent.

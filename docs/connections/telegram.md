@@ -4,4 +4,4 @@ One chat the owner named. The bot token and the chat id stay in the vault under 
 
 Reads: `telegram_read` for recent messages in that chat. A read does not delete messages. Writes, which ask first: `telegram_send` to that chat only. There is no other group, and no admin method.
 
-Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect keeps the vault row and turns the connection off for every agent.
+Reads are always-allow until you change them. Writes stay ask until you change them. Disconnect removes the vault row and turns the connection off for every agent.

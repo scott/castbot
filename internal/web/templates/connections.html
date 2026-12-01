@@ -35,7 +35,7 @@
 </div>
 </form>
 </section>
-<div class="acts conn-acts"><button class="btn pri" id="conn-save" type="submit" form="conn-form">{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Save{{else}}Connect{{end}}</button>{{if .Connections.Detail.OAuth}}<form method="post" action="/settings/connections/{{.Connections.Detail.ID}}/oauth/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="conn-oauth" type="submit">Connect</button></form>{{end}}{{if .Connections.Detail.On}}<form id="conn-disconnect" method="post" action="/settings/connections/{{.Connections.Detail.ID}}/disconnect"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit">Disconnect</button></form>{{end}}</div>
+<div class="acts conn-acts"><button class="btn pri" id="conn-save" type="submit" form="conn-form">{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Save{{else}}Connect{{end}}</button>{{if .Connections.Detail.OAuth}}<form method="post" action="/settings/connections/{{.Connections.Detail.ID}}/oauth/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="conn-oauth" type="submit">Connect</button></form>{{end}}{{if or .Connections.Detail.On .Connections.Detail.HasSecret .Connections.Detail.SSHKey}}<form id="conn-disconnect" method="post" action="/settings/connections/{{.Connections.Detail.ID}}/disconnect"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit">Disconnect</button></form>{{end}}</div>
 {{else}}
 <section class="card" aria-labelledby="conn-h"><div class="card-h"><h3 id="conn-h">Connections</h3></div>
 <p class="muted small">A connection applies to every agent you own. A running agent reloads. No new machine.</p>

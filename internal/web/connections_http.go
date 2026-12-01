@@ -218,6 +218,10 @@ func (s *Server) connectionDisconnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	if err := s.store.DeleteConnectionVault(r.Context(), user.ID, panel.ID); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
 	http.Redirect(w, r, "/settings/connections/"+url.PathEscape(panel.ID)+"?notice=disconnected", http.StatusSeeOther)
 }
 
@@ -375,7 +379,7 @@ func connectionNotice(kind string) string {
 	case "saved":
 		return "Saved. Every agent you own uses these choices."
 	case "disconnected":
-		return "Disconnected. Tool choices stay. Every agent you own is off until you connect again."
+		return "Disconnected. Saved credentials are removed from your vault. Tool choices stay. Every agent you own is off until you connect again."
 	case "ssh":
 		return "Connected. The SSH key could not be registered yet."
 	case "ssh-saved":

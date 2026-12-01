@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -234,6 +235,43 @@ func (s *Store) ConnectionValue(ctx context.Context, userID, connection string) 
 		return "", err
 	}
 	return s.DecryptSecret(ctx, userID, sec.ID)
+}
+
+// DeleteConnectionVault removes vault rows this connection stored.
+// That is the connection secret, a DigitalOcean SSH seed and its public
+// key row, and any pending authorization state. A missing row is success.
+// Tool levels are not vault rows and stay. Another user's rows stay.
+func (s *Store) DeleteConnectionVault(ctx context.Context, userID, connection string) error {
+	if _, ok := connect.PanelLookup(connection); !ok {
+		return ErrInvalid
+	}
+	user, err := s.GetUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if connect.SecretName(connection) != "" {
+		if err := s.deleteConnectionSecret(ctx, userID, connection); err != nil {
+			return err
+		}
+	}
+	if connection == connect.DigitalOcean {
+		if err := s.deleteConnectionSSH(ctx, user, connection); err != nil {
+			return err
+		}
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM oauth_states WHERE user_id = ? AND workspace_id = ? AND connection = ?`, user.ID, user.WorkspaceID, connection)
+	return err
+}
+
+func (s *Store) deleteConnectionSecret(ctx context.Context, userID, connection string) error {
+	sec, err := s.ConnectionSecret(ctx, userID, connection)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.DeleteSecret(ctx, userID, sec.ID)
 }
 
 // EnableConnection records a proxy grant for one agent. The secret must already exist.
