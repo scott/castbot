@@ -26,6 +26,18 @@ The four downloaded archives are checked with SHA256 during the image build. The
 
 The castbot catalog does not include `write_file`, `edit_file`, or `web_fetch` yet. Those wait for a later Cast pin. Upstream, `web_fetch` now defaults to `ask` (castagent#427). Until that pin, fetching a page is `bash` plus `curl`, and `bash` stays `ask`.
 
+## Model context
+
+On this pin the guest keeps the live model context in the process and in `memory/context/<sha256 of the session id>.json` (mode 0600). That file is what the model sees on the next turn. The chat castbot stores is the full transcript and is not compacted or rewritten.
+
+The guest compacts when the system prompt plus the stored session passes half of the selected model's context window, counted as characters divided by 4. A model with no listed window uses 80,000 estimated tokens. The window list is fixed in the guest. The `context_size` report shows that budget, and the window when one is listed. The tool takes no arguments.
+
+It keeps the latest 8 messages verbatim and replaces the older tail with one summary. A long tail is summarized in at most three passes, and those passes are stored as that one summary. A failed summary drops the oldest messages instead and leaves a short marker. A tool result the model is about to see is cut at 32,000 characters: the first 8,000, a one-line note, and the last 8,000. The report does not quote the conversation. The tool is always registered on this image, including when `agent.yaml` omits it. It is not a Shell Action, and turning shell off does not remove it. There is no settings row for it.
+
+The context file is skipped when it would be over 4 MB. The 50-turn, about 100 KB seed still caps the transcript sent on the first open. That payload seeds a guest that has no context file. A warm guest ignores it.
+
+A machine keeps its old image until Replace machine. An old image has no `context_size` tool and does not compact. Replace machine copies `memory/`, including the context file. This repository does not retag `CASTBOT_IMAGE` for this change.
+
 ## Writable prefix
 
 `/app/.local` is owned by `nobody`, group `castwork`, and is not world-writable. The runtime account's only group is `castwork`, and `agent` is in that group. The directory is setgid, so files created there stay in that group. A command whose groups are anything else is refused. `/app/.local/bin` is last on `PATH`, after the system directories, so a program installed there cannot shadow `git`, `python`, or castlet. Git treats `/app/agent` and repositories inside it as safe directories, because the runtime and a command share that workspace. Castlet state and the permission copy of `agent.yaml` live next to the workspace, not inside it. Command temporary files use `/app/.agent-tmp`. The runtime asks castlet to start a command. Stopping that request stops the command and the processes it started.

@@ -21,6 +21,7 @@ import (
 
 const (
 	// HistoryTurns is the newest transcript entries sent on a first open.
+	// The cap seeds a guest that has no context file. The guest compacts the live session.
 	HistoryTurns = 50
 	// HistoryBytes is the cap on the role and text of those entries.
 	// The smaller of this and HistoryTurns wins.

@@ -4,7 +4,8 @@
 // The model list is the manifest copied from scott/castagent
 // python/cast/providers/manifest.json at ad6b1ee21462ce4c6a917ace7b8a15b3d99ef077.
 // DigitalOcean default and fallback ids were updated in this repo after that copy.
-// Builtin tool names match python/cast/agent/runtime.py BUILTIN_TOOLS at that commit.
+// Builtin tool names match python/cast/agent/runtime.py BUILTIN_TOOLS at the
+// Dockerfile CAST_COMMIT. context_size is a read tool. It is not a Shell Action.
 // Permission levels match python/cast/harness/permissions.py.
 package castcfg
 
@@ -117,8 +118,9 @@ type Tool struct {
 	Write bool
 }
 
-// Tools is the runtime builtin catalog. Write tools default to ask.
-func Tools() []Tool {
+// ShellTools are the Shell Actions builtins. context_size is not one of them.
+// Turning shell off drops these names and leaves context_size in place.
+func ShellTools() []Tool {
 	return []Tool{
 		{Name: "bash", Write: true},
 		{Name: "read"},
@@ -130,6 +132,13 @@ func Tools() []Tool {
 		{Name: "git_diff"},
 		{Name: "git_add", Write: true},
 	}
+}
+
+// Tools is the runtime builtin catalog. Write tools default to ask.
+// context_size is always allowed unless the bundle sets another level.
+func Tools() []Tool {
+	tools := append([]Tool{}, ShellTools()...)
+	return append(tools, Tool{Name: "context_size"})
 }
 
 // KnownTool reports whether name is a builtin the runtime loads.

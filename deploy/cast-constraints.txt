@@ -1,4 +1,4 @@
-# Dependencies of castagent 7ff2981a4737d934a935bc48ccb95c026201c956.
+# Dependencies of castagent 25b52097a3ea6f3e5f518ac2f7414f71a470311e.
 # The cast package itself is that tarball, not a line in this list.
 annotated-types==0.8.0
 anthropic==1.17.0

@@ -452,11 +452,41 @@ func hasTool(spec castcfg.Spec, name string) bool {
 	return false
 }
 
+func TestApplyShellToolsKeepsContextSize(t *testing.T) {
+	spec := castcfg.Spec{
+		Tools:       []string{"bash", "context_size", "custom"},
+		Permissions: map[string]string{"bash": "ask", "context_size": "deny"},
+	}
+	applyShellTools(&spec, false, nil)
+	if hasTool(spec, "bash") || spec.Permissions["bash"] != "" {
+		t.Fatalf("shell stayed %#v", spec)
+	}
+	if !hasTool(spec, "context_size") || spec.Permissions["context_size"] != "deny" || !hasTool(spec, "custom") {
+		t.Fatalf("context %#v %#v", spec.Tools, spec.Permissions)
+	}
+
+	spec.Tools = []string{"bash"}
+	spec.Permissions = map[string]string{"bash": "ask"}
+	applyShellTools(&spec, true, map[string]string{"bash": "deny"})
+	if !hasTool(spec, "bash") || spec.Permissions["bash"] != "deny" {
+		t.Fatalf("bash %#v", spec.Permissions["bash"])
+	}
+	if !hasTool(spec, "context_size") || spec.Permissions["context_size"] != "always-allow" {
+		t.Fatalf("added %#v %#v", spec.Tools, spec.Permissions["context_size"])
+	}
+	if spec.Tools[len(spec.Tools)-1] != "context_size" {
+		t.Fatalf("order %#v", spec.Tools)
+	}
+}
+
 func assertNoShell(t *testing.T, spec castcfg.Spec) {
 	t.Helper()
-	for _, tool := range castcfg.Tools() {
+	for _, tool := range castcfg.ShellTools() {
 		if hasTool(spec, tool.Name) || spec.Permissions[tool.Name] != "" {
 			t.Fatalf("shell tool %s stayed %#v", tool.Name, spec.Permissions[tool.Name])
 		}
+	}
+	if !hasTool(spec, "context_size") || spec.Permissions["context_size"] != "always-allow" {
+		t.Fatalf("context_size %#v %#v", spec.Tools, spec.Permissions["context_size"])
 	}
 }
