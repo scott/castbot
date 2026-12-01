@@ -215,3 +215,59 @@ func TestRejectsSecretsKeyMatchingSession(t *testing.T) {
 		t.Fatal("error included a key")
 	}
 }
+
+func TestLoadOAuthFile(t *testing.T) {
+	idKey := "CASTBOT_OAUTH_FILETEST_CLIENT_ID"
+	secretKey := "CASTBOT_OAUTH_FILETEST_CLIENT_SECRET"
+	t.Setenv(idKey, "")
+	os.Unsetenv(idKey)
+	t.Setenv(secretKey, "")
+	os.Unsetenv(secretKey)
+	t.Setenv("CASTBOT_OAUTH_ENVONLY_CLIENT_ID", "env-only-id")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "castbot.env")
+	body := "" +
+		"CASTBOT_SESSION_KEY=" + fakeSessionKey() + "\n" +
+		"CASTBOT_SECRETS_KEY=" + fakeSecretsKey() + "\n" +
+		idKey + "=\"cid-file\"\n" +
+		secretKey + "='csecret-file'\n" +
+		"CASTBOT_OAUTH_OTHER_CLIENT_ID=cid-other\n" +
+		"CASTBOT_OAUTH_OTHER_CLIENT_SECRET=\n" +
+		"CASTBOT_OAUTH_slack_CLIENT_ID=cid-lower\n" +
+		"CASTBOT_OAUTH_FILETEST_TOKEN=not-a-pair\n" +
+		"CASTBOT_NOT_OAUTH=nope\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv(idKey) != "" || os.Getenv(secretKey) != "" {
+		t.Fatal("file exported")
+	}
+	if _, ok := cfg.OAuthFile["CASTBOT_OAUTH_ENVONLY_CLIENT_ID"]; ok {
+		t.Fatal("process env copied")
+	}
+	if len(cfg.OAuthFile) != 3 {
+		t.Fatalf("pairs %d", len(cfg.OAuthFile))
+	}
+	if cfg.OAuthFile[idKey] != "cid-file" {
+		t.Fatal("file client id")
+	}
+	if cfg.OAuthFile[secretKey] != "csecret-file" {
+		t.Fatal("file client secret")
+	}
+	if cfg.OAuthFile["CASTBOT_OAUTH_OTHER_CLIENT_ID"] != "cid-other" {
+		t.Fatal("other id")
+	}
+	if _, ok := cfg.OAuthFile["CASTBOT_OAUTH_OTHER_CLIENT_SECRET"]; ok {
+		t.Fatal("empty secret kept")
+	}
+	if _, ok := cfg.OAuthFile["CASTBOT_OAUTH_slack_CLIENT_ID"]; ok {
+		t.Fatal("lower id kept")
+	}
+	if _, ok := cfg.OAuthFile["CASTBOT_OAUTH_FILETEST_TOKEN"]; ok || cfg.OAuthFile["CASTBOT_NOT_OAUTH"] != "" {
+		t.Fatal("unrelated key kept")
+	}
+}

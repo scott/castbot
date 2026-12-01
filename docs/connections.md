@@ -52,7 +52,7 @@ Shell Actions is the builtin tool policy: bash, read, glob, and the git tools. I
 
 ## OAuth
 
-OAuth is used when the catalog entry has a spec and both client environment variables and `CASTBOT_PUBLIC_URL` are set. Otherwise the paste field stays. The access token and the refresh token stay in the vault. The settings page shows no characters of an OAuth token. A failed refresh says "This connection needs to be connected again." Telegram, Web, and Stripe have no spec. A pasted token already saved keeps working until the owner connects again. There is no new guest secret result.
+OAuth is used when the catalog entry has a spec, both sides of its client pair are non-empty, and `CASTBOT_PUBLIC_URL` is set. The pair is read from the env file. A non-empty process environment value overrides that side. Otherwise the paste field stays. The access token and the refresh token stay in the vault. The settings page shows no characters of an OAuth token. A failed refresh says "This connection needs to be connected again." Telegram, Web, and Stripe have no spec. A pasted token already saved keeps working until the owner connects again. There is no new guest secret result.
 
 ## How a call is made
 

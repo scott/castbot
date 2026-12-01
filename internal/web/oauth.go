@@ -14,13 +14,63 @@ import (
 	"github.com/scott/castbot/internal/store"
 )
 
+// SetOAuthFile stores client pairs loaded from the env file.
+// A non-empty process environment value overrides that side later.
+// Empty values are dropped. The pairs are not logged.
+func (s *Server) SetOAuthFile(pairs map[string]string) {
+	var cp map[string]string
+	for key, val := range pairs {
+		val = strings.TrimSpace(val)
+		if val == "" {
+			continue
+		}
+		if cp == nil {
+			cp = map[string]string{}
+		}
+		cp[key] = val
+	}
+	s.mu.Lock()
+	s.oauthFile = cp
+	s.mu.Unlock()
+}
+
+// oauthClient returns the client pair for a catalog id.
+// The process environment wins for each side that is non-empty.
+// The env file fills a side the process left empty.
+func (s *Server) oauthClient(id string) (clientID, clientSecret string) {
+	clientID, clientSecret = connect.OAuthClient(id)
+	if clientID != "" && clientSecret != "" {
+		return clientID, clientSecret
+	}
+	s.mu.Lock()
+	file := s.oauthFile
+	s.mu.Unlock()
+	key := strings.ToUpper(strings.TrimSpace(id))
+	if clientID == "" {
+		clientID = file["CASTBOT_OAUTH_"+key+"_CLIENT_ID"]
+	}
+	if clientSecret == "" {
+		clientSecret = file["CASTBOT_OAUTH_"+key+"_CLIENT_SECRET"]
+	}
+	return clientID, clientSecret
+}
+
+// oauthReady is true when this entry can start an authorization code grant.
+func (s *Server) oauthReady(entry connect.Entry) bool {
+	if entry.OAuth == nil {
+		return false
+	}
+	clientID, clientSecret := s.oauthClient(entry.ID)
+	return clientID != "" && clientSecret != "" && strings.TrimSpace(s.publicBase()) != ""
+}
+
 func (s *Server) connectionOAuthStart(w http.ResponseWriter, r *http.Request) {
 	user, _, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	entry, found := connect.Lookup(r.PathValue("id"))
-	if !found || !connect.OAuthReady(entry, s.publicBase()) {
+	if !found || !s.oauthReady(entry) {
 		s.missing(w, store.ErrNotFound)
 		return
 	}
@@ -38,7 +88,7 @@ func (s *Server) connectionOAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	clientID, _ := connect.OAuthClient(entry.ID)
+	clientID, _ := s.oauthClient(entry.ID)
 	loc, err := connect.AuthorizeURL(entry.OAuth, clientID, connect.RedirectURI(s.publicBase()), state, verifier)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -64,11 +114,11 @@ func (s *Server) connectionOAuthCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	entry, found := connect.Lookup(connection)
-	if !found || !connect.OAuthReady(entry, s.publicBase()) {
+	if !found || !s.oauthReady(entry) {
 		http.Redirect(w, r, "/settings/connections?error=oauth", http.StatusSeeOther)
 		return
 	}
-	clientID, clientSecret := connect.OAuthClient(entry.ID)
+	clientID, clientSecret := s.oauthClient(entry.ID)
 	tok, err := connect.Exchange(r.Context(), entry.OAuth, clientID, clientSecret, code, connect.RedirectURI(s.publicBase()), verifier)
 	if err != nil {
 		http.Redirect(w, r, "/settings/connections?error=oauth", http.StatusSeeOther)
@@ -163,7 +213,7 @@ func (s *Server) connectionAccess(ctx context.Context, userID, connection, rawVa
 		return access, extra, nil
 	}
 	entry, found := connect.Lookup(connection)
-	if refresh == "" || !found || !connect.OAuthReady(entry, s.publicBase()) {
+	if refresh == "" || !found || !s.oauthReady(entry) {
 		return "", "", connect.ErrReconnect
 	}
 	mu := s.oauthLock(userID, connection)
@@ -187,10 +237,10 @@ func (s *Server) connectionAccess(ctx context.Context, userID, connection, rawVa
 	if !oauthRefreshDue(s.store.Now(), expiry) {
 		return access, extra, nil
 	}
-	if refresh == "" || !connect.OAuthReady(entry, s.publicBase()) {
+	if refresh == "" || !s.oauthReady(entry) {
 		return "", "", connect.ErrReconnect
 	}
-	clientID, clientSecret := connect.OAuthClient(entry.ID)
+	clientID, clientSecret := s.oauthClient(entry.ID)
 	next, err := connect.Refresh(ctx, entry.OAuth, clientID, clientSecret, connect.OAuthToken{
 		Access: access, Refresh: refresh, Expiry: expiry, Extra: extra,
 	})

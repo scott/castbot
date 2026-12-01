@@ -41,6 +41,12 @@ type Config struct {
 	// so the stored owner choice, or prompt, still applies. The key is
 	// optional. A file without it still loads.
 	UpdateMode string
+	// OAuthFile holds non-empty CASTBOT_OAUTH_<ID>_CLIENT_ID and
+	// CASTBOT_OAUTH_<ID>_CLIENT_SECRET values from the env file.
+	// The process environment is not copied here, and these values are
+	// not exported into it. A non-empty process value overrides that side
+	// when a connection is used.
+	OAuthFile map[string]string
 }
 
 // Load reads CASTBOT_ENV_FILE (or castbot.env). The file must be mode 0600.
@@ -166,7 +172,48 @@ func LoadFile(path string) (Config, error) {
 			cfg.UpdateMode = mode
 		}
 	}
+	cfg.OAuthFile = oauthPairs(vals)
 	return cfg, nil
+}
+
+// oauthPairs keeps client pairs from the env file. Empty values stay out
+// so a placeholder line does not turn Connect on. Other keys stay out.
+func oauthPairs(vals map[string]string) map[string]string {
+	var out map[string]string
+	for key, val := range vals {
+		if val == "" || !oauthClientKey(key) {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[key] = val
+	}
+	return out
+}
+
+// oauthClientKey matches CASTBOT_OAUTH_<ID>_CLIENT_ID or _CLIENT_SECRET.
+// ID is the catalog id in upper case.
+func oauthClientKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "CASTBOT_OAUTH_")
+	if !ok {
+		return false
+	}
+	id, field, ok := strings.Cut(rest, "_CLIENT_")
+	if !ok || (field != "ID" && field != "SECRET") {
+		return false
+	}
+	if id == "" || id[0] < 'A' || id[0] > 'Z' {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // RejectDevEcho reports when the echo flag is set on a public https URL.

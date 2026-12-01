@@ -149,9 +149,12 @@ type Server struct {
 	connectDial *connect.Dial
 	oauthMu     sync.Mutex
 	oauthGates  map[string]*sync.Mutex
-	mcp         *connect.Pool
-	doMCP       *connect.Remote
-	models      *modellist.Catalog
+	// oauthFile is the client pairs from the env file. The process
+	// environment overrides each side when that side is non-empty.
+	oauthFile map[string]string
+	mcp       *connect.Pool
+	doMCP     *connect.Remote
+	models    *modellist.Catalog
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
