@@ -30,9 +30,11 @@ The castbot catalog does not include `write_file`, `edit_file`, or `web_fetch` y
 
 On this pin the guest keeps the live model context in the process and in `memory/context/<sha256 of the session id>.json` (mode 0600). That file is what the model sees on the next turn. The chat castbot stores is the full transcript and is not compacted or rewritten.
 
-The guest compacts when the system prompt plus the stored session is over 80,000 estimated tokens, counted as characters divided by 4. It keeps the latest 8 messages verbatim and replaces the older tail with one summary. A failed summary drops the oldest messages instead and leaves a short marker. A tool result the model is about to see is cut at 32,000 characters: the first 8,000, a one-line note, and the last 8,000. The agent can call `context_size` for counts of the current turn. The report does not quote the conversation. The tool takes no arguments. It is always registered on this image, including when `agent.yaml` omits it. It is not a Shell Action, and turning shell off does not remove it. There is no settings row for it.
+The guest compacts when the system prompt plus the stored session passes half of the selected model's context window, counted as characters divided by 4. A model with no listed window uses 80,000 estimated tokens. The window list is fixed in the guest. The `context_size` report shows that budget, and the window when one is listed. The tool takes no arguments.
 
-The 50-turn, about 100 KB seed still caps the transcript sent on the first open. That payload seeds a guest that has no context file. A warm guest ignores it.
+It keeps the latest 8 messages verbatim and replaces the older tail with one summary. A long tail is summarized in at most three passes, and those passes are stored as that one summary. A failed summary drops the oldest messages instead and leaves a short marker. A tool result the model is about to see is cut at 32,000 characters: the first 8,000, a one-line note, and the last 8,000. The report does not quote the conversation. The tool is always registered on this image, including when `agent.yaml` omits it. It is not a Shell Action, and turning shell off does not remove it. There is no settings row for it.
+
+The context file is skipped when it would be over 4 MB. The 50-turn, about 100 KB seed still caps the transcript sent on the first open. That payload seeds a guest that has no context file. A warm guest ignores it.
 
 A machine keeps its old image until Replace machine. An old image has no `context_size` tool and does not compact. Replace machine copies `memory/`, including the context file. This repository does not retag `CASTBOT_IMAGE` for this change.
 
