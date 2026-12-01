@@ -93,7 +93,7 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 	token := trimSecretInput(r.FormValue("token"))
 	postedToken := token != ""
 	entry, _ := connect.Lookup(panel.ID)
-	oauthOn := connect.OAuthReady(entry, s.publicBase())
+	oauthOn := s.oauthReady(entry)
 	if oauthOn {
 		// A hidden field must not paste over an authorization code grant.
 		token = ""
@@ -307,7 +307,7 @@ func (s *Server) connectionDetail(ctx context.Context, userID string, panel conn
 	}
 	oauthOn := false
 	if entry, ok := connect.Lookup(panel.ID); ok {
-		oauthOn = connect.OAuthReady(entry, s.publicBase())
+		oauthOn = s.oauthReady(entry)
 	}
 	return connDetail{
 		ID: panel.ID, Title: panel.Title, Body: panel.Body, TokenLabel: panel.TokenLabel,

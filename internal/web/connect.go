@@ -786,7 +786,7 @@ func (s *Server) submitSecret(w http.ResponseWriter, r *http.Request) {
 		s.submitEnvSecret(w, r, user, row)
 		return
 	}
-	oauthOn := connect.OAuthReady(entry, s.publicBase())
+	oauthOn := s.oauthReady(entry)
 	value := trimSecretInput(r.FormValue("value"))
 	if oauthOn {
 		// A crafted card post must not paste over an authorization code grant.
@@ -971,7 +971,7 @@ func (s *Server) presentSecret(user store.User, row store.SecretRequest, csrf st
 		label = entry.TokenLabel
 	}
 	_, err := s.store.ConnectionSecret(context.Background(), user.ID, row.Connection)
-	oauthOn := connect.OAuthReady(entry, s.publicBase())
+	oauthOn := s.oauthReady(entry)
 	view := cardView{
 		ID: row.ID, Tool: title, CSRF: csrf, Secret: true,
 		Reason: connect.ScrubReason(row.Reason), FieldLabel: label,

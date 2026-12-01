@@ -483,3 +483,196 @@ func TestOAuthChatCard(t *testing.T) {
 		t.Fatalf("paste card %d", code)
 	}
 }
+
+func clearOAuthTestEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_ID",
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET",
+		"CASTBOT_OAUTH_GITHUB_CLIENT_ID",
+		"CASTBOT_OAUTH_GITHUB_CLIENT_SECRET",
+	} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+}
+
+func TestOAuthFilePairShowsConnect(t *testing.T) {
+	ip := "203.0.113.87:9"
+	clearOAuthTestEnv(t)
+	var matched atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		if r.PostForm.Get("client_id") == "client-file-id" && r.PostForm.Get("client_secret") == "client-file-secret" {
+			matched.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"access-test-value","refresh_token":"refresh-test-value","expires_in":3600}`))
+			return
+		}
+		http.Error(w, "no", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+	spec := &connect.OAuthSpec{
+		AuthorizeURL: "https://auth.example/authorize",
+		TokenURL:     "https://auth.example/token",
+		Scopes:       []string{"read"},
+		PKCE:         true,
+	}
+	h := newHarness(t)
+	user, secret := h.account("ada@example.com", "Ada", "correct-horse-1")
+	h.login("ada@example.com", "correct-horse-1", secret, ip, false)
+	registerOAuthTest(t, spec)
+	spec.TokenURL = ts.URL + "/token"
+	h.srv.SetOAuthFile(map[string]string{
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_ID":     "client-file-id",
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET": "client-file-secret",
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_EXTRA":  "",
+	})
+	h.srv.SetHost(nil, "", "")
+	code, page, _ := h.do(http.MethodGet, "/settings/connections/oauthtest", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `id="conn-token"`) || strings.Contains(page, `id="conn-oauth"`) {
+		t.Fatalf("no public %d", code)
+	}
+	h.srv.SetHost(nil, "", "https://castbot.example")
+	code, page, _ = h.do(http.MethodGet, "/settings/connections/oauthtest", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `id="conn-oauth"`) || strings.Contains(page, `id="conn-token"`) || strings.Contains(page, "client-file-secret") {
+		t.Fatalf("file page %d", code)
+	}
+	code, paste, _ := h.do(http.MethodGet, "/settings/connections/github", "", ip, nil)
+	if code != 200 || !strings.Contains(paste, `id="conn-token"`) || strings.Contains(paste, `id="conn-oauth"`) {
+		t.Fatalf("github paste %d", code)
+	}
+	agent := vaultAgent(t, h.st, user.ID, "Atlas")
+	if _, _, err := h.st.CreateSecretRequest(context.Background(), user.ID, agent.ID, "", "", "oauthtest", "connect the sample", h.st.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	code, card, _ := h.do(http.MethodGet, "/agents/"+agent.ID, "", ip, nil)
+	if code != 200 || !strings.Contains(card, "Connect this from Settings. The token stays in your vault.") || strings.Contains(card, "secret-in-") || strings.Contains(card, "client-file-secret") {
+		t.Fatalf("card %d", code)
+	}
+	code, body, hdr := h.do(http.MethodPost, "/settings/connections/oauthtest/oauth/start", h.form(nil), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("start %d", code)
+	}
+	loc := hdr.Get("Location")
+	if !strings.Contains(loc, "client_id=client-file-id") || strings.Contains(loc, "client-file-secret") {
+		t.Fatal("start id")
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.Query().Get("state") == "" {
+		t.Fatal("start state")
+	}
+	code, body, hdr = h.do(http.MethodGet, "/settings/connections/oauth/callback?state="+url.QueryEscape(u.Query().Get("state"))+"&code=code-test-value", "", ip, nil)
+	if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "/settings/connections/oauthtest?notice=connected") || strings.Contains(body, "client-file-secret") {
+		t.Fatalf("callback %d", code)
+	}
+	if !matched.Load() {
+		t.Fatal("token pair")
+	}
+	saved, err := h.st.ConnectionValue(context.Background(), user.ID, "oauthtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, refresh, _, _, ok := connect.ParseOAuth(saved)
+	if !ok || access != "access-test-value" || refresh != "refresh-test-value" || strings.Contains(saved, "client-file-secret") {
+		t.Fatal("vault")
+	}
+}
+
+func TestOAuthFileEnvSideWins(t *testing.T) {
+	ip := "203.0.113.88:9"
+	clearOAuthTestEnv(t)
+	type pair struct{ id, secret string }
+	var want atomic.Value
+	want.Store(pair{id: "client-env-id", secret: "client-file-secret"})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		exp := want.Load().(pair)
+		if r.PostForm.Get("client_id") != exp.id || r.PostForm.Get("client_secret") != exp.secret {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"access-test-value","refresh_token":"refresh-test-value","expires_in":3600}`))
+	}))
+	defer ts.Close()
+	h := newHarness(t)
+	_, secret := h.account("ada@example.com", "Ada", "correct-horse-1")
+	h.login("ada@example.com", "correct-horse-1", secret, ip, false)
+	spec := registerOAuthTest(t, &connect.OAuthSpec{
+		AuthorizeURL: "https://auth.example/authorize",
+		TokenURL:     "https://auth.example/token",
+		Scopes:       []string{"read"},
+		PKCE:         true,
+	})
+	spec.TokenURL = ts.URL + "/token"
+	h.srv.SetOAuthFile(map[string]string{
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_ID":     "client-file-id",
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET": "client-file-secret",
+	})
+	h.srv.SetHost(nil, "", "https://castbot.example")
+	t.Setenv("CASTBOT_OAUTH_OAUTHTEST_CLIENT_ID", "client-env-id")
+	start := func() string {
+		t.Helper()
+		code, _, hdr := h.do(http.MethodPost, "/settings/connections/oauthtest/oauth/start", h.form(nil), ip, nil)
+		if code != http.StatusSeeOther {
+			t.Fatalf("start %d", code)
+		}
+		loc := hdr.Get("Location")
+		if strings.Contains(loc, "client-file-secret") || strings.Contains(loc, "client-env-secret") || strings.Contains(loc, "client-file-id") {
+			t.Fatal("start leaked")
+		}
+		if !strings.Contains(loc, "client_id=client-env-id") {
+			t.Fatal("start id")
+		}
+		u, err := url.Parse(loc)
+		if err != nil || u.Query().Get("state") == "" {
+			t.Fatal("start state")
+		}
+		return u.Query().Get("state")
+	}
+	finish := func(state string) {
+		t.Helper()
+		code, body, hdr := h.do(http.MethodGet, "/settings/connections/oauth/callback?state="+url.QueryEscape(state)+"&code=code-test-value", "", ip, nil)
+		if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "notice=connected") || strings.Contains(body, "client-file-secret") || strings.Contains(body, "client-env-secret") {
+			t.Fatalf("callback %d", code)
+		}
+	}
+	finish(start())
+	t.Setenv("CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET", "client-env-secret")
+	want.Store(pair{id: "client-env-id", secret: "client-env-secret"})
+	finish(start())
+}
+
+func TestOAuthFileHalfPairStaysPaste(t *testing.T) {
+	ip := "203.0.113.89:9"
+	clearOAuthTestEnv(t)
+	h := newHarness(t)
+	_, secret := h.account("ada@example.com", "Ada", "correct-horse-1")
+	h.login("ada@example.com", "correct-horse-1", secret, ip, false)
+	registerOAuthTest(t, nil)
+	h.srv.SetOAuthFile(map[string]string{
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_ID":     "client-file-id",
+		"CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET": "",
+	})
+	h.srv.SetHost(nil, "", "https://castbot.example")
+	id, gotSecret := h.srv.oauthClient("oauthtest")
+	if id != "client-file-id" || gotSecret != "" {
+		t.Fatal("half")
+	}
+	code, page, _ := h.do(http.MethodGet, "/settings/connections/oauthtest", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `id="conn-token"`) || strings.Contains(page, `id="conn-oauth"`) || strings.Contains(page, "client-file-id") {
+		t.Fatalf("paste %d", code)
+	}
+	t.Setenv("CASTBOT_OAUTH_OAUTHTEST_CLIENT_SECRET", "client-env-secret")
+	code, page, _ = h.do(http.MethodGet, "/settings/connections/oauthtest", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `id="conn-oauth"`) || strings.Contains(page, `id="conn-token"`) || strings.Contains(page, "client-env-secret") || strings.Contains(page, "client-file-id") {
+		t.Fatalf("merged %d", code)
+	}
+}

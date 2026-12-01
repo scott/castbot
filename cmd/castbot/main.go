@@ -81,6 +81,7 @@ func serve(args []string) {
 	defer stopRuntime()
 	app := web.New(st, cfg.SessionKey, client)
 	defer app.Close()
+	app.SetOAuthFile(cfg.OAuthFile)
 	if err := app.RewriteLegacySecretFP(context.Background()); err != nil {
 		log.Fatal(err)
 	}
