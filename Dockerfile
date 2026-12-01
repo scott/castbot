@@ -8,7 +8,7 @@
 #   docker build --target standin -t castbot-runtime:s03 .
 #
 # CASTLET_RUNTIME was checked against cast.runtime at
-# 7ff2981a4737d934a935bc48ccb95c026201c956:
+# 6e26fa6c4f53651fc5c7c5d6bafa93a2a9c31224:
 #   python -m cast.runtime --agent-path PATH --port PORT --host HOST
 
 FROM golang:1.27.4 AS gobuild
@@ -22,8 +22,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/castlet
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/castbot-toolrun ./cmd/castbot-toolrun
 
 FROM python:3.11-slim-bookworm AS cast
-ARG CAST_COMMIT=7ff2981a4737d934a935bc48ccb95c026201c956
-ARG CAST_SHA256=aa669f332b1da5337ed9db887f919ec7be510ecb3c55cb62a9786bf66791058a
+ARG CAST_COMMIT=6e26fa6c4f53651fc5c7c5d6bafa93a2a9c31224
+ARG CAST_SHA256=458f90373766dc12e9a266fac2bca13a9ffb8b13797b0a488f4cabd6caa48485
 COPY deploy/cast-constraints.txt /tmp/cast-constraints.txt
 # The base image already has CA certificates, so this stage does not run apt.
 RUN python -c "import hashlib,os,urllib.request; c=os.environ['CAST_COMMIT']; urllib.request.urlretrieve('https://github.com/scott/castagent/archive/'+c+'.tar.gz','/tmp/cast.tar.gz'); h=hashlib.sha256(open('/tmp/cast.tar.gz','rb').read()).hexdigest(); assert h==os.environ['CAST_SHA256'], h" \

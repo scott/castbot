@@ -12,7 +12,7 @@ func TestShellPanelMatchesBuiltinTools(t *testing.T) {
 	if !ok {
 		t.Fatal("shell")
 	}
-	tools := Tools()
+	tools := ShellTools()
 	if len(panel.Tools) != len(tools) {
 		t.Fatalf("panel %d builtin %d", len(panel.Tools), len(tools))
 	}

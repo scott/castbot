@@ -63,6 +63,7 @@ func TestCatalogWriteToolsAsk(t *testing.T) {
 		{Name: "git_log"},
 		{Name: "git_diff"},
 		{Name: "git_add", Write: true},
+		{Name: "context_size"},
 	}
 	got := Tools()
 	if len(got) != len(want) {

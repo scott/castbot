@@ -156,31 +156,42 @@ func applyShellTools(spec *castcfg.Spec, on bool, levels map[string]string) {
 	if spec.Permissions == nil {
 		spec.Permissions = map[string]string{}
 	}
+	shell := map[string]bool{}
+	for _, tool := range castcfg.ShellTools() {
+		shell[tool.Name] = true
+	}
 	var kept []string
 	for _, name := range spec.Tools {
-		if castcfg.KnownTool(name) {
+		if shell[name] || name == "context_size" {
 			continue
 		}
 		kept = append(kept, name)
 	}
-	for _, tool := range castcfg.Tools() {
+	for _, tool := range castcfg.ShellTools() {
 		delete(spec.Permissions, tool.Name)
 	}
+	level := castcfg.DefaultLevel("context_size")
+	if existing := spec.Permissions["context_size"]; existing != "" {
+		if norm, ok := castcfg.NormalizeLevel(existing); ok {
+			level = norm
+		}
+	}
+	spec.Permissions["context_size"] = level
 	if !on {
-		spec.Tools = kept
+		spec.Tools = append(kept, "context_size")
 		return
 	}
-	for _, tool := range castcfg.Tools() {
-		level := castcfg.DefaultLevel(tool.Name)
+	for _, tool := range castcfg.ShellTools() {
+		toolLevel := castcfg.DefaultLevel(tool.Name)
 		if lv := levels[tool.Name]; lv != "" {
 			if norm, ok := castcfg.NormalizeLevel(lv); ok {
-				level = norm
+				toolLevel = norm
 			}
 		}
 		kept = append(kept, tool.Name)
-		spec.Permissions[tool.Name] = level
+		spec.Permissions[tool.Name] = toolLevel
 	}
-	spec.Tools = kept
+	spec.Tools = append(kept, "context_size")
 }
 
 func sameNames(a, b []string) bool {
