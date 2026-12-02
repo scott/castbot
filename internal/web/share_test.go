@@ -307,6 +307,318 @@ func TestShareHomeOrder(t *testing.T) {
 	}
 }
 
+func TestSharePinAndSection(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ip := "203.0.113.48:9"
+	const password = "correct-horse-1"
+	owner, secret := h.account("pin-owner@example.com", "Alex Rivera", password)
+	var clockMu sync.Mutex
+	clock := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	h.st.SetNow(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return clock
+	})
+	advance := func(d time.Duration) {
+		t.Helper()
+		clockMu.Lock()
+		clock = clock.Add(d)
+		clockMu.Unlock()
+	}
+	signIn := func(email, totp string) {
+		t.Helper()
+		advance(31 * time.Second)
+		h.login(email, password, totp, ip, false)
+	}
+	signIn("pin-owner@example.com", secret)
+
+	desk, err := h.st.CreateSection(ctx, owner.ID, "Owner Desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	atlas, _, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{
+		SectionID: desk.ID, Name: "Atlas", Title: "Helper", Status: "ready",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Second)
+	moss, _, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{
+		SectionID: desk.ID, Name: "Moss", Title: "Second", Status: "ready",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pip := acceptMember(t, h, owner, "pin-pip@example.com", "Pip Lane", password)
+	quinn := acceptMember(t, h, owner, "pin-quinn@example.com", "Quinn Hale", password)
+	advance(time.Second)
+	if err := h.st.ShareAgent(ctx, owner.ID, atlas.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Second)
+	if err := h.st.ShareAgent(ctx, owner.ID, moss.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	faye := homeAgent(t, h, pip.ID, "Faye", h.st.Now())
+	research, err := h.st.CreateSection(ctx, pip.ID, "Research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedSec, err := h.st.SystemSection(ctx, pip.ID, "pinned")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, _ := h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("owner open %d", code)
+	}
+	before, err := h.st.GetAgent(ctx, owner.ID, atlas.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mossBefore, err := h.st.GetAgent(ctx, owner.ID, moss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.SectionID != desk.ID || before.LastUsedAt == "" {
+		t.Fatalf("owner baseline section %s used %q", before.SectionID, before.LastUsedAt)
+	}
+	code, body, _ := h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Atlas") {
+		t.Fatalf("owner pin %d %q", code, body)
+	}
+	code, body, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {research.ID}}), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Atlas") {
+		t.Fatalf("owner section %d %q", code, body)
+	}
+	if ownerMoved(t, h, before) || ownerMoved(t, h, mossBefore) {
+		t.Fatal("owner post wrote the agent")
+	}
+	code, body, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	deskBlock := secHTML(body, `aria-label="Collapse Owner Desk"`)
+	if code != http.StatusOK || !strings.Contains(deskBlock, `/agents/`+atlas.ID+`"`) || !strings.Contains(body, `id="ag-sub-`+atlas.ID+`">Helper`) || strings.Contains(body, `id="ag-sub-`+atlas.ID+`">Pinned`) || strings.Contains(body, `id="ag-sub-`+atlas.ID+`">Shared`) || strings.Contains(body, "Research") || strings.Contains(body, `/agents/`+atlas.ID+`/pin`) {
+		t.Fatal("owner sidebar changed")
+	}
+
+	h.logout(ip)
+	h.loginPassword("pin-pip@example.com", password, ip)
+	code, list, _ := h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	agentsBlock := secHTML(list, `id="sb-kind-agents"`)
+	if code != http.StatusOK || !nameOrder(agentsBlock, "Faye", "Moss", "Atlas") || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Shared`) || !strings.Contains(list, `id="ag-sub-`+moss.ID+`">Shared`) || strings.Contains(list, `aria-label="Collapse Pinned"`) || strings.Contains(list, "Owner Desk") {
+		t.Fatalf("grantee start %d", code)
+	}
+	if code, _, _ = h.do(http.MethodGet, "/agents/"+faye.ID, "", ip, nil); code != http.StatusOK {
+		t.Fatalf("open own %d", code)
+	}
+	advance(time.Second)
+	code, chat, _ := h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared</span>`) || !strings.Contains(chat, `id="composer"`) || !strings.Contains(chat, `id="chat-poll"`) || !strings.Contains(chat, `action="/agents/`+atlas.ID+`/pin"`) || !strings.Contains(chat, `action="/agents/`+atlas.ID+`/section"`) || !strings.Contains(chat, ">Pin<") || !strings.Contains(chat, "This places the bot in your sidebar only.") || strings.Contains(chat, `id="attach"`) || strings.Contains(chat, "You can read this chat.") {
+		t.Fatal("grantee controls missing")
+	}
+	opened := sharedCard(t, h, pip.ID, atlas.ID)
+	if opened.LastUsedAt == "" || opened.Pinned || opened.PlaceSection != "" || opened.SectionID != "" {
+		t.Fatalf("open place %#v", opened)
+	}
+	code, _, hdr := h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+		t.Fatalf("home before pin %d %s", code, hdr.Get("Location"))
+	}
+
+	code, _, hdr = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+		t.Fatalf("pin %d %s", code, hdr.Get("Location"))
+	}
+	pinned := sharedCard(t, h, pip.ID, atlas.ID)
+	if !pinned.Pinned || pinned.PlaceSection != "" || pinned.LastUsedAt != opened.LastUsedAt || pinned.SectionID != "" {
+		t.Fatalf("pin place %#v", pinned)
+	}
+	if ownerMoved(t, h, before) || ownerMoved(t, h, mossBefore) {
+		t.Fatal("pin wrote the owner agent")
+	}
+	code, _, hdr = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+		t.Fatalf("home after pin %d %s", code, hdr.Get("Location"))
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	agentsBlock = secHTML(list, `id="sb-kind-agents"`)
+	if code != http.StatusOK || !nameOrder(agentsBlock, "Faye", "Atlas", "Moss") || !strings.Contains(agentsBlock, `id="ag-sub-`+atlas.ID+`">Pinned</span>`) || strings.Contains(list, `aria-label="Collapse Pinned"`) || strings.Contains(list, `aria-label="Expand Pinned"`) {
+		t.Fatal("pin did not stay in Agents")
+	}
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Pinned</span>`) || !strings.Contains(chat, ">Unpin<") {
+		t.Fatal("open chat pin sub")
+	}
+	stamped := sharedCard(t, h, pip.ID, atlas.ID)
+
+	advance(time.Second)
+	if code, _, _ = h.do(http.MethodPost, "/agents/"+moss.ID+"/pin", h.form(nil), ip, nil); code != http.StatusSeeOther {
+		t.Fatalf("pin moss %d", code)
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	agentsBlock = secHTML(list, `id="sb-kind-agents"`)
+	if code != http.StatusOK || !nameOrder(agentsBlock, "Faye", "Moss", "Atlas") || !strings.Contains(agentsBlock, `id="ag-sub-`+moss.ID+`">Pinned</span>`) || !strings.Contains(agentsBlock, `id="ag-sub-`+atlas.ID+`">Pinned</span>`) || strings.Contains(list, `aria-label="Collapse Pinned"`) {
+		t.Fatal("newer pin did not sort first")
+	}
+	if code, _, _ = h.do(http.MethodPost, "/agents/"+moss.ID+"/pin", h.form(nil), ip, nil); code != http.StatusSeeOther {
+		t.Fatalf("unpin moss %d", code)
+	}
+
+	code, _, hdr = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {research.ID}}), ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+		t.Fatalf("section %d %s", code, hdr.Get("Location"))
+	}
+	placed := sharedCard(t, h, pip.ID, atlas.ID)
+	if !placed.Pinned || placed.PlaceSection != research.ID || placed.LastUsedAt != stamped.LastUsedAt || placed.SectionID != "" {
+		t.Fatalf("section place %#v", placed)
+	}
+	if ownerMoved(t, h, before) || ownerMoved(t, h, mossBefore) {
+		t.Fatal("section wrote the owner agent")
+	}
+	code, _, hdr = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+		t.Fatalf("home after section %d %s", code, hdr.Get("Location"))
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	agentsBlock = secHTML(list, `id="sb-kind-agents"`)
+	if code != http.StatusOK || strings.Contains(agentsBlock, `/agents/`+atlas.ID+`"`) || !nameOrder(agentsBlock, "Faye", "Moss") || strings.Contains(list, `aria-label="Collapse Pinned"`) {
+		t.Fatal("section move left Agents or entered Pinned")
+	}
+	if rel, link := strings.Index(list, `aria-label="Collapse Research"`), strings.Index(list, `/agents/`+atlas.ID+`"`); rel < 0 || link < rel || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Pinned</span>`) {
+		t.Fatal("pinned card did not stay in Research")
+	}
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Pinned · Research</span>`) || !strings.Contains(chat, `value="`+research.ID+`" selected`) {
+		t.Fatal("open chat section sub")
+	}
+
+	if code, _, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil); code != http.StatusSeeOther {
+		t.Fatalf("unpin %d", code)
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Shared</span>`) || strings.Contains(secHTML(list, `id="sb-kind-agents"`), `/agents/`+atlas.ID+`"`) {
+		t.Fatal("unpin left the section")
+	}
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared · Research</span>`) || !strings.Contains(chat, ">Pin<") {
+		t.Fatal("open chat shared section")
+	}
+
+	code, body, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {desk.ID}}), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Helper") {
+		t.Fatalf("foreign section %d %q", code, body)
+	}
+	code, _, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", "csrf=nope", ip, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("csrf %d", code)
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	rel, link := strings.Index(list, `aria-label="Collapse Research"`), strings.Index(list, `/agents/`+atlas.ID+`"`)
+	if code != http.StatusOK || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Shared</span>`) || rel < 0 || link < rel {
+		t.Fatal("rejected posts moved the card")
+	}
+
+	code, _, hdr = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {pinnedSec.ID}}), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("place in pinned section %d", code)
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	pinBlock := secHTML(list, `aria-label="Collapse Pinned"`)
+	if code != http.StatusOK || !strings.Contains(pinBlock, `/agents/`+atlas.ID+`"`) || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Shared</span>`) || strings.Contains(secHTML(list, `id="sb-kind-agents"`), `/agents/`+atlas.ID+`"`) {
+		t.Fatal("explicit pinned section")
+	}
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared · Pinned</span>`) {
+		t.Fatal("open chat pinned section")
+	}
+	if ownerMoved(t, h, before) || ownerMoved(t, h, mossBefore) {
+		t.Fatal("place wrote the owner agent")
+	}
+
+	h.logout(ip)
+	h.loginPassword("pin-quinn@example.com", password, ip)
+	code, body, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Atlas") || strings.Contains(body, "Moss") {
+		t.Fatalf("third open %d", code)
+	}
+	code, body, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Atlas") {
+		t.Fatalf("third pin %d", code)
+	}
+	code, body, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {research.ID}}), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Atlas") {
+		t.Fatalf("third section %d", code)
+	}
+	code, list, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	if code != http.StatusOK || strings.Contains(list, "Atlas") || strings.Contains(list, "Moss") || strings.Contains(list, "Research") {
+		t.Fatal("third member saw the bot")
+	}
+	_ = quinn
+
+	h.logout(ip)
+	signIn("pin-owner@example.com", secret)
+	if ownerMoved(t, h, before) || ownerMoved(t, h, mossBefore) {
+		t.Fatal("owner layout changed")
+	}
+	code, body, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(secHTML(body, `aria-label="Collapse Owner Desk"`), `/agents/`+atlas.ID+`"`) || !strings.Contains(body, `id="ag-sub-`+atlas.ID+`">Helper`) || !strings.Contains(body, `id="ag-sub-`+moss.ID+`">Second`) || strings.Contains(body, "Research") || strings.Contains(body, `id="ag-sub-`+atlas.ID+`">Pinned`) || strings.Contains(body, `/agents/`+atlas.ID+`/pin`) {
+		t.Fatal("owner sidebar followed the grantee")
+	}
+	code, body, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	if code != http.StatusOK || strings.Contains(body, `action="/agents/`+atlas.ID+`/pin"`) || strings.Contains(body, "You can read this chat.") || strings.Contains(body, `<span class="sub">Pinned`) {
+		t.Fatal("owner chat gained grantee controls")
+	}
+}
+
+func secHTML(body, marker string) string {
+	i := strings.Index(body, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := body[i:]
+	if j := strings.Index(rest[len(marker):], `<div class="sec"`); j >= 0 {
+		return rest[:len(marker)+j]
+	}
+	return rest
+}
+
+func nameOrder(body string, names ...string) bool {
+	prev := -1
+	for _, name := range names {
+		i := strings.Index(body, name)
+		if i < 0 || i < prev {
+			return false
+		}
+		prev = i
+	}
+	return true
+}
+
+func sharedCard(t *testing.T, h *harness, userID, agentID string) store.SharedAgent {
+	t.Helper()
+	cards, err := h.st.ListSharedAgents(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range cards {
+		if card.ID == agentID {
+			return card
+		}
+	}
+	t.Fatalf("missing share %s", agentID)
+	return store.SharedAgent{}
+}
+
+func ownerMoved(t *testing.T, h *harness, before store.Agent) bool {
+	t.Helper()
+	got, err := h.st.GetAgent(context.Background(), before.UserID, before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got.SectionID != before.SectionID || got.Position != before.Position || got.LastUsedAt != before.LastUsedAt
+}
+
 func TestStripCreatorCard(t *testing.T) {
 	waiting := "Waiting for the person who created this bot."
 	secret := stripCreatorCard(cardView{

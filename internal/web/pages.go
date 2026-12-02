@@ -765,16 +765,32 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	if err != nil {
 		return page{}, err
 	}
-	var sharedViews []agentView
+	agentsSection := ""
+	owned := map[string]bool{}
+	for _, sec := range sections {
+		owned[sec.ID] = true
+		if sec.Kind == "agents" {
+			agentsSection = sec.ID
+		}
+	}
+	// ListSharedAgents already sorts pinned first. Bucket in that order so
+	// a section keeps it. Own agents stay ahead of shared cards.
+	sharedBy := map[string][]agentView{}
 	for _, card := range shared {
-		sharedViews = append(sharedViews, s.paintSharedCard(ctx, card, false, loc))
+		view := s.paintSharedCard(ctx, card, false, loc)
+		// Pin is a label, not a move into the Pinned section. An empty or
+		// foreign section stays in Agents.
+		dest := agentsSection
+		if card.PlaceSection != "" && owned[card.PlaceSection] {
+			dest = card.PlaceSection
+			view.PlaceID = card.PlaceSection
+		}
+		sharedBy[dest] = append(sharedBy[dest], view)
 	}
 	var sv []sectionView
 	for _, sec := range sections {
-		rows := by[sec.ID]
-		if sec.Kind == "agents" {
-			rows = append(rows, sharedViews...)
-		}
+		rows := append([]agentView{}, by[sec.ID]...)
+		rows = append(rows, sharedBy[sec.ID]...)
 		sv = append(sv, sectionView{
 			ID: sec.ID, Name: sec.Name, Kind: sec.Kind,
 			Agents: rows, Groups: placed[sec.ID], Collapsed: folds[sec.ID],
@@ -789,7 +805,7 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 		Sections:     sv,
 		Approvals:    approvals,
 		AgentCount:   len(agents),
-		Empty:        len(agents) == 0 && len(sharedViews) == 0,
+		Empty:        len(agents) == 0 && len(shared) == 0,
 		RoleLine:     roleLine(user.Role, user.WorkspaceName),
 		Groups:       groupLinks,
 		GroupsFolded: folds["groups"],
@@ -807,6 +823,37 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	}
 	p.TwoFactorOn = on
 	return p, nil
+}
+
+// sharedPlace is the open-chat sub. The sidebar sub stays "Pinned" or
+// "Shared" without the section name, because the card already sits under
+// that header. groupPlace uses the same split.
+func sharedPlace(pinned bool, section string) string {
+	label := "Shared"
+	if pinned {
+		label = "Pinned"
+	}
+	if section == "" {
+		return label
+	}
+	return label + " · " + section
+}
+
+func sharedChrome(p page, agentID string) (place string, pinned bool, sectionID string) {
+	for _, sec := range p.Sections {
+		for _, a := range sec.Agents {
+			if a.ID != agentID || !a.Shared {
+				continue
+			}
+			name := ""
+			if a.PlaceID != "" {
+				name = sectionName(p, a.PlaceID)
+			}
+			pin := a.Sub == "Pinned"
+			return sharedPlace(pin, name), pin, a.PlaceID
+		}
+	}
+	return "Shared", false, ""
 }
 
 func (p *page) markOn(id string) {
@@ -1132,6 +1179,7 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	p.SharePlace, p.SharePinned, p.ShareSection = sharedChrome(p, agent.ID)
 	loc := userLocation(user.Timezone)
 	// The viewer id misses the owner's machine, so this paint does not probe it.
 	p.Agent = s.paintAgent(r.Context(), user.ID, agent, true, loc)

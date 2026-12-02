@@ -224,11 +224,20 @@ func (s *Server) agentsSectionHTML(ctx context.Context, user store.User, current
 	if err != nil {
 		return "", err
 	}
+	owned := map[string]bool{}
+	for _, item := range sections {
+		owned[item.ID] = true
+	}
 	for _, card := range shared {
-		if card.PlaceSection != "" && card.PlaceSection != sec.ID {
+		// A foreign section id falls back to Agents, matching fillSidebar.
+		if card.PlaceSection != "" && owned[card.PlaceSection] && card.PlaceSection != sec.ID {
 			continue
 		}
-		views = append(views, s.paintSharedCard(ctx, card, card.ID == currentID, loc))
+		view := s.paintSharedCard(ctx, card, card.ID == currentID, loc)
+		if card.PlaceSection != "" && owned[card.PlaceSection] {
+			view.PlaceID = card.PlaceSection
+		}
+		views = append(views, view)
 	}
 	var groups []groupLink
 	for _, row := range cards {

@@ -34,6 +34,9 @@ type agentView struct {
 	Approvals, Unread                                  int
 	On, Avatar, Checked, Shared                        bool
 	ActSub                                             template.HTML
+	// PlaceID is the shared card's section for this viewer.
+	// Empty keeps the card in Agents. A pin does not set it.
+	PlaceID string
 }
 
 type sectionView struct {
@@ -199,6 +202,9 @@ type page struct {
 	Shared              bool
 	SharedNoMachine     bool
 	Poll                string
+	SharePlace          string
+	ShareSection        string
+	SharePinned         bool
 	Messages            []msgView
 	Lives               []liveView
 	Tab                 string

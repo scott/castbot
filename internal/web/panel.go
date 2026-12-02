@@ -212,7 +212,8 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 
 func restoreNeeds(p *page) {
 	fix := func(a *agentView) {
-		// Shared stays "Shared" even when the owner's bot has approvals waiting.
+		// A shared card keeps the label fillSidebar set. The owner's
+		// approval count is not this person's work.
 		if a.Shared {
 			return
 		}

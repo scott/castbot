@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/scott/castbot/internal/store"
 )
@@ -52,4 +53,64 @@ func (s *Server) wakeSharedRuns(ctx context.Context, ownerID, agentID string) {
 			s.runs.Hub.Notify(row.ID)
 		}
 	}
+}
+
+// pinShared toggles the viewer's pin. The owner has no grant as a member,
+// so this is not found for them. It does not write the owner's agent row.
+func (s *Server) pinShared(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	card, err := s.viewerShare(r, user.ID, id)
+	if s.missing(w, err) {
+		return
+	}
+	if s.missing(w, s.store.PlaceSharedAgent(r.Context(), user.ID, id, card.PlaceSection, !card.Pinned)) {
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(id), http.StatusSeeOther)
+}
+
+// sectionShared moves the viewer's card. The section must be one GetSection
+// accepts for this person. An empty value puts the card back in Agents.
+func (s *Server) sectionShared(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	card, err := s.viewerShare(r, user.ID, id)
+	if s.missing(w, err) {
+		return
+	}
+	sectionID := strings.TrimSpace(r.FormValue("section"))
+	if sectionID != "" {
+		if _, err := s.store.GetSection(r.Context(), user.ID, sectionID); s.missing(w, err) {
+			return
+		}
+	}
+	if s.missing(w, s.store.PlaceSharedAgent(r.Context(), user.ID, id, sectionID, card.Pinned)) {
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(id), http.StatusSeeOther)
+}
+
+// viewerShare loads the grant this person can place. TeamAccess misses for
+// the owner and for anyone without a grant, which is not found.
+func (s *Server) viewerShare(r *http.Request, userID, agentID string) (store.SharedAgent, error) {
+	if _, _, err := s.store.TeamAccess(r.Context(), userID, agentID); err != nil {
+		return store.SharedAgent{}, err
+	}
+	cards, err := s.store.ListSharedAgents(r.Context(), userID)
+	if err != nil {
+		return store.SharedAgent{}, err
+	}
+	for _, card := range cards {
+		if card.ID == agentID {
+			return card, nil
+		}
+	}
+	return store.SharedAgent{}, store.ErrNotFound
 }
