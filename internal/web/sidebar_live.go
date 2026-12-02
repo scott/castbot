@@ -85,6 +85,10 @@ func (s *Server) noteChatAgent(ctx context.Context, userID, callerID string, age
 // sidebarFrame is the Agents section, ready to swap into the open page.
 // It is empty when this run has not saved an agent since the last frame.
 func (s *Server) sidebarFrame(ctx context.Context, user store.User, runRow store.Run, csrf string) string {
+	// One flag per run. The owner's stream is the one that paints private rows.
+	if user.ID != runRow.UserID {
+		return ""
+	}
 	ids := s.takeSidebar(runRow.ID)
 	if len(ids) == 0 {
 		return ""
@@ -152,6 +156,10 @@ func (s *Server) takeSections(runID string) bool {
 // sectionsFrame is the sidebar sections, ready to swap into the open page.
 // It is empty when this run has not changed a group or section since the last frame.
 func (s *Server) sectionsFrame(ctx context.Context, user store.User, runRow store.Run, csrf string) string {
+	// Same one-shot flag. A grantee must leave it for the owner.
+	if user.ID != runRow.UserID {
+		return ""
+	}
 	if !s.takeSections(runRow.ID) {
 		return ""
 	}

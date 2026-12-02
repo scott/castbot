@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -86,6 +87,9 @@ func TestShareChatRead(t *testing.T) {
 	if strings.Contains(body, "You can read this chat.") {
 		t.Fatal("owner saw the grantee line")
 	}
+	if strings.Contains(body, `id="chat-poll"`) {
+		t.Fatal("poll mounted before anyone was shared")
+	}
 	code, settings, _ := h.do(http.MethodGet, "/settings", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(settings, "People here can be added to a group chat, or to one bot and its chat.") || strings.Contains(settings, "People here share group chats you add them to.") {
 		t.Fatal("settings people copy")
@@ -111,6 +115,9 @@ func TestShareChatRead(t *testing.T) {
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID, "", ip, nil)
 	if code != http.StatusOK || strings.Count(body, "can now use this chat.") != 1 || dmShowsAuthor(body, note) {
 		t.Fatal("grant line or owner name changed")
+	}
+	if !strings.Contains(body, `id="chat-poll"`) || !strings.Contains(body, `id="attach"`) || !strings.Contains(body, `hx-swap="beforeend"`) {
+		t.Fatal("shared owner chat lost the composer or the poll")
 	}
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=agent", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, `name="member" value="`+pip.ID+`" checked`) || strings.Contains(body, `data-share-name="Pip Lane"`) {
@@ -229,6 +236,9 @@ func TestShareChatRead(t *testing.T) {
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID, "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, "can no longer use this chat.") || !dmShowsAuthor(body, note) {
 		t.Fatal("revoke line missing, or names dropped after the grant ended")
+	}
+	if strings.Contains(body, `id="chat-poll"`) {
+		t.Fatal("poll stayed after the last share")
 	}
 
 	h.logout(ip)
@@ -450,7 +460,7 @@ func TestSharePost(t *testing.T) {
 	}
 	hx := map[string]string{"HX-Request": "true"}
 	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"/feed?since="+url.QueryEscape(one.ID), "", ip, hx)
-	if code != http.StatusOK || strings.Count(body, `id="m-`+two.ID+`"`) != 1 || strings.Contains(body, `id="m-`+one.ID+`"`) {
+	if code != http.StatusOK || strings.Count(body, `id="m-`+two.ID+`"`) != 1 || strings.Contains(body, `id="m-`+one.ID+`"`) || strings.Contains(body, `class="day"`) {
 		t.Fatalf("cursor feed %d %s", code, body)
 	}
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/feed?since="+url.QueryEscape(two.ID), "", ip, hx)
@@ -775,4 +785,44 @@ func TestShareQuietStream(t *testing.T) {
 		t.Fatal("quiet stream waited for keepalive")
 	}
 	_ = pip
+}
+
+func TestShareSidebarFlagStaysForOwner(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	const password = "correct-horse-1"
+	owner, _ := h.account("side-owner@example.com", "Alex Rivera", password)
+	sec, err := h.st.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, thread, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{
+		SectionID: sec.ID, Name: "Atlas", Title: "Helper", Status: "ready",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pip := acceptMember(t, h, owner, "side-pip@example.com", "Pip Lane", password)
+	if err := h.st.ShareAgent(ctx, owner.ID, agent.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	runRow, err := h.st.CreateRun(ctx, owner.ID, thread.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.rememberSidebar(runRow.ID, agent.ID)
+	h.srv.markSections(runRow.ID)
+	var buf bytes.Buffer
+	if err := h.srv.writeSidebar(ctx, &buf, pip, runRow, "csrf-token"); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("grantee consumed the sidebar %s", buf.String())
+	}
+	if err := h.srv.writeSidebar(ctx, &buf, owner, runRow, "csrf-token"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `id="sb-kind-agents"`) || !strings.Contains(buf.String(), "Atlas") {
+		t.Fatalf("owner frame %s", buf.String())
+	}
 }

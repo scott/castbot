@@ -77,7 +77,7 @@ func (s *Server) postSharedMessage(w http.ResponseWriter, r *http.Request, user 
 			views[i].ShowDay = false
 		}
 		if thread, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID); err == nil {
-			s.nameOneLine(r.Context(), thread, msg, views)
+			s.nameFeedLines(r.Context(), thread, []store.Message{msg}, views)
 		}
 		s.render(w, http.StatusOK, "turn", page{
 			CSRF:     from(r).CSRF,
@@ -102,26 +102,6 @@ func sharedHasUpload(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-func (s *Server) nameOneLine(ctx context.Context, thread []store.Message, msg store.Message, views []msgView) {
-	if len(views) != 1 || msg.AuthorKind != "user" {
-		return
-	}
-	seen := map[string]bool{}
-	for _, row := range thread {
-		if row.AuthorKind == "user" && row.AuthorID != "" {
-			seen[row.AuthorID] = true
-		}
-	}
-	if len(seen) < 2 {
-		return
-	}
-	name := s.personName(ctx, msg.AuthorID)
-	if name == "" {
-		name = "Former member"
-	}
-	views[0].Name = name
 }
 
 func feedPath(agentID, since, runID string) string {
@@ -170,6 +150,9 @@ func (s *Server) chatFeed(w http.ResponseWriter, r *http.Request) {
 	loc := userLocation(user.Timezone)
 	av := presentAgent(agent, true, loc)
 	views := presentMessages(msgs, av, s.store.Now(), loc)
+	for i := range views {
+		views[i].ShowDay = false
+	}
 	if all, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID); err == nil {
 		s.nameFeedLines(r.Context(), all, msgs, views)
 	}

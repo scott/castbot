@@ -1330,12 +1330,14 @@ function chatPollURL() {
     return "";
   }
   var params = new URLSearchParams();
-  var nodes = msgs.querySelectorAll("[id^=m-]");
-  if (nodes.length) {
-    var id = nodes[nodes.length - 1].id.slice(2);
-    if (id) {
-      params.set("since", id);
-    }
+  // An out-of-band insert sits before the run, so the last m- node in the
+  // page can be older than the line just applied. The cursor is that line.
+  var since = poll.getAttribute("data-since") || "";
+  if (!since && base.indexOf("?") >= 0) {
+    since = new URLSearchParams(base.slice(base.indexOf("?") + 1)).get("since") || "";
+  }
+  if (since) {
+    params.set("since", since);
   }
   var run = msgs.querySelector(".pending[id^=run-]");
   if (run && document.getElementById(run.id)) {
@@ -1343,6 +1345,25 @@ function chatPollURL() {
   }
   var q = params.toString();
   return q ? path + "?" + q : path;
+}
+
+function noteFeedCursor(detail) {
+  var poll = document.getElementById("chat-poll");
+  if (!poll || !detail || typeof detail.serverResponse !== "string") {
+    return;
+  }
+  var box = document.createElement("div");
+  box.innerHTML = detail.serverResponse;
+  var nodes = box.querySelectorAll("[id^=m-]");
+  var newest = "";
+  for (var i = 0; i < nodes.length; i++) {
+    if (!document.getElementById(nodes[i].id)) {
+      newest = nodes[i].id.slice(2);
+    }
+  }
+  if (newest) {
+    poll.setAttribute("data-since", newest);
+  }
 }
 
 function trimChatFeed(detail) {
@@ -1405,6 +1426,7 @@ document.addEventListener("DOMContentLoaded", function () {
   document.body.addEventListener("htmx:beforeSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
     if (target && target.id === "msgs") {
+      noteFeedCursor(ev.detail);
       trimChatFeed(ev.detail);
     }
     if (!target || target.id !== "stage") {

@@ -111,12 +111,10 @@ func (s *Server) retryRun(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/agents/"+agent.ID, http.StatusSeeOther)
 }
 
-// runParty is the person watching a run and the account that owns it.
+// runParty is the account that owns a run.
 // A grantee and the creator share one run id. Store calls use the owner.
 type runParty struct {
-	viewer store.User
 	owner  store.User
-	agent  store.Agent
 	run    store.Run
 	shared bool
 }
@@ -124,16 +122,16 @@ type runParty struct {
 func (s *Server) loadRunParty(r *http.Request, viewer store.User) (runParty, error) {
 	runRow, err := s.store.GetRun(r.Context(), viewer.ID, r.PathValue("id"))
 	if err == nil {
-		return runParty{viewer: viewer, owner: viewer, run: runRow}, nil
+		return runParty{owner: viewer, run: runRow}, nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return runParty{}, err
 	}
-	owner, agent, runRow, err := s.store.TeamRun(r.Context(), viewer.ID, r.PathValue("id"))
+	owner, _, runRow, err := s.store.TeamRun(r.Context(), viewer.ID, r.PathValue("id"))
 	if err != nil {
 		return runParty{}, err
 	}
-	return runParty{viewer: viewer, owner: owner, agent: agent, run: runRow, shared: true}, nil
+	return runParty{owner: owner, run: runRow, shared: true}, nil
 }
 
 func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
@@ -426,12 +424,8 @@ func (s *Server) writeCaughtUp(ctx context.Context, w http.ResponseWriter, user 
 
 func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User, runRow store.Run, ev store.RunEvent, csrf string, fromPart int, st *liveSend) (n int, err error) {
 	viewer := user
-	shared := false
-	if st != nil && st.shared {
-		shared = true
-		if st.viewer.ID != "" {
-			viewer = st.viewer
-		}
+	if st.shared {
+		viewer = st.viewer
 	}
 	fw := &frameWriter{w: w, seq: ev.Seq, from: fromPart}
 	defer func() { n = fw.sent }()
@@ -484,7 +478,7 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 		if err = json.Unmarshal([]byte(ev.Payload), &payload); err != nil {
 			return
 		}
-		err = s.writeDoneFor(ctx, fw, user, viewer, shared, runRow, payload.MessageID, csrf)
+		err = s.writeDoneFor(ctx, fw, user, viewer, st.shared, runRow, payload.MessageID, csrf)
 		return
 	case "permission":
 		st.pending = true
@@ -492,7 +486,7 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 			return
 		}
 		var body string
-		if shared {
+		if st.shared {
 			body, err = s.sharedCardsHTML(ctx, user, viewer, runRow.ID, csrf)
 		} else {
 			body, err = s.cardsHTML(ctx, user, runRow.ID, csrf)
