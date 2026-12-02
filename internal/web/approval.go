@@ -499,19 +499,19 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		return
 	}
 	if current.Status != "pending" {
-		s.writeCard(w, user, current, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 		return
 	}
 	if runTerminal(runRow.Status) {
 		next, changed, merr := s.store.MarkPendingInactive(r.Context(), user.ID, current.ID, "user", user.ID)
 		if merr != nil {
-			s.writeCard(w, user, current, from(r).CSRF)
+			s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 			return
 		}
 		if changed {
 			s.runs.Hub.Notify(runRow.ID)
 		}
-		s.writeCard(w, user, next, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 		return
 	}
 	row, claimed, err := s.store.ClaimDecision(r.Context(), user.ID, current.ID, runRow.ID, status, user.ID)
@@ -519,14 +519,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		return
 	}
 	if !claimed {
-		s.writeCard(w, user, row, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 		return
 	}
 	// The post, the release, and the audit use a context the tab cannot cancel.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), decisionTimeout)
 	defer cancel()
 	if !s.markBusy(row.ID) {
-		s.writeCard(w, user, row, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 		return
 	}
 	defer s.clearBusy(row.ID)
@@ -534,21 +534,21 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		if errors.Is(err, errNoMachine) {
 			next, merr := s.store.MarkNoMachine(ctx, user.ID, row.ID)
 			if merr != nil {
-				s.writeCard(w, user, row, from(r).CSRF)
+				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
 			}
 			s.runs.Hub.Notify(runRow.ID)
-			s.writeCard(w, user, next, from(r).CSRF)
+			s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 			return
 		}
 		if lostPermission(err) {
 			next, merr := s.store.MarkInactive(ctx, user.ID, row.ID, "user", user.ID)
 			if merr != nil {
-				s.writeCard(w, user, row, from(r).CSRF)
+				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
 			}
 			s.runs.Hub.Notify(runRow.ID)
-			s.writeCard(w, user, next, from(r).CSRF)
+			s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 			return
 		}
 		_ = s.store.ReleaseDecision(ctx, user.ID, row.ID, status, user.ID)
@@ -571,11 +571,11 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		return
 	}
 	s.runs.Hub.Notify(runRow.ID)
-	s.writeCard(w, user, next, from(r).CSRF)
+	s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 }
 
-func (s *Server) writeCard(w http.ResponseWriter, user store.User, row store.Approval, csrf string) {
-	view := s.presentApproval(row, user, csrf)
+func (s *Server) writeCard(ctx context.Context, w http.ResponseWriter, user store.User, row store.Approval, csrf string) {
+	view := s.presentApproval(ctx, row, user, csrf)
 	body, err := execTemplate("approvalCard", view)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -667,7 +667,7 @@ func (s *Server) postMachine(ctx context.Context, h host.AgentHost, userID, agen
 	return h.Approve(ctx, endpoint, token, requestID, allow)
 }
 
-func (s *Server) presentApproval(row store.Approval, user store.User, csrf string) cardView {
+func (s *Server) presentApproval(ctx context.Context, row store.Approval, user store.User, csrf string) cardView {
 	loc := userLocation(user.Timezone)
 	view := cardView{
 		ID: row.ID, RunID: row.RunID, Tool: row.Tool, CSRF: csrf,
@@ -699,22 +699,22 @@ func (s *Server) presentApproval(row store.Approval, user store.User, csrf strin
 			if when != "" {
 				view.When = when
 			}
-		} else if keptApprover(row.DecidedBy, user.ID) {
-			if when == "" {
-				view.Line = "Approved by you"
-			} else {
-				view.Line = "Approved by you at " + when
-				view.When = when
-			}
-		} else if name := s.memberDisplayName(row.DecidedBy); name != "" {
-			if when == "" {
-				view.Line = "Approved by " + name
-			} else {
-				view.Line = "Approved by " + name + " at " + when
-				view.When = when
-			}
 		} else {
-			view.Line = "Approved"
+			who := ""
+			if row.DecidedBy == "" || row.DecidedBy == user.ID || row.DecidedBy == "routine" || strings.HasPrefix(row.DecidedBy, "system:") {
+				who = "you"
+			} else if name := s.personName(ctx, row.DecidedBy); name != "" {
+				who = name
+			}
+			if who == "" {
+				view.Line = "Approved"
+			} else {
+				view.Line = "Approved by " + who
+				if when != "" {
+					view.Line += " at " + when
+					view.When = when
+				}
+			}
 		}
 	case "denied":
 		view.Fold = "Denied"
@@ -725,7 +725,7 @@ func (s *Server) presentApproval(row store.Approval, user store.User, csrf strin
 		case row.DecidedBy == user.ID:
 			view.Line = "Denied by you"
 		case row.DecidedBy != "" && !strings.HasPrefix(row.DecidedBy, "system:"):
-			if name := s.memberDisplayName(row.DecidedBy); name != "" {
+			if name := s.personName(ctx, row.DecidedBy); name != "" {
 				view.Line = "Denied by " + name
 			}
 		}
@@ -814,14 +814,10 @@ func clipRunes(s string, n int) string {
 	return s
 }
 
-// keptApprover leaves the original "you" sentence for an empty actor,
-// the viewer, a routine, or a system decision.
-func keptApprover(decidedBy, viewerID string) bool {
-	return decidedBy == "" || decidedBy == viewerID || decidedBy == "routine" || strings.HasPrefix(decidedBy, "system:")
-}
-
-func (s *Server) memberDisplayName(userID string) string {
-	person, err := s.store.GetUser(context.Background(), userID)
+// personName is the account display name for a chat line or an approval card.
+// A missing account is empty so the caller picks Former member or a bare status.
+func (s *Server) personName(ctx context.Context, userID string) string {
+	person, err := s.store.GetUser(ctx, userID)
 	if err != nil {
 		return ""
 	}
@@ -887,7 +883,7 @@ func (s *Server) cardsFor(ctx context.Context, user store.User, runID, csrf stri
 	}
 	var out []cardView
 	for _, row := range rows {
-		out = append(out, s.presentApproval(row, user, csrf))
+		out = append(out, s.presentApproval(ctx, row, user, csrf))
 	}
 	return out, nil
 }

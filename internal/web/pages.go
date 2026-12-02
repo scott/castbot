@@ -225,7 +225,7 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			}
 			var cards []cardView
 			for _, row := range rows {
-				cards = append(cards, s.presentApproval(row, user, from(r).CSRF))
+				cards = append(cards, s.presentApproval(r.Context(), row, user, from(r).CSRF))
 			}
 			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, cards, live))
 		}
@@ -1098,16 +1098,18 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 	if s.missing(w, err) {
 		return
 	}
-	if err := s.store.TouchSharedUse(r.Context(), user.ID, agent.ID); err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
 	dm, err := s.store.TeamDM(r.Context(), user.ID, agent.ID)
 	if s.missing(w, err) {
 		return
 	}
+	// A rejected thread must not count as opening the chat. Home ranks a
+	// non-empty place stamp ahead of an unused bot the viewer owns.
 	if thread := r.URL.Query().Get("thread"); thread != "" && thread != dm.ID {
 		s.missing(w, store.ErrNotFound)
+		return
+	}
+	if err := s.store.TouchSharedUse(r.Context(), user.ID, agent.ID); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
 	p, err := s.shell(r, user)
@@ -1140,7 +1142,7 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 	var cards []cardView
 	if rows, err := s.store.ListThreadApprovals(r.Context(), owner.ID, dm.ID); err == nil {
 		for _, row := range rows {
-			cards = append(cards, s.presentApproval(row, user, csrf))
+			cards = append(cards, s.presentApproval(r.Context(), row, user, csrf))
 		}
 	}
 	cards = append(cards, s.connectCardViews(r.Context(), owner, agent.ID, csrf)...)
@@ -1171,14 +1173,7 @@ func (s *Server) nameHumanLines(ctx context.Context, kind string, msgs []store.M
 	names := map[string]string{}
 	for _, id := range ids {
 		names[id] = "Former member"
-		if id == "" {
-			continue
-		}
-		person, err := s.store.GetUser(ctx, id)
-		if err != nil {
-			continue
-		}
-		if name := strings.TrimSpace(person.DisplayName); name != "" {
+		if name := s.personName(ctx, id); name != "" {
 			names[id] = name
 		}
 	}

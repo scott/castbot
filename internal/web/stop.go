@@ -234,7 +234,7 @@ func (s *Server) stoppedTurnHTML(ctx context.Context, user store.User, row store
 	if rows, err := s.store.ListRunApprovals(ctx, user.ID, row.ID); err == nil {
 		var cards []cardView
 		for _, item := range rows {
-			cards = append(cards, s.presentApproval(item, user, csrf))
+			cards = append(cards, s.presentApproval(ctx, item, user, csrf))
 		}
 		views = groupFoldedApprovals(weaveCards(views, cards, nil))
 	}
