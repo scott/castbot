@@ -281,3 +281,140 @@ func TestLegacyProviderTokenGrantIsNotPulled(t *testing.T) {
 		t.Fatal("env row enabled a connection")
 	}
 }
+
+func TestDeleteConnectionVaultRemovesOnlyThatConnection(t *testing.T) {
+	s := connectStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "vault-owner@example.com", "Ada")
+	other := makeUser(t, s, "vault-other@example.com", "Bea")
+	const kept = "keep-sample"
+	if _, err := s.CreateSecret(ctx, owner.ID, SecretInput{Name: "KEEP_TOKEN", Value: kept}); err != nil {
+		t.Fatal(err)
+	}
+	const github = "github-sample"
+	if _, err := s.SaveConnectionSecret(ctx, owner.ID, connect.GitHub, github); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveConnectionSecret(ctx, other.ID, connect.GitHub, github+"-other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.GitHub, map[string]string{"create_issue": "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	blob, ok := connect.JoinOAuth("access-sample", "refresh-sample", time.Time{}, "ada@example.com")
+	if !ok {
+		t.Fatal("oauth pack")
+	}
+	if _, err := s.SaveConnectionSecret(ctx, owner.ID, connect.Slack, blob); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.CreateOAuthState(ctx, owner.ID, connect.GitHub, "verifier-sample", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const droplet = "droplet-sample"
+	if _, err := s.SaveConnectionSecret(ctx, owner.ID, connect.DigitalOcean, droplet); err != nil {
+		t.Fatal(err)
+	}
+	publicLine, seed := demoSSHMaterial(t)
+	if err := s.SaveConnectionSSHMaterial(ctx, owner.ID, connect.DigitalOcean, publicLine, seed); err != nil {
+		t.Fatal(err)
+	}
+	otherLine, otherSeed := demoSSHMaterial(t)
+	if err := s.SaveConnectionSSHMaterial(ctx, other.ID, connect.DigitalOcean, otherLine, otherSeed); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteConnectionVault(ctx, other.ID, connect.GitHub); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConnectionValue(ctx, owner.ID, connect.GitHub); err != nil || got != github {
+		t.Fatal("other user cleared this vault")
+	}
+	if _, err := s.ConnectionValue(ctx, other.ID, connect.GitHub); err != ErrNotFound {
+		t.Fatal("other user kept their own token")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM oauth_states WHERE id = ?`, state).Scan(&n); err != nil || n != 1 {
+		t.Fatal("other user cleared this authorization state")
+	}
+	otherState, err := s.CreateOAuthState(ctx, other.ID, connect.GitHub, "verifier-other", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteConnectionVault(ctx, owner.ID, connect.Shell); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConnectionValue(ctx, owner.ID, connect.GitHub); err != nil || got != github {
+		t.Fatal("shell disconnect cleared a token")
+	}
+	if err := s.DeleteConnectionVault(ctx, owner.ID, "nope"); err != ErrInvalid {
+		t.Fatal("unknown connection")
+	}
+
+	if err := s.DeleteConnectionVault(ctx, owner.ID, connect.GitHub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConnectionValue(ctx, owner.ID, connect.GitHub); err != ErrNotFound {
+		t.Fatal("github token stayed")
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM oauth_states WHERE id = ?`, state).Scan(&n); err != nil || n != 0 {
+		t.Fatal("authorization state stayed")
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM oauth_states WHERE id = ?`, otherState).Scan(&n); err != nil || n != 1 {
+		t.Fatal("other authorization state was removed")
+	}
+	levels, err := s.ConnectionLevels(ctx, owner.ID, connect.GitHub)
+	if err != nil || levels["create_issue"] != "deny" {
+		t.Fatal("tool choices were removed")
+	}
+	if got, err := s.ConnectionValue(ctx, owner.ID, connect.Slack); err != nil || got != blob {
+		t.Fatal("slack vault was removed with github")
+	}
+	if got, err := s.ConnectionValue(ctx, owner.ID, connect.DigitalOcean); err != nil || got != droplet {
+		t.Fatal("digitalocean token was removed with github")
+	}
+	if _, err := s.SSHKeySeed(ctx, owner.ID, connect.DigitalOcean); err != nil {
+		t.Fatal("ssh seed was removed with github")
+	}
+	keptRow, err := s.SecretByName(ctx, owner.ID, "KEEP_TOKEN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := s.DecryptSecret(ctx, owner.ID, keptRow.ID); err != nil || plain != kept {
+		t.Fatal("unrelated vault row was removed")
+	}
+
+	if err := s.DeleteConnectionVault(ctx, owner.ID, connect.DigitalOcean); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConnectionValue(ctx, owner.ID, connect.DigitalOcean); err != ErrNotFound {
+		t.Fatal("digitalocean token stayed")
+	}
+	if _, err := s.ConnectionSSHKey(ctx, owner.ID, connect.DigitalOcean); err != ErrNotFound {
+		t.Fatal("ssh public key stayed")
+	}
+	if _, err := s.SecretByName(ctx, owner.ID, DigitalOceanSSHSecret); err != ErrNotFound {
+		t.Fatal("ssh seed stayed")
+	}
+	if _, err := s.ConnectionSSHKey(ctx, other.ID, connect.DigitalOcean); err != nil {
+		t.Fatal("other ssh key was removed")
+	}
+	if got, err := s.SSHKeySeed(ctx, other.ID, connect.DigitalOcean); err != nil || got != otherSeed {
+		t.Fatal("other ssh seed was removed")
+	}
+
+	if err := s.DeleteConnectionVault(ctx, owner.ID, connect.Slack); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConnectionValue(ctx, owner.ID, connect.Slack); err != ErrNotFound {
+		t.Fatal("slack token stayed")
+	}
+	if err := s.DeleteConnectionVault(ctx, owner.ID, connect.GitHub); err != nil {
+		t.Fatal("second delete")
+	}
+	if plain, err := s.DecryptSecret(ctx, owner.ID, keptRow.ID); err != nil || plain != kept {
+		t.Fatal("unrelated vault row was removed on a later disconnect")
+	}
+}

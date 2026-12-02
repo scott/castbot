@@ -164,9 +164,16 @@ func TestConnectGitHubFansOutAndDisconnectKeepsTheToken(t *testing.T) {
 	if err != nil || sw {
 		t.Fatal("switch stayed on")
 	}
-	saved, err = h.st.ConnectionValue(context.Background(), user.ID, connect.GitHub)
-	if err != nil || saved != connectCanary {
-		t.Fatal("disconnect dropped the token")
+	if _, err = h.st.ConnectionValue(context.Background(), user.ID, connect.GitHub); err != store.ErrNotFound {
+		t.Fatal("disconnect left the token")
+	}
+	levels, err := h.st.ConnectionLevels(context.Background(), user.ID, connect.GitHub)
+	if err != nil || levels["create_issue"] != "always-allow" {
+		t.Fatal("disconnect dropped tool choices")
+	}
+	code, page, _ = h.do(http.MethodGet, "/settings/connections/github?notice=disconnected", "", ip, nil)
+	if code != 200 || strings.Contains(page, connectCanary) || strings.Contains(page, "test-xxxxxxx") || strings.Contains(page, `id="conn-token-mask"`) || strings.Contains(page, ">Disconnect<") || !strings.Contains(page, "Saved credentials are removed from your vault.") || !strings.Contains(page, "Not connected") {
+		t.Fatalf("after disconnect %d", code)
 	}
 	for _, agent := range []store.Agent{one, two, three} {
 		on, err = h.st.ConnectionEnabled(context.Background(), user.ID, agent.ID, connect.GitHub)
@@ -237,6 +244,80 @@ func TestShellActionsAppliesToEveryAgent(t *testing.T) {
 	}
 	if _, err := h.st.ConnectionSecret(context.Background(), user.ID, connect.Shell); err == nil {
 		t.Fatal("shell stored a secret")
+	}
+}
+
+func TestDisconnectRemovesVaultMaterial(t *testing.T) {
+	ip := "203.0.113.73:9"
+	h := newHarness(t)
+	user, secret := h.account("conn-clear@example.com", "Ada", "correct-horse-1")
+	h.login("conn-clear@example.com", "correct-horse-1", secret, ip, false)
+	const kept = "keep-sample"
+	if _, err := h.st.CreateSecret(context.Background(), user.ID, store.SecretInput{Name: "KEEP_TOKEN", Value: kept}); err != nil {
+		t.Fatal(err)
+	}
+	blob, ok := connect.JoinOAuth("access-sample", "refresh-sample", time.Time{}, "ada@example.com")
+	if !ok {
+		t.Fatal("oauth pack")
+	}
+	if _, err := h.st.SaveConnectionSecret(context.Background(), user.ID, connect.Slack, blob); err != nil {
+		t.Fatal(err)
+	}
+	code, page, _ := h.do(http.MethodGet, "/settings/connections/slack", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `id="conn-disconnect"`) || strings.Contains(page, "access-sample") || strings.Contains(page, "refresh-sample") || strings.Contains(page, "oauth.v1") || strings.Contains(page, "ada@example.com") {
+		t.Fatalf("leftover slack %d", code)
+	}
+	code, _, hdr := h.do(http.MethodPost, "/settings/connections/github", h.form(url.Values{
+		"token":              {connectCanary},
+		"level_create_issue": {"deny"},
+	}), ip, nil)
+	if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "notice=connected") {
+		t.Fatalf("connect %d %s", code, hdr.Get("Location"))
+	}
+	_, otherSecret := h.account("conn-clear-other@example.com", "Bea", "correct-horse-1")
+	h.login("conn-clear-other@example.com", "correct-horse-1", otherSecret, ip, false)
+	code, _, _ = h.do(http.MethodPost, "/settings/connections/github/disconnect", h.form(url.Values{}), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("other disconnect %d", code)
+	}
+	if got, err := h.st.ConnectionValue(context.Background(), user.ID, connect.GitHub); err != nil || got != connectCanary {
+		t.Fatal("another user removed the token")
+	}
+	if got, err := h.st.ConnectionValue(context.Background(), user.ID, connect.Slack); err != nil || got != blob {
+		t.Fatal("another user removed slack")
+	}
+	h.login("conn-clear@example.com", "correct-horse-1", secret, ip, false)
+	code, _, hdr = h.do(http.MethodPost, "/settings/connections/github/disconnect", h.form(url.Values{}), ip, nil)
+	if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "notice=disconnected") {
+		t.Fatalf("disconnect %d %s", code, hdr.Get("Location"))
+	}
+	if _, err := h.st.ConnectionValue(context.Background(), user.ID, connect.GitHub); err != store.ErrNotFound {
+		t.Fatal("disconnect left the github token")
+	}
+	levels, err := h.st.ConnectionLevels(context.Background(), user.ID, connect.GitHub)
+	if err != nil || levels["create_issue"] != "deny" {
+		t.Fatal("disconnect dropped tool choices")
+	}
+	if got, err := h.st.ConnectionValue(context.Background(), user.ID, connect.Slack); err != nil || got != blob {
+		t.Fatal("github disconnect removed slack")
+	}
+	code, _, _ = h.do(http.MethodPost, "/settings/connections/slack/disconnect", h.form(url.Values{}), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("slack disconnect %d", code)
+	}
+	if _, err := h.st.ConnectionValue(context.Background(), user.ID, connect.Slack); err != store.ErrNotFound {
+		t.Fatal("disconnect left the slack token")
+	}
+	keptRow, err := h.st.SecretByName(context.Background(), user.ID, "KEEP_TOKEN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := h.st.DecryptSecret(context.Background(), user.ID, keptRow.ID); err != nil || plain != kept {
+		t.Fatal("disconnect removed an unrelated vault row")
+	}
+	code, page, _ = h.do(http.MethodGet, "/settings/connections/slack?notice=disconnected", "", ip, nil)
+	if code != 200 || strings.Contains(page, "access-sample") || strings.Contains(page, "refresh-sample") || strings.Contains(page, "oauth.v1") || strings.Contains(page, "ada@example.com") || strings.Contains(page, `id="conn-disconnect"`) || !strings.Contains(page, "Not connected") {
+		t.Fatalf("slack page %d", code)
 	}
 }
 

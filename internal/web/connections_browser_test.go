@@ -91,7 +91,7 @@ func TestConnectionsBrowser(t *testing.T) {
 			browserNoScroll(t, ctx, "change token")
 
 			browserClick(t, ctx, `#conn-disconnect button`)
-			browserWait(t, ctx, "github disconnected", `(document.body.innerText||'').indexOf('Disconnected. Tool choices stay.')>=0 && (document.body.innerText||'').indexOf('Not connected')>=0`)
+			browserWait(t, ctx, "github disconnected", `(document.body.innerText||'').indexOf('Saved credentials are removed from your vault.')>=0 && (document.body.innerText||'').indexOf('Not connected')>=0 && (document.body.innerText||'').indexOf('brow-xxxxxxx')<0 && !document.querySelector('#conn-disconnect')`)
 			browserNoSecret(t, ctx)
 			browserNoScroll(t, ctx, "github disconnected")
 
