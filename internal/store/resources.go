@@ -542,6 +542,13 @@ func (s *Store) DeleteAgent(ctx context.Context, userID, id string) error {
 	if err := closeUsageAgentTx(ctx, tx, agent.WorkspaceID, userID, id, stamp); err != nil {
 		return err
 	}
+	// Grants and sidebar places go with the bot. The transcript stays.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ?`, id, userID, agent.WorkspaceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE agent_id = ? AND workspace_id = ?`, id, agent.WorkspaceID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
