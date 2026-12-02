@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"io"
 	"net/http"
@@ -71,26 +72,31 @@ func (s *Server) retryRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prev, err := s.store.GetRun(r.Context(), user.ID, r.PathValue("id"))
+	party, err := s.loadRunParty(r, user)
 	if mapStoreErr(w, r, err) {
 		return
 	}
-	next, msg, err := s.store.RetryRun(r.Context(), user.ID, prev.ID)
+	account := party.owner
+	prev := party.run
+	next, msg, err := s.store.RetryRun(r.Context(), account.ID, prev.ID)
 	if mapStoreErr(w, r, err) {
 		return
 	}
 	sessionID := ""
-	if th, err := s.store.GetThread(r.Context(), user.ID, prev.ThreadID); err == nil {
+	if th, err := s.store.GetThread(r.Context(), account.ID, prev.ThreadID); err == nil {
 		sessionID = th.CastSessionID
 	}
-	s.runs.Start(runJob(user.ID, prev.ThreadID, prev.AgentID, next.ID, msg.ID, msg.Body, sessionID, s.priorTurns(r.Context(), user.ID, prev.ThreadID, msg.ID)))
-	agent, err := s.store.GetAgent(r.Context(), user.ID, prev.AgentID)
+	s.runs.Start(runJob(account.ID, prev.ThreadID, prev.AgentID, next.ID, msg.ID, msg.Body, sessionID, s.priorTurns(r.Context(), account.ID, prev.ThreadID, msg.ID)))
+	agent, err := s.store.GetAgent(r.Context(), account.ID, prev.AgentID)
 	if mapStoreErr(w, r, err) {
 		return
 	}
 	if r.Header.Get("HX-Request") == "true" {
 		av := presentAgent(agent, true, userLocation(user.Timezone))
-		live := s.paintLive(r.Context(), user, next, av, from(r).CSRF)
+		live := s.paintLive(r.Context(), account, next, av, from(r).CSRF)
+		if party.shared {
+			live = stripLive(live)
+		}
 		body, err := execTemplate("pending", live)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
@@ -105,15 +111,42 @@ func (s *Server) retryRun(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/agents/"+agent.ID, http.StatusSeeOther)
 }
 
+// runParty is the person watching a run and the account that owns it.
+// A grantee and the creator share one run id. Store calls use the owner.
+type runParty struct {
+	viewer store.User
+	owner  store.User
+	agent  store.Agent
+	run    store.Run
+	shared bool
+}
+
+func (s *Server) loadRunParty(r *http.Request, viewer store.User) (runParty, error) {
+	runRow, err := s.store.GetRun(r.Context(), viewer.ID, r.PathValue("id"))
+	if err == nil {
+		return runParty{viewer: viewer, owner: viewer, run: runRow}, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return runParty{}, err
+	}
+	owner, agent, runRow, err := s.store.TeamRun(r.Context(), viewer.ID, r.PathValue("id"))
+	if err != nil {
+		return runParty{}, err
+	}
+	return runParty{viewer: viewer, owner: owner, agent: agent, run: runRow, shared: true}, nil
+}
+
 func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 	user, _, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
-	runRow, err := s.store.GetRun(r.Context(), user.ID, r.PathValue("id"))
+	party, err := s.loadRunParty(r, user)
 	if mapStoreErr(w, r, err) {
 		return
 	}
+	account := party.owner
+	runRow := party.run
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -133,13 +166,25 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 	// only after that HTML changes, so an activity tick does not
 	// remount the token field. The badge chrome rides on the approvals
 	// frame, and a badge-only change does not count as a new pane.
-	lastCards, _ := s.cardsHTML(r.Context(), user, runRow.ID, from(r).CSRF)
-	lastPane, _ := s.approvalsSyncHTML(r.Context(), user, runRow.AgentID, from(r).CSRF)
-	st := &liveSend{run: runRow, csrf: from(r).CSRF, stopID: s.stopTarget(r.Context(), user.ID, runRow)}
-	if err := s.primeLive(r.Context(), user, st, cur); err != nil {
+	var lastCards, lastPane string
+	if party.shared {
+		lastCards, _ = s.sharedCardsHTML(r.Context(), account, user, runRow.ID, from(r).CSRF)
+	} else {
+		lastCards, _ = s.cardsHTML(r.Context(), account, runRow.ID, from(r).CSRF)
+		lastPane, _ = s.approvalsSyncHTML(r.Context(), account, runRow.AgentID, from(r).CSRF)
+	}
+	st := &liveSend{run: runRow, csrf: from(r).CSRF, stopID: s.stopTarget(r.Context(), account.ID, runRow), viewer: user, shared: party.shared}
+	if err := s.primeLive(r.Context(), account, st, cur); err != nil {
 		return
 	}
 	for {
+		// A revoked grant must close on the hub wake, not on the next keepalive.
+		if party.shared {
+			if _, _, _, err := s.store.TeamRun(r.Context(), user.ID, runRow.ID); err != nil {
+				s.logger().Debug("sse share closed", "run_id", runRow.ID)
+				return
+			}
+		}
 		if err := r.Context().Err(); err != nil {
 			return
 		}
@@ -160,7 +205,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			flush()
 			lastKA = time.Now()
 		}
-		events, err := s.store.ListRunEvents(r.Context(), user.ID, runRow.ID, after)
+		events, err := s.store.ListRunEvents(r.Context(), account.ID, runRow.ID, after)
 		if err != nil {
 			return
 		}
@@ -168,7 +213,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		// swap then closes this stream. Send the bar and badges first, while
 		// the listener is still attached, and again on the done event.
 		if batchTerminal(events) {
-			if err := s.writeLiveCards(r.Context(), w, user, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
+			if err := s.writePartyCards(r.Context(), w, account, user, party.shared, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
 				return
 			}
 			flush()
@@ -180,7 +225,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			n, err := s.writeRunEvent(r.Context(), w, user, runRow, ev, from(r).CSRF, cur.skip(ev.Seq), st)
+			n, err := s.writeRunEvent(r.Context(), w, account, runRow, ev, from(r).CSRF, cur.skip(ev.Seq), st)
 			if err != nil {
 				return
 			}
@@ -202,7 +247,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		// The list is not empty, but nothing new was written, so resend the
 		// closing card the same way a cursor past the end does.
 		if !delivered && batchTerminal(events) {
-			if err := s.writeCaughtUp(r.Context(), w, user, runRow, from(r).CSRF, st); err != nil {
+			if err := s.writeCaughtUp(r.Context(), w, account, runRow, from(r).CSRF, st); err != nil {
 				return
 			}
 			flush()
@@ -210,10 +255,10 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			flush()
 			return
 		}
-		if err := s.writeLiveCards(r.Context(), w, user, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
+		if err := s.writePartyCards(r.Context(), w, account, user, party.shared, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
 			return
 		}
-		if err := s.refreshLive(r.Context(), user, st); err != nil {
+		if err := s.refreshLive(r.Context(), account, st); err != nil {
 			return
 		}
 		flush()
@@ -221,14 +266,14 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		// that commit can be empty while this read already sees done or
 		// failed, so look once more before telling the browser to stop.
 		if runTerminal(st.run.Status) && len(events) == 0 {
-			more, err := s.store.ListRunEvents(r.Context(), user.ID, runRow.ID, after)
+			more, err := s.store.ListRunEvents(r.Context(), account.ID, runRow.ID, after)
 			if err != nil {
 				return
 			}
 			if len(more) > 0 {
 				continue
 			}
-			if err := s.writeCaughtUp(r.Context(), w, user, st.run, from(r).CSRF, st); err != nil {
+			if err := s.writeCaughtUp(r.Context(), w, account, st.run, from(r).CSRF, st); err != nil {
 				return
 			}
 			flush()
@@ -246,7 +291,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			orphaned = true
-			_, _ = s.store.FailRun(context.Background(), user.ID, st.run.ID, run.Interrupted, st.run.StreamOffset)
+			_, _ = s.store.FailRun(context.Background(), account.ID, st.run.ID, run.Interrupted, st.run.StreamOffset)
 			continue
 		}
 		if !runTerminal(st.run.Status) {
@@ -261,7 +306,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		case <-s.runs.Done():
 			if !orphaned && !runTerminal(st.run.Status) {
 				orphaned = true
-				_, _ = s.store.FailRun(context.Background(), user.ID, st.run.ID, run.Interrupted, st.run.StreamOffset)
+				_, _ = s.store.FailRun(context.Background(), account.ID, st.run.ID, run.Interrupted, st.run.StreamOffset)
 			}
 			timer := time.NewTimer(20 * time.Millisecond)
 			select {
@@ -380,6 +425,14 @@ func (s *Server) writeCaughtUp(ctx context.Context, w http.ResponseWriter, user 
 }
 
 func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User, runRow store.Run, ev store.RunEvent, csrf string, fromPart int, st *liveSend) (n int, err error) {
+	viewer := user
+	shared := false
+	if st != nil && st.shared {
+		shared = true
+		if st.viewer.ID != "" {
+			viewer = st.viewer
+		}
+	}
 	fw := &frameWriter{w: w, seq: ev.Seq, from: fromPart}
 	defer func() { n = fw.sent }()
 	switch ev.Kind {
@@ -417,7 +470,7 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 			return
 		}
 		body += `<div id="tail-` + html.EscapeString(runRow.ID) + `" class="act-hold" hidden hx-swap-oob="outerHTML"></div>`
-		body += s.sideOOB(ctx, user, runRow.AgentID)
+		body += s.sideOOB(ctx, viewer, runRow.AgentID)
 		clearDwell(runRow.ID)
 		err = fw.write("fail", body)
 		return
@@ -431,7 +484,7 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 		if err = json.Unmarshal([]byte(ev.Payload), &payload); err != nil {
 			return
 		}
-		err = s.writeDone(ctx, fw, user, runRow, payload.MessageID, csrf)
+		err = s.writeDoneFor(ctx, fw, user, viewer, shared, runRow, payload.MessageID, csrf)
 		return
 	case "permission":
 		st.pending = true
@@ -439,7 +492,11 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 			return
 		}
 		var body string
-		body, err = s.cardsHTML(ctx, user, runRow.ID, csrf)
+		if shared {
+			body, err = s.sharedCardsHTML(ctx, user, viewer, runRow.ID, csrf)
+		} else {
+			body, err = s.cardsHTML(ctx, user, runRow.ID, csrf)
+		}
 		if err != nil {
 			return
 		}
@@ -455,49 +512,63 @@ func (s *Server) writeRunEvent(ctx context.Context, w io.Writer, user store.User
 }
 
 func (s *Server) writeDone(ctx context.Context, fw *frameWriter, user store.User, runRow store.Run, messageID, csrf string) error {
-	s.maybeCreate(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSecret(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSelf(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeGroup(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeMachine(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeChat(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSettings(run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	pageJob := run.Job{UserID: user.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID}
+	return s.writeDoneFor(ctx, fw, user, user, false, runRow, messageID, csrf)
+}
+
+func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, viewer store.User, shared bool, runRow store.Run, messageID, csrf string) error {
+	s.maybeCreate(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeSecret(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeSelf(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeGroup(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeMachine(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeChat(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.maybeSettings(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	pageJob := run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID}
 	s.maybePage(pageJob)
 	s.attachPageCards(pageJob)
-	msg, err := s.store.GetMessage(ctx, user.ID, messageID)
+	msg, err := s.store.GetMessage(ctx, account.ID, messageID)
 	if err != nil {
 		return err
 	}
 	agent := agentView{Color: "c0", Letter: "?"}
-	if row, err := s.store.GetAgent(ctx, user.ID, runRow.AgentID); err == nil {
-		agent = presentAgent(row, false, userLocation(user.Timezone))
+	if row, err := s.store.GetAgent(ctx, account.ID, runRow.AgentID); err == nil {
+		agent = presentAgent(row, false, userLocation(viewer.Timezone))
 	}
-	views := presentMessages([]store.Message{msg}, agent, s.store.Now(), userLocation(user.Timezone))
-	s.linkMentionedFiles(ctx, user.ID, runRow.AgentID, views)
-	s.fillPageCards(ctx, user.WorkspaceID, views)
+	views := presentMessages([]store.Message{msg}, agent, s.store.Now(), userLocation(viewer.Timezone))
+	s.linkMentionedFiles(ctx, account.ID, runRow.AgentID, views)
+	s.fillPageCards(ctx, account.WorkspaceID, views)
 	if len(views) == 0 {
 		return fw.write("done", "")
 	}
 	views[0].ShowDay = false
-	cards, err := s.cardsFor(ctx, user, runRow.ID, csrf)
+	rows, err := s.store.ListRunApprovals(ctx, account.ID, runRow.ID)
 	if err != nil {
 		return err
 	}
-	secrets := s.secretCardViews(ctx, user, runRow.AgentID, csrf)
-	cards = append(cards, s.connectCardViews(ctx, user, runRow.AgentID, csrf)...)
-	cards = append(cards, s.secretDeleteViews(ctx, user, runRow.AgentID, csrf)...)
+	var cards []cardView
+	for _, row := range rows {
+		cards = append(cards, s.presentApproval(ctx, row, viewer, csrf))
+	}
+	secrets := s.secretCardViews(ctx, account, runRow.AgentID, csrf)
+	cards = append(cards, s.connectCardViews(ctx, account, runRow.AgentID, csrf)...)
+	cards = append(cards, s.secretDeleteViews(ctx, account, runRow.AgentID, csrf)...)
+	if shared {
+		cards = stripCardViews(cards)
+		secrets = stripCardViews(secrets)
+	}
 	body, err := execTemplate("doneTurn", page{Messages: views, Cards: cards, SecretCards: secrets})
 	if err != nil {
 		return err
 	}
-	if chrome, cerr := s.approvalChrome(ctx, user, runRow.AgentID, runRow.ID, csrf); cerr == nil {
+	if chrome, cerr := s.approvalChrome(ctx, viewer, runRow.AgentID, runRow.ID, csrf); cerr == nil {
 		body += chrome
 	}
-	body += s.sideOOB(ctx, user, runRow.AgentID)
-	body += s.machineChromeFrame(ctx, user, runRow)
-	body += s.sidebarFrame(ctx, user, runRow, csrf)
-	body += s.sectionsFrame(ctx, user, runRow, csrf)
+	body += s.sideOOB(ctx, viewer, runRow.AgentID)
+	if !shared {
+		body += s.machineChromeFrame(ctx, account, runRow)
+	}
+	body += s.sidebarFrame(ctx, viewer, runRow, csrf)
+	body += s.sectionsFrame(ctx, viewer, runRow, csrf)
 	clearDwell(runRow.ID)
 	return fw.write("done", body)
 }
@@ -620,6 +691,25 @@ func (s *Server) liveAsideHTML(ctx context.Context, user store.User, agentID, ru
 		return pane, nil
 	}
 	return pane + badge, nil
+}
+
+func (s *Server) writePartyCards(ctx context.Context, w http.ResponseWriter, account, viewer store.User, shared bool, runRow store.Run, csrf string, last, lastPane *string) error {
+	if !shared {
+		return s.writeLiveCards(ctx, w, account, runRow, csrf, last, lastPane)
+	}
+	cards, err := s.sharedCardsHTML(ctx, account, viewer, runRow.ID, csrf)
+	if err != nil || cards == "" || cards == *last {
+		return nil
+	}
+	body := cards
+	if badge, berr := s.badgeChrome(ctx, viewer, runRow.AgentID, runRow.ID); berr == nil {
+		body += badge
+	}
+	if err := writeSSE(w, "", "card", body); err != nil {
+		return err
+	}
+	*last = cards
+	return nil
 }
 
 func (s *Server) writeLiveCards(ctx context.Context, w http.ResponseWriter, user store.User, runRow store.Run, csrf string, last, lastPane *string) error {

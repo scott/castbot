@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"html"
 	"html/template"
 	"strconv"
@@ -364,6 +365,19 @@ func sideSpan(v agentView, oob bool) string {
 func (s *Server) sideOOB(ctx context.Context, user store.User, agentID string) string {
 	agent, err := s.store.GetAgent(ctx, user.ID, agentID)
 	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return ""
+		}
+		cards, cerr := s.store.ListSharedAgents(ctx, user.ID)
+		if cerr != nil {
+			return ""
+		}
+		for _, card := range cards {
+			if card.ID != agentID {
+				continue
+			}
+			return sideSpan(s.paintSharedCard(ctx, card, false, userLocation(user.Timezone)), true)
+		}
 		return ""
 	}
 	v := s.paintAgent(ctx, user.ID, agent, false, userLocation(user.Timezone))
@@ -379,4 +393,41 @@ func (s *Server) sideOOB(ctx context.Context, user store.User, agentID string) s
 	}
 	s.decorateAgent(ctx, user.ID, &v, row, has)
 	return sideSpan(v, true)
+}
+
+// paintSharedCard labels a grant from the viewer's place row.
+// Activity uses the owner's primary chat only, so a routine run does not mark the card.
+func (s *Server) paintSharedCard(ctx context.Context, card store.SharedAgent, on bool, loc *time.Location) agentView {
+	view := presentAgent(card.Agent, on, loc)
+	view.Shared = true
+	view.Sub = "Shared"
+	if card.Pinned {
+		view.Sub = "Pinned"
+	}
+	view.SubClass = ""
+	view.ActSub = ""
+	if row, ok := s.dmOpenRun(ctx, card.UserID, card.ID); ok && !s.isGreetRun(row.ID) {
+		s.decorateAgent(ctx, card.UserID, &view, row, true)
+	}
+	return view
+}
+
+func (s *Server) dmOpenRun(ctx context.Context, ownerID, agentID string) (store.OpenRun, bool) {
+	dm, err := s.store.DMThread(ctx, ownerID, agentID)
+	if err != nil {
+		return store.OpenRun{}, false
+	}
+	rows, err := s.store.ListOpenRuns(ctx, ownerID)
+	if err != nil {
+		return store.OpenRun{}, false
+	}
+	var found store.OpenRun
+	ok := false
+	for _, row := range rows {
+		if row.AgentID == agentID && row.ThreadID == dm.ID {
+			found = row
+			ok = true
+		}
+	}
+	return found, ok
 }

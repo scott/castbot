@@ -1318,11 +1318,83 @@ document.body && document.body.addEventListener("htmx:afterRequest", function (e
   }
 });
 
+function chatPollURL() {
+  var poll = document.getElementById("chat-poll");
+  var msgs = document.getElementById("msgs");
+  if (!poll || !msgs) {
+    return "";
+  }
+  var base = poll.getAttribute("hx-get") || "";
+  var path = base.split("?")[0];
+  if (!path) {
+    return "";
+  }
+  var params = new URLSearchParams();
+  var nodes = msgs.querySelectorAll("[id^=m-]");
+  if (nodes.length) {
+    var id = nodes[nodes.length - 1].id.slice(2);
+    if (id) {
+      params.set("since", id);
+    }
+  }
+  var run = msgs.querySelector(".pending[id^=run-]");
+  if (run && document.getElementById(run.id)) {
+    params.set("run", run.id.slice(4));
+  }
+  var q = params.toString();
+  return q ? path + "?" + q : path;
+}
+
+function trimChatFeed(detail) {
+  if (!detail || typeof detail.serverResponse !== "string" || detail.serverResponse.indexOf("id=") < 0) {
+    return;
+  }
+  var box = document.createElement("div");
+  box.innerHTML = detail.serverResponse;
+  var changed = false;
+  function walk(node) {
+    if (!node || node.nodeType !== 1) {
+      return;
+    }
+    var id = node.id || "";
+    if ((id.indexOf("m-") === 0 || id.indexOf("run-") === 0) && document.getElementById(id)) {
+      node.parentNode.removeChild(node);
+      changed = true;
+      return;
+    }
+    var oob = node.getAttribute("hx-swap-oob") || "";
+    if (oob.indexOf("beforebegin:#run-") === 0) {
+      var target = oob.slice("beforebegin:#".length);
+      if (!document.getElementById(target)) {
+        node.removeAttribute("hx-swap-oob");
+        changed = true;
+      }
+    }
+    var kids = Array.prototype.slice.call(node.children);
+    for (var i = 0; i < kids.length; i++) {
+      walk(kids[i]);
+    }
+  }
+  var top = Array.prototype.slice.call(box.children);
+  for (var i = 0; i < top.length; i++) {
+    walk(top[i]);
+  }
+  if (changed) {
+    detail.serverResponse = box.innerHTML;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   document.body.addEventListener("htmx:configRequest", function (ev) {
     var elt = ev.detail && ev.detail.elt;
     if (!elt) {
       return;
+    }
+    if (elt.id === "chat-poll") {
+      var pollURL = chatPollURL();
+      if (pollURL) {
+        ev.detail.path = pollURL;
+      }
     }
     if (elt.hasAttribute("data-panel-nested")) {
       elt.setAttribute("data-hist-now", "push");
@@ -1332,6 +1404,9 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.body.addEventListener("htmx:beforeSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
+    if (target && target.id === "msgs") {
+      trimChatFeed(ev.detail);
+    }
     if (!target || target.id !== "stage") {
       return;
     }
@@ -1368,6 +1443,13 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
+    if (target && (target.id === "msgs" || (target.closest && target.closest("#msgs")))) {
+      var poll = document.getElementById("chat-poll");
+      var next = chatPollURL();
+      if (poll && next) {
+        poll.setAttribute("hx-get", next);
+      }
+    }
     if (target && target.id === "stage") {
       var req = window.__castbotSwitch;
       if (req && req.url) {

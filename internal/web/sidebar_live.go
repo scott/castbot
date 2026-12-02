@@ -212,6 +212,16 @@ func (s *Server) agentsSectionHTML(ctx context.Context, user store.User, current
 		s.decorateAgent(ctx, user.ID, &view, row, has)
 		views = append(views, view)
 	}
+	shared, err := s.store.ListSharedAgents(ctx, user.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, card := range shared {
+		if card.PlaceSection != "" && card.PlaceSection != sec.ID {
+			continue
+		}
+		views = append(views, s.paintSharedCard(ctx, card, card.ID == currentID, loc))
+	}
 	var groups []groupLink
 	for _, row := range cards {
 		if row.SectionID != sec.ID {

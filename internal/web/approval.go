@@ -483,14 +483,16 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 	}
 	// The run id is checked before the claim. A mismatched URL must not
 	// stick the row at approved with nothing posted.
-	runRow, err := s.store.GetRun(r.Context(), user.ID, r.PathValue("id"))
+	party, err := s.loadRunParty(r, user)
 	if s.missing(w, err) {
 		return
 	}
-	if s.refuseReplacing(w, r, user.ID, runRow.AgentID) {
+	account := party.owner
+	runRow := party.run
+	if s.refuseReplacing(w, r, account.ID, runRow.AgentID) {
 		return
 	}
-	current, err := s.store.GetApproval(r.Context(), user.ID, r.PathValue("approval"))
+	current, err := s.store.GetApproval(r.Context(), account.ID, r.PathValue("approval"))
 	if s.missing(w, err) {
 		return
 	}
@@ -503,7 +505,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		return
 	}
 	if runTerminal(runRow.Status) {
-		next, changed, merr := s.store.MarkPendingInactive(r.Context(), user.ID, current.ID, "user", user.ID)
+		next, changed, merr := s.store.MarkPendingInactive(r.Context(), account.ID, current.ID, "user", user.ID)
 		if merr != nil {
 			s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 			return
@@ -514,7 +516,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 		return
 	}
-	row, claimed, err := s.store.ClaimDecision(r.Context(), user.ID, current.ID, runRow.ID, status, user.ID)
+	row, claimed, err := s.store.ClaimDecision(r.Context(), account.ID, current.ID, runRow.ID, status, user.ID)
 	if s.missing(w, err) {
 		return
 	}
@@ -530,9 +532,9 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		return
 	}
 	defer s.clearBusy(row.ID)
-	if err := s.postPermission(ctx, user, runRow, row.RequestID, allow, true); err != nil {
+	if err := s.postPermission(ctx, account, runRow, row.RequestID, allow, true); err != nil {
 		if errors.Is(err, errNoMachine) {
-			next, merr := s.store.MarkNoMachine(ctx, user.ID, row.ID)
+			next, merr := s.store.MarkNoMachine(ctx, account.ID, row.ID)
 			if merr != nil {
 				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
@@ -542,7 +544,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 			return
 		}
 		if lostPermission(err) {
-			next, merr := s.store.MarkInactive(ctx, user.ID, row.ID, "user", user.ID)
+			next, merr := s.store.MarkInactive(ctx, account.ID, row.ID, "user", user.ID)
 			if merr != nil {
 				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
@@ -551,21 +553,21 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 			s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 			return
 		}
-		_ = s.store.ReleaseDecision(ctx, user.ID, row.ID, status, user.ID)
+		_ = s.store.ReleaseDecision(ctx, account.ID, row.ID, status, user.ID)
 		writeText(w, http.StatusBadGateway, "The agent did not take that decision.\n")
 		return
 	}
-	if err := s.store.WriteDecisionAudit(ctx, user.ID, row.ID, action, "user", user.ID); err != nil {
+	if err := s.store.WriteDecisionAudit(ctx, account.ID, row.ID, action, "user", user.ID); err != nil {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
-	if err := s.store.MarkSent(ctx, user.ID, row.ID); err != nil {
+	if err := s.store.MarkSent(ctx, account.ID, row.ID); err != nil {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
-	_ = s.store.ResumeAfterApproval(ctx, user.ID, runRow.ID)
-	go s.afterSecretRun(run.Job{UserID: user.ID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	next, err := s.store.GetApproval(ctx, user.ID, row.ID)
+	_ = s.store.ResumeAfterApproval(ctx, account.ID, runRow.ID)
+	go s.afterSecretRun(run.Job{UserID: account.ID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	next, err := s.store.GetApproval(ctx, account.ID, row.ID)
 	if err != nil {
 		s.runs.Hub.Notify(runRow.ID)
 		return
@@ -576,6 +578,10 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 
 func (s *Server) writeCard(ctx context.Context, w http.ResponseWriter, user store.User, row store.Approval, csrf string) {
 	view := s.presentApproval(ctx, row, user, csrf)
+	shared := s.sharedViewer(ctx, user.ID, row.AgentID)
+	if shared {
+		view = stripCreatorCard(view)
+	}
 	body, err := execTemplate("approvalCard", view)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -591,13 +597,28 @@ func (s *Server) writeCard(ctx context.Context, w http.ResponseWriter, user stor
 	if chrome, cerr := s.approvalChrome(context.Background(), user, row.AgentID, row.RunID, csrf); cerr == nil {
 		body += chrome
 	}
-	if sync, serr := s.approvalsSyncHTML(context.Background(), user, row.AgentID, csrf); serr == nil {
-		body += sync
+	if !shared {
+		if sync, serr := s.approvalsSyncHTML(context.Background(), user, row.AgentID, csrf); serr == nil {
+			body += sync
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
+}
+
+func (s *Server) sharedViewer(ctx context.Context, userID, agentID string) bool {
+	if userID == "" || agentID == "" {
+		return false
+	}
+	if _, err := s.store.GetAgent(ctx, userID, agentID); err == nil {
+		return false
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	_, _, err := s.store.TeamAccess(ctx, userID, agentID)
+	return err == nil
 }
 
 func lostPermission(err error) bool {
@@ -824,6 +845,19 @@ func (s *Server) personName(ctx context.Context, userID string) string {
 	return strings.TrimSpace(person.DisplayName)
 }
 
+func stripCardViews(cards []cardView) []cardView {
+	for i := range cards {
+		cards[i] = stripCreatorCard(cards[i])
+	}
+	return cards
+}
+
+func stripLive(view liveView) liveView {
+	view.Cards = stripCardViews(view.Cards)
+	view.SecretCards = stripCardViews(view.SecretCards)
+	return view
+}
+
 func stripCreatorCards(msgs []msgView) []msgView {
 	for i := range msgs {
 		if msgs[i].HasCard {
@@ -888,6 +922,31 @@ func (s *Server) cardsFor(ctx context.Context, user store.User, runID, csrf stri
 	return out, nil
 }
 
+func (s *Server) sharedCardsHTML(ctx context.Context, account, viewer store.User, runID, csrf string) (string, error) {
+	rows, err := s.store.ListRunApprovals(ctx, account.ID, runID)
+	if err != nil {
+		return "", err
+	}
+	var cards []cardView
+	for _, row := range rows {
+		cards = append(cards, stripCreatorCard(s.presentApproval(ctx, row, viewer, csrf)))
+	}
+	runRow, err := s.store.GetRun(ctx, account.ID, runID)
+	if err != nil {
+		if len(cards) == 0 {
+			return "", nil
+		}
+		return execTemplate("liveCards", page{Cards: cards})
+	}
+	secrets := stripCardViews(s.secretCardViews(ctx, account, runRow.AgentID, csrf))
+	cards = append(cards, stripCardViews(s.connectCardViews(ctx, account, runRow.AgentID, csrf))...)
+	cards = append(cards, stripCardViews(s.secretDeleteViews(ctx, account, runRow.AgentID, csrf))...)
+	if len(cards) == 0 && len(secrets) == 0 {
+		return "", nil
+	}
+	return execTemplate("liveCards", page{Cards: cards, SecretCards: secrets})
+}
+
 func (s *Server) cardsHTML(ctx context.Context, user store.User, runID, csrf string) (string, error) {
 	cards, err := s.cardsFor(ctx, user, runID, csrf)
 	if err != nil {
@@ -916,28 +975,55 @@ func (s *Server) badgeChrome(ctx context.Context, user store.User, agentID, runI
 }
 
 func (s *Server) chromeHTML(ctx context.Context, user store.User, agentID, runID string, withAct bool, csrf string) (string, error) {
+	accountID := user.ID
+	shared := false
 	if agentID == "" && runID != "" {
 		runRow, err := s.store.GetRun(ctx, user.ID, runID)
+		if errors.Is(err, store.ErrNotFound) {
+			if owner, _, row, terr := s.store.TeamRun(ctx, user.ID, runID); terr == nil {
+				runRow = row
+				accountID = owner.ID
+				shared = true
+				err = nil
+			}
+		}
 		if err != nil {
 			return "", err
 		}
 		agentID = runRow.AgentID
 	}
-	agent, err := s.store.GetAgent(ctx, user.ID, agentID)
+	agent, err := s.store.GetAgent(ctx, accountID, agentID)
+	if errors.Is(err, store.ErrNotFound) && accountID == user.ID {
+		if owner, got, aerr := s.store.TeamAccess(ctx, user.ID, agentID); aerr == nil {
+			agent = got
+			accountID = owner.ID
+			shared = true
+			err = nil
+		} else {
+			err = aerr
+		}
+	}
 	if err != nil {
 		return "", err
 	}
-	total, err := s.store.PendingApprovalCount(ctx, user.ID)
-	if err != nil {
-		return "", err
+	total := 0
+	unread := agent.Unread
+	if shared {
+		// The nav count is the viewer's own bots. A shared card keeps its own badge.
+		unread = 0
+	} else {
+		total, err = s.store.PendingApprovalCount(ctx, user.ID)
+		if err != nil {
+			return "", err
+		}
 	}
 	act := ""
 	if withAct && runID != "" {
-		if runRow, err := s.store.GetRun(ctx, user.ID, runID); err == nil && !runTerminal(runRow.Status) {
-			events, _ := s.store.ListRunEvents(ctx, user.ID, runID, 0)
+		if runRow, err := s.store.GetRun(ctx, accountID, runID); err == nil && !runTerminal(runRow.Status) {
+			events, _ := s.store.ListRunEvents(ctx, accountID, runID, 0)
 			text, _, _, fact, _ := foldRun(events)
 			pending := false
-			if rows, err := s.store.ListRunApprovals(ctx, user.ID, runID); err == nil {
+			if rows, err := s.store.ListRunApprovals(ctx, accountID, runID); err == nil {
 				for _, row := range rows {
 					if row.Status == "pending" {
 						pending = true
@@ -945,19 +1031,19 @@ func (s *Server) chromeHTML(ctx context.Context, user store.User, agentID, runID
 					}
 				}
 			}
-			out := s.activityFor(ctx, user.ID, runRow, text, fact, pending)
+			out := s.activityFor(ctx, accountID, runRow, text, fact, pending)
 			elapsed := ""
 			if started, perr := time.Parse(time.RFC3339, runRow.StartedAt); perr == nil {
 				elapsed, _ = formatElapsed(s.store.Now().Sub(started))
 			}
-			stopID := s.stopTarget(ctx, user.ID, runRow)
+			stopID := s.stopTarget(ctx, accountID, runRow)
 			slot := actSlotHTML(runID, actRowHTML(out, elapsed, stopID, csrf), actHidden(out, stopID))
 			act = strings.Replace(slot, `class="act-hold"`, `class="act-hold" hx-swap-oob="outerHTML"`, 1)
 		}
 	}
 	return execTemplate("approvalChrome", chromeView{
 		AgentID: agent.ID, RunID: runID, AgentApprovals: agent.Approvals,
-		Total: total, Unread: agent.Unread, Act: template.HTML(act),
+		Total: total, Unread: unread, Act: template.HTML(act), Shared: shared,
 	})
 }
 

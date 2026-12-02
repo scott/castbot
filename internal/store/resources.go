@@ -695,6 +695,29 @@ func (s *Store) ListMessages(ctx context.Context, userID, threadID string) ([]Me
 	return scanMessages(rows)
 }
 
+// MessagesAfter returns messages on the owner's thread inserted after sinceID.
+// The cutoff is the message rowid, not the random id. An unknown sinceID
+// matches nothing, so a bad cursor does not replay the thread. An empty
+// sinceID returns the thread.
+func (s *Store) MessagesAfter(ctx context.Context, userID, threadID, sinceID string) ([]Message, error) {
+	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
+		return nil, err
+	}
+	q := `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE user_id = ? AND thread_id = ?`
+	args := []any{userID, threadID}
+	if strings.TrimSpace(sinceID) != "" {
+		q += ` AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ? AND thread_id = ?)`
+		args = append(args, sinceID, userID, threadID)
+	}
+	q += ` ORDER BY created_at, COALESCE(journal_seq, 0), rowid`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
+}
+
 // GetMessage returns one of the caller's messages.
 func (s *Store) GetMessage(ctx context.Context, userID, id string) (Message, error) {
 	var m Message
