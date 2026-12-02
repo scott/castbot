@@ -385,6 +385,24 @@ func ParseData(data string) (Parsed, error) {
 	return out, nil
 }
 
+// CancelAccepted reports whether task/cancel returned result.ok.
+// An error body, or a body that is not that result, is not accepted.
+func CancelAccepted(body []byte) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return false
+	}
+	var frame struct {
+		Result *struct {
+			OK bool `json:"ok"`
+		} `json:"result"`
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &frame) != nil || len(bytes.TrimSpace(frame.Error)) > 0 || frame.Result == nil || !frame.Result.OK {
+		return false
+	}
+	return true
+}
+
 // ErrNoRequest means permission/respond did not match a waiting prompt.
 var ErrNoRequest = errors.New("no pending permission request")
 

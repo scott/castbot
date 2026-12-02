@@ -191,14 +191,75 @@ func TestProbeUsesBothTokens(t *testing.T) {
 	}
 }
 
-func TestCancelDoesNotCallTheGuest(t *testing.T) {
+func TestCancelPostsTaskCancel(t *testing.T) {
+	api := newScriptAPI(t, "")
+	var body []byte
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Error("guest called")
+		if r.Method != http.MethodPost || r.URL.Path != "/" {
+			t.Errorf("call %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer machine-token-for-tests" {
+			t.Error("machine token")
+		}
+		if r.Header.Get("X-Cast-Authorization") != "Bearer agent-token" {
+			t.Error("agent token")
+		}
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body = raw
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":"run-1","result":{"ok":true}}`)
 	}))
 	t.Cleanup(edge.Close)
-	m := newTestClient(t, newScriptAPI(t, ""), "machine-token-for-tests")
+	m := newTestClient(t, api, "machine-token-for-tests")
+	if err := m.Cancel(context.Background(), edge.URL, "agent-token", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req["method"] != "task/cancel" {
+		t.Fatalf("method %v", req["method"])
+	}
+	params, _ := req["params"].(map[string]any)
+	if params["id"] != "run-1" {
+		t.Fatalf("id %v", params["id"])
+	}
+	if api.posts != 0 || api.deletes != 0 {
+		t.Fatalf("machine posts %d deletes %d paths %v", api.posts, api.deletes, api.paths)
+	}
+}
+
+func TestCancelMissingMethodReturnsErrCancel(t *testing.T) {
+	api := newScriptAPI(t, "")
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":"run-1","error":{"code":-32601,"message":"Method 'task/cancel' not found"}}`)
+	}))
+	t.Cleanup(edge.Close)
+	m := newTestClient(t, api, "machine-token-for-tests")
 	if err := m.Cancel(context.Background(), edge.URL, "agent-token", "run-1"); !errors.Is(err, ErrCancel) {
 		t.Fatal(err)
+	}
+	if api.posts != 0 || api.deletes != 0 {
+		t.Fatalf("machine posts %d deletes %d", api.posts, api.deletes)
+	}
+}
+
+func TestCancelErrorBodyReturnsErrCancel(t *testing.T) {
+	api := newScriptAPI(t, "")
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":"run-1","error":{"code":-32602,"message":"No running task"}}`)
+	}))
+	t.Cleanup(edge.Close)
+	m := newTestClient(t, api, "machine-token-for-tests")
+	if err := m.Cancel(context.Background(), edge.URL, "agent-token", "run-1"); !errors.Is(err, ErrCancel) {
+		t.Fatal(err)
+	}
+	if api.posts != 0 || api.deletes != 0 {
+		t.Fatalf("machine posts %d deletes %d", api.posts, api.deletes)
 	}
 }
 

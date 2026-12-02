@@ -30,8 +30,7 @@ var (
 	ErrFailed = errors.New("machine failed")
 	// ErrName means the typed name did not match the agent.
 	ErrName = errors.New("name does not match")
-	// ErrCancel means the runtime has no cancel yet. The call does not
-	// touch the guest, so a paused machine stays paused.
+	// ErrCancel means task/cancel was not accepted. The machine stays up.
 	ErrCancel = errors.New("the runtime cannot cancel a turn yet")
 	// ErrNotSupported is returned for a call this host cannot make.
 	ErrNotSupported = errors.New("not supported")

@@ -190,6 +190,110 @@ func readUntilDone(ctx context.Context, client *HTTPClient, id string, offset in
 	}
 }
 
+func TestEchoCancelStopsOneStream(t *testing.T) {
+	echo := NewEcho(EchoOptions{Name: "echo", WordDelay: 30 * time.Millisecond})
+	up := httptest.NewServer(echo)
+	defer up.Close()
+	defer echo.Close()
+	client := NewHTTP(up.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	want := EchoText("echo", "hello there")
+	first, err := client.Open(ctx, Send{SessionID: "thread", StreamID: "run-a", Text: "hello there"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := client.Open(ctx, Send{SessionID: "thread", StreamID: "run-b", Text: "hello there"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	var early string
+	for {
+		frame, err := first.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !frame.DataEvent {
+			continue
+		}
+		parsed, err := ParseData(frame.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		early += parsed.Text
+		if parsed.Text != "" {
+			break
+		}
+	}
+	payload := `{"jsonrpc":"2.0","id":"stop","method":"task/cancel","params":{"id":"run-a"}}`
+	res, err := http.Post(up.URL+"/", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !CancelAccepted(raw) {
+		t.Fatalf("cancel %d %s", res.StatusCode, raw)
+	}
+	again, err := http.Post(up.URL+"/", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(again.Body)
+	again.Body.Close()
+	if !strings.Contains(string(raw), "No running task") {
+		t.Fatalf("second %s", raw)
+	}
+	var got string
+	for {
+		frame, err := first.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !frame.DataEvent {
+			continue
+		}
+		parsed, err := ParseData(frame.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Done {
+			break
+		}
+		got += parsed.Text
+	}
+	full := early + got
+	if full == want || !strings.HasPrefix(want, full) || len(full) == 0 {
+		t.Fatalf("cancelled text %q want a short prefix of %q", full, want)
+	}
+	var other string
+	for {
+		frame, err := second.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !frame.DataEvent {
+			continue
+		}
+		parsed, err := ParseData(frame.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Done {
+			break
+		}
+		other += parsed.Text
+	}
+	if other != want {
+		t.Fatalf("other stream %q", other)
+	}
+	if echo.Starts() != 2 {
+		t.Fatalf("producers %d", echo.Starts())
+	}
+}
+
 func TestEchoCardAndOneShot(t *testing.T) {
 	echo := NewEcho(EchoOptions{Name: "echo"})
 	up := httptest.NewServer(echo)

@@ -105,7 +105,11 @@ type Runner struct {
 
 	mu     sync.Mutex
 	active map[string]string // run id to agent id
-	rng    *rand.Rand
+	// stopping is pending while task/cancel is in flight, then committed
+	// when the guest accepts it. Finish and fail wait out pending so a
+	// terminal stream event is not stored as done before StopRun commits.
+	stopping map[string]string
+	rng      *rand.Rand
 	// after runs when a reply reaches a terminal status.
 	// SetAfterRun chains, so a later slice adds work instead of replacing it.
 	after  func(Job, string)
@@ -126,6 +130,7 @@ func New(ctx context.Context, st *store.Store, client runtime.Client) *Runner {
 		limit:    runLimit,
 		approval: DefaultApprovalWait,
 		active:   map[string]string{},
+		stopping: map[string]string{},
 		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
@@ -323,6 +328,53 @@ func (r *Runner) Release(job Job, status string) {
 	r.notifyAfter(job, status)
 }
 
+// MarkStop records that Stop is about to call task/cancel.
+// Finish and fail wait until CommitStop or ClearStop.
+func (r *Runner) MarkStop(id string) {
+	r.mu.Lock()
+	r.stopping[id] = "pending"
+	r.mu.Unlock()
+}
+
+// CommitStop keeps a terminal stream event from being stored as done.
+func (r *Runner) CommitStop(id string) {
+	r.mu.Lock()
+	if _, ok := r.stopping[id]; ok {
+		r.stopping[id] = "committed"
+	}
+	r.mu.Unlock()
+}
+
+// ClearStop drops a mark when task/cancel was not accepted.
+func (r *Runner) ClearStop(id string) {
+	r.mu.Lock()
+	delete(r.stopping, id)
+	r.mu.Unlock()
+}
+
+func (r *Runner) stopState(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stopping[id]
+}
+
+// allowFinish is false once Stop has been accepted, so FinishRun does not
+// store the reply as done. A pending mark waits for that answer.
+func (r *Runner) allowFinish(id string) bool {
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		switch r.stopState(id) {
+		case "":
+			return true
+		case "committed":
+			return false
+		}
+		if time.Now().After(deadline) || !sleep(r.ctx, 5*time.Millisecond) {
+			return false
+		}
+	}
+}
+
 func (r *Runner) alreadyStopped(job Job) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -368,8 +420,14 @@ func (r *Runner) execute(job Job) {
 	attempt := 0
 	started := time.Now()
 	for {
-		if r.alreadyStopped(job) {
+		if r.alreadyStopped(job) || r.stopState(job.RunID) == "committed" {
 			return
+		}
+		if r.stopState(job.RunID) == "pending" {
+			if !sleep(r.ctx, 5*time.Millisecond) {
+				return
+			}
+			continue
 		}
 		if r.ctx.Err() != nil || time.Since(started) >= r.runLimit() {
 			r.fail(job, Interrupted, offset)
@@ -598,7 +656,7 @@ func (r *Runner) Finish(job Job, text string, offset int) error {
 }
 
 func (r *Runner) finish(job Job, text string, offset int) error {
-	if r.alreadyStopped(job) {
+	if r.alreadyStopped(job) || !r.allowFinish(job.RunID) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -612,7 +670,7 @@ func (r *Runner) finish(job Job, text string, offset int) error {
 }
 
 func (r *Runner) fail(job Job, message string, offset int) {
-	if r.alreadyStopped(job) {
+	if r.alreadyStopped(job) || !r.allowFinish(job.RunID) {
 		return
 	}
 	message = clip(message, 400)
