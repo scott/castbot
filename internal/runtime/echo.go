@@ -55,10 +55,11 @@ type Echo struct {
 	base      context.Context
 	cancel    context.CancelFunc
 
-	mu       sync.Mutex
-	runs     map[string]*echoRun
-	sessions map[string]*echoSession
-	starts   int
+	mu        sync.Mutex
+	runs      map[string]*echoRun
+	cancelled map[string]struct{}
+	sessions  map[string]*echoSession
+	starts    int
 }
 
 // echoSession is the stand-in for a Cast session keyed by session id.
@@ -71,11 +72,14 @@ type echoSession struct {
 }
 
 type echoRun struct {
-	mu       sync.Mutex
-	events   []string
-	done     bool
-	finished time.Time
-	notify   chan struct{}
+	mu        sync.Mutex
+	events    []string
+	done      bool
+	cancelled bool
+	finished  time.Time
+	notify    chan struct{}
+	cancel    context.CancelFunc
+	stopped   chan struct{}
 }
 
 // NewEcho builds an echo server. Close stops producers.
@@ -100,6 +104,7 @@ func NewEcho(opt EchoOptions) *Echo {
 		base:      ctx,
 		cancel:    cancel,
 		runs:      map[string]*echoRun{},
+		cancelled: map[string]struct{}{},
 		sessions:  map[string]*echoSession{},
 	}
 }
@@ -176,6 +181,10 @@ func (e *Echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"jsonrpc": "2.0",
 			"error":   map[string]any{"code": -32700, "message": "Parse error"},
 		})
+		return
+	}
+	if method, _ := req["method"].(string); method == "task/cancel" {
+		e.writeCancel(w, req)
 		return
 	}
 	e.noteSession(req)
@@ -346,14 +355,81 @@ func (e *Echo) prepare(id string, start func(context.Context) <-chan string) *ec
 	if run := e.runs[id]; run != nil {
 		return run
 	}
-	run := &echoRun{notify: make(chan struct{})}
+	if _, stopped := e.cancelled[id]; stopped {
+		run := finishedEchoRun([]string{dataFrame("[DONE]")})
+		e.runs[id] = run
+		return run
+	}
+	ctx, cancel := context.WithCancel(e.base)
+	run := &echoRun{notify: make(chan struct{}), cancel: cancel, stopped: make(chan struct{})}
 	e.runs[id] = run
 	e.starts++
-	go e.produce(run, start(e.base))
+	go e.produce(run, start(ctx))
 	return run
 }
 
+func finishedEchoRun(events []string) *echoRun {
+	run := &echoRun{
+		events:   events,
+		done:     true,
+		finished: time.Now(),
+		notify:   make(chan struct{}),
+		stopped:  make(chan struct{}),
+	}
+	close(run.notify)
+	close(run.stopped)
+	return run
+}
+
+// CancelStream stops the producer for one stream id.
+// A missing or finished id returns false. A second call returns false.
+func (e *Echo) CancelStream(id string) bool {
+	if !streamIDRe.MatchString(id) {
+		return false
+	}
+	e.mu.Lock()
+	run := e.runs[id]
+	e.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	run.mu.Lock()
+	if run.done || run.cancelled || run.cancel == nil {
+		run.mu.Unlock()
+		return false
+	}
+	run.cancelled = true
+	cancel := run.cancel
+	stopped := run.stopped
+	run.mu.Unlock()
+	e.mu.Lock()
+	e.cancelled[id] = struct{}{}
+	e.mu.Unlock()
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+	}
+	return true
+}
+
+func (e *Echo) writeCancel(w http.ResponseWriter, req map[string]any) {
+	_, reqID := messageText(req)
+	params, _ := req["params"].(map[string]any)
+	id, _ := params["id"].(string)
+	if !e.CancelStream(id) {
+		writeJSON(w, http.StatusOK, rpcError(reqID, -32602, "No running task"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      reqID,
+		"result":  map[string]any{"ok": true},
+	})
+}
+
 func (e *Echo) produce(run *echoRun, events <-chan string) {
+	defer close(run.stopped)
 	for ev := range events {
 		run.mu.Lock()
 		run.events = append(run.events, ev)
@@ -362,6 +438,12 @@ func (e *Echo) produce(run *echoRun, events <-chan string) {
 		run.mu.Unlock()
 	}
 	run.mu.Lock()
+	if run.cancelled {
+		done := dataFrame("[DONE]")
+		if len(run.events) == 0 || run.events[len(run.events)-1] != done {
+			run.events = append(run.events, done)
+		}
+	}
 	run.done = true
 	run.finished = time.Now()
 	close(run.notify)

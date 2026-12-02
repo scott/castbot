@@ -275,9 +275,30 @@ func (m *MicroVM) Approve(ctx context.Context, endpoint, agentToken, requestID s
 	return nil
 }
 
-// Cancel does not call the guest. The runtime has no cancel.
-func (m *MicroVM) Cancel(context.Context, string, string, string) error {
-	return ErrCancel
+// Cancel posts task/cancel for one run id. A missing method, a refused
+// call, or a transport failure returns ErrCancel and leaves the machine up.
+func (m *MicroVM) Cancel(ctx context.Context, endpoint, agentToken, streamID string) error {
+	streamID = strings.TrimSpace(streamID)
+	if streamID == "" || m.checkEdge(endpoint, agentToken) != nil {
+		return ErrCancel
+	}
+	payload, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      streamID,
+		"method":  "task/cancel",
+		"params":  map[string]any{"id": streamID},
+	})
+	if err != nil {
+		return ErrCancel
+	}
+	code, raw, err := m.EdgeCall(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/", agentToken, payload)
+	if err != nil || (code != http.StatusOK && code != http.StatusNoContent && code != http.StatusAccepted) {
+		return ErrCancel
+	}
+	if !runtime.CancelAccepted(raw) {
+		return ErrCancel
+	}
+	return nil
 }
 
 // PutFile writes one workspace file through the edge.

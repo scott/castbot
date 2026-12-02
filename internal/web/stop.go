@@ -70,9 +70,18 @@ func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {
 		}
 		row = fresh
 	}
+	if s.runs != nil {
+		s.runs.MarkStop(row.ID)
+	}
 	if err := s.cancelGuest(r.Context(), user.ID, row); err != nil {
+		if s.runs != nil {
+			s.runs.ClearStop(row.ID)
+		}
 		s.answerStop(w, r, user, row, "", false, true)
 		return
+	}
+	if s.runs != nil {
+		s.runs.CommitStop(row.ID)
 	}
 	stopped, text, changed, err := s.store.StopRun(r.Context(), user.ID, row.ID, true)
 	if mapStoreErr(w, r, err) {
