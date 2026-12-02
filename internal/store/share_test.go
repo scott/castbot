@@ -427,6 +427,119 @@ func shareBodies(t *testing.T, s *Store, ownerID, threadID string) []shareLine {
 	return out
 }
 
+func TestSetAgentSharesOneTransaction(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "set-owner@example.com", "Alex Rivera")
+	other := makeUser(t, s, "set-other@example.com", "Blair Quinn")
+	pip := acceptMember(t, s, owner, "set-pip@example.com", "Pip Lane")
+	quinn := acceptMember(t, s, owner, "set-quinn@example.com", "Quinn Hale")
+	sec, err := s.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, dm, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Atlas", Title: "Helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareAgent(ctx, owner.ID, agent.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSharedUse(ctx, pip.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentShares(ctx, owner.ID, agent.ID, []string{quinn.ID, other.ID}); err != ErrInvalid {
+		t.Fatalf("invalid id %v", err)
+	}
+	shares, err := s.ListShares(ctx, owner.ID, agent.ID)
+	if err != nil || len(shares) != 1 || shares[0].MemberID != pip.ID {
+		t.Fatalf("rejected set %#v %v", shares, err)
+	}
+	if n := shareLineCount(t, s, owner.ID, dm.ID); n != 1 {
+		t.Fatalf("rejected set lines %d", n)
+	}
+	var places int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM agent_share_places WHERE agent_id = ? AND user_id = ?`, agent.ID, pip.ID).Scan(&places); err != nil {
+		t.Fatal(err)
+	}
+	if places != 1 {
+		t.Fatalf("place before replace %d", places)
+	}
+	if err := s.SetAgentShares(ctx, owner.ID, agent.ID, []string{quinn.ID}); err != nil {
+		t.Fatal(err)
+	}
+	shares, err = s.ListShares(ctx, owner.ID, agent.ID)
+	if err != nil || len(shares) != 1 || shares[0].MemberID != quinn.ID {
+		t.Fatalf("replaced set %#v %v", shares, err)
+	}
+	if _, _, err := s.TeamAccess(ctx, pip.ID, agent.ID); err != ErrNotFound {
+		t.Fatalf("old grant %v", err)
+	}
+	if _, _, err := s.TeamAccess(ctx, quinn.ID, agent.ID); err != nil {
+		t.Fatalf("new grant %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM agent_share_places WHERE agent_id = ? AND user_id = ?`, agent.ID, pip.ID).Scan(&places); err != nil {
+		t.Fatal(err)
+	}
+	if places != 0 {
+		t.Fatalf("old place %d", places)
+	}
+	bodies := shareBodies(t, s, owner.ID, dm.ID)
+	sawGrant, sawRevoke := false, false
+	for _, line := range bodies {
+		if line.body == "Quinn Hale can now use this chat." {
+			sawGrant = true
+		}
+		if line.body == "Pip Lane can no longer use this chat." {
+			sawRevoke = true
+		}
+	}
+	if len(bodies) != 3 || !sawGrant || !sawRevoke {
+		t.Fatalf("one save lines %#v", bodies)
+	}
+}
+
+func TestSharedAgentUnpinnedOrder(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	older := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s.SetNow(func() time.Time { return older })
+	owner := makeUser(t, s, "order-owner@example.com", "Alex Rivera")
+	pip := acceptMember(t, s, owner, "order-pip@example.com", "Pip Lane")
+	sec, err := s.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	amber, _, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Amber", Title: "Old", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareAgent(ctx, owner.ID, amber.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSharedUse(ctx, pip.ID, amber.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.SetNow(func() time.Time { return older.Add(time.Hour) })
+	zed, _, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Zed", Title: "New", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareAgent(ctx, owner.ID, zed.ID, pip.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListSharedAgents(ctx, pip.ID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list %#v %v", list, err)
+	}
+	if list[0].ID != zed.ID || list[1].ID != amber.ID {
+		t.Fatalf("order %s then %s", list[0].Name, list[1].Name)
+	}
+	if list[0].Pinned || list[1].Pinned || list[0].LastUsedAt != "" || list[1].LastUsedAt == "" {
+		t.Fatalf("places %#v", list)
+	}
+}
+
 func agentLastUsed(t *testing.T, s *Store, agentID string) string {
 	t.Helper()
 	var used string
