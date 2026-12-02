@@ -211,11 +211,10 @@ func (m *MicroVM) Probe(ctx context.Context, endpoint, agentToken string) error 
 		}
 		if err != nil {
 			last = "edge"
-		} else {
+		} else if probeRetry(code) {
 			last = fmt.Sprintf("status %d", code)
-			if code != http.StatusServiceUnavailable && code != http.StatusBadGateway && code != http.StatusGatewayTimeout {
-				return fmt.Errorf("probe %s", last)
-			}
+		} else {
+			return fmt.Errorf("probe status %d", code)
 		}
 		select {
 		case <-ctx.Done():
@@ -224,6 +223,23 @@ func (m *MicroVM) Probe(ctx context.Context, endpoint, agentToken string) error 
 			return fmt.Errorf("probe %s", last)
 		case <-tick.C:
 		}
+	}
+}
+
+// probeRetry reports an edge status that can arrive before the guest is ready.
+// 502, 503, and 504 are the guest or the edge still coming up. 403 is
+// Cloudflare in front of a new machine address (error 1010). A status that
+// lasts until the deadline still fails the probe. Any other status fails
+// on the first response.
+func probeRetry(code int) bool {
+	switch code {
+	case http.StatusForbidden,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
 	}
 }
 
