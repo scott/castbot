@@ -166,6 +166,46 @@ func TestReloadOtherStatusIsFatal(t *testing.T) {
 	}
 }
 
+func TestProbeRetriesForbiddenThenReady(t *testing.T) {
+	var hits int
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if hits < 3 {
+			http.Error(w, "error code: 1010\n", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(edge.Close)
+	m := newTestClient(t, newScriptAPI(t, ""), "machine-token-for-tests")
+	if err := m.Probe(context.Background(), edge.URL, "agent-token"); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 3 {
+		t.Fatalf("hits %d", hits)
+	}
+}
+
+func TestProbeStopsOnUnauthorized(t *testing.T) {
+	var hits int
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Error(w, "unauthorized\n", http.StatusUnauthorized)
+	}))
+	t.Cleanup(edge.Close)
+	m := newTestClient(t, newScriptAPI(t, ""), "machine-token-for-tests")
+	start := time.Now()
+	if err := m.Probe(context.Background(), edge.URL, "agent-token"); err == nil {
+		t.Fatal("expected error")
+	}
+	if hits != 1 {
+		t.Fatalf("hits %d", hits)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("unauthorized waited")
+	}
+}
+
 func TestProbeUsesBothTokens(t *testing.T) {
 	var saw bool
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
