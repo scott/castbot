@@ -235,6 +235,23 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			deletes := s.secretDeleteViews(r.Context(), user, agent.ID, from(r).CSRF)
 			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, append(append(connects, deletes...), secrets...), map[string]bool{}))
 		}
+		// The run stream does not append another person's line. The poll does,
+		// and only while someone else can post in this primary chat.
+		if current.Kind == "dm" {
+			if shares, serr := s.store.ListShares(r.Context(), user.ID, agent.ID); serr == nil && len(shares) > 0 {
+				since := ""
+				if len(msgs) > 0 {
+					since = msgs[len(msgs)-1].ID
+				}
+				var pollRun string
+				for _, lv := range p.Lives {
+					if !lv.Failed {
+						pollRun = lv.RunID
+					}
+				}
+				p.Poll = feedPath(agent.ID, since, pollRun)
+			}
+		}
 	}
 	panelAsk := requestedPanel(r)
 	if wantsConfirm(r) || wantsRollback(r) {
