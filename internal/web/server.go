@@ -455,6 +455,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agents/{id}/import", s.importAgent)
 	mux.HandleFunc("GET /agents/{id}/avatar", s.agentAvatar)
 	mux.HandleFunc("POST /agents/{id}/share", s.shareAgent)
+	mux.HandleFunc("POST /agents/{id}/pin", s.pinShared)
+	mux.HandleFunc("POST /agents/{id}/section", s.sectionShared)
 	mux.HandleFunc("GET /agents/{id}/machine", s.redirectAgentPanel)
 	mux.HandleFunc("GET /agents/{id}/machine/card", s.machineCard)
 	mux.HandleFunc("GET /agents/{id}/machine/sync", s.machineSync)

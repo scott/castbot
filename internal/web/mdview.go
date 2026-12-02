@@ -315,6 +315,13 @@ func (s *Server) decorateAgent(ctx context.Context, userID string, v *agentView,
 		return
 	}
 	if v.Approvals > 0 {
+		if v.Shared {
+			// The pin label stays in Sub so the open-chat header can read it.
+			// The sidebar shows this line through ActSub.
+			v.ActSub = template.HTML(html.EscapeString(joinDot(v.Title, "needs you")))
+			v.SubClass = ""
+			return
+		}
 		v.Sub = joinDot(v.Title, "needs you")
 		v.SubClass = ""
 		v.ActSub = ""
@@ -330,7 +337,10 @@ func (s *Server) decorateAgent(ctx context.Context, userID string, v *agentView,
 	}
 	out := s.activityFor(ctx, userID, row.Run, seen, fact, row.Status == "waiting_approval")
 	v.ActSub = sidebarActHTML(out)
-	v.Sub = out.Label
+	// A shared card's Sub is "Pinned" or "Shared". Activity stays in ActSub.
+	if !v.Shared {
+		v.Sub = out.Label
+	}
 	v.SubClass = "act-sub"
 	if out.Label == "Waking up" {
 		v.ChipClass = "start"

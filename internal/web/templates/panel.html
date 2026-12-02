@@ -2,7 +2,7 @@
 {{if .Shared}}
 <header class="ch-h s19h">
 <a class="ibtn back" href="/?list=1" aria-label="Back to agents">{{template "backsvg" .}}{{if gt .OtherApprovals 0}}<span class="bbadge">{{.OtherApprovals}}</span>{{end}}</a>
-<span class="who-btn" aria-label="{{.Agent.Name}}"><span class="av {{.Agent.Color}}" aria-hidden="true">{{.Agent.Letter}}<span class="dot {{.Agent.Dot}}" id="hd-dot"></span></span><span class="grow"><span class="nm">{{.Agent.Name}}</span><span class="sub">{{.Agent.Title}}{{if .Agent.Model}} · {{.Agent.Model}}{{end}}</span></span></span>
+<span class="who-btn" aria-label="{{.Agent.Name}}"><span class="av {{.Agent.Color}}" aria-hidden="true">{{.Agent.Letter}}<span class="dot {{.Agent.Dot}}" id="hd-dot"></span></span><span class="grow"><span class="nm">{{.Agent.Name}}</span><span class="sub">{{if .SharePlace}}{{.SharePlace}}{{else}}{{.Agent.Title}}{{if .Agent.Model}} · {{.Agent.Model}}{{end}}{{end}}</span></span></span>
 <span class="vmchip" id="vmchip" aria-label="Machine status"><span class="chip {{.Agent.ChipClass}}"><span class="pip"></span>{{.Agent.ChipLabel}}{{if .Agent.ChipMeta}} <span class="meta">{{.Agent.ChipMeta}}</span>{{end}}</span></span>
 <span class="hsp"></span>
 </header>
