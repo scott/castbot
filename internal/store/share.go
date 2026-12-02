@@ -82,28 +82,17 @@ func (s *Store) ShareAgent(ctx context.Context, ownerID, agentID, memberID strin
 	if err != nil {
 		return err
 	}
+	// The only connection is held once a transaction starts.
+	thread, err := s.DMThread(ctx, owner.ID, agent.ID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	stamp := s.stamp(s.Now())
-	res, err := tx.ExecContext(ctx, `INSERT INTO agent_shares(agent_id, member_id, user_id, workspace_id, created_at) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(agent_id, member_id) DO NOTHING`, agent.ID, member.ID, owner.ID, agent.WorkspaceID, stamp)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return tx.Commit()
-	}
-	// The notice has to commit with the grant. A separate message write
-	// could record access that was rolled back.
-	body := member.DisplayName + " can now use this chat."
-	if err := s.insertShareNotice(ctx, tx, agent, owner.ID, member.ID, body, "share.granted"); err != nil {
+	if err := s.insertShareTx(ctx, tx, thread, agent, owner.ID, member); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -117,7 +106,15 @@ func (s *Store) RevokeShare(ctx context.Context, ownerID, agentID, memberID stri
 		return err
 	}
 	memberID = strings.TrimSpace(memberID)
-	name, err := s.shareNoticeName(ctx, memberID)
+	name := "Former member"
+	member, err := s.GetUser(ctx, memberID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err == nil && member.DisplayName != "" {
+		name = member.DisplayName
+	}
+	thread, err := s.DMThread(ctx, ownerID, agent.ID)
 	if err != nil {
 		return err
 	}
@@ -126,22 +123,7 @@ func (s *Store) RevokeShare(ctx context.Context, ownerID, agentID, memberID stri
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE agent_id = ? AND member_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, ownerID, agent.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return tx.Commit()
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE agent_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, agent.WorkspaceID); err != nil {
-		return err
-	}
-	body := name + " can no longer use this chat."
-	if err := s.insertShareNotice(ctx, tx, agent, ownerID, memberID, body, "share.revoked"); err != nil {
+	if err := s.deleteShareTx(ctx, tx, thread, agent, ownerID, memberID, name); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -160,7 +142,7 @@ func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, mem
 	if err != nil {
 		return err
 	}
-	want := make([]string, 0, len(memberIDs))
+	want := make([]User, 0, len(memberIDs))
 	seen := map[string]bool{}
 	for _, id := range memberIDs {
 		id = strings.TrimSpace(id)
@@ -170,13 +152,24 @@ func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, mem
 		if seen[id] {
 			continue
 		}
-		if _, err := s.liveWorkspaceMember(ctx, owner, id); err != nil {
+		member, err := s.liveWorkspaceMember(ctx, owner, id)
+		if err != nil {
 			return err
 		}
 		seen[id] = true
-		want = append(want, id)
+		want = append(want, member)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT member_id FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, owner.ID, agent.WorkspaceID)
+	// One transaction so a failure cannot leave a mix of the old and new grants.
+	thread, err := s.DMThread(ctx, owner.ID, agent.ID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT member_id FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, owner.ID, agent.WorkspaceID)
 	if err != nil {
 		return err
 	}
@@ -198,8 +191,8 @@ func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, mem
 	}
 	if len(want) == len(current) {
 		same := true
-		for _, id := range want {
-			if !have[id] {
+		for _, member := range want {
+			if !have[member.ID] {
 				same = false
 				break
 			}
@@ -208,11 +201,11 @@ func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, mem
 			return nil
 		}
 	}
-	for _, id := range want {
-		if have[id] {
+	for _, member := range want {
+		if have[member.ID] {
 			continue
 		}
-		if err := s.ShareAgent(ctx, ownerID, agentID, id); err != nil {
+		if err := s.insertShareTx(ctx, tx, thread, agent, owner.ID, member); err != nil {
 			return err
 		}
 	}
@@ -220,11 +213,18 @@ func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, mem
 		if seen[id] {
 			continue
 		}
-		if err := s.RevokeShare(ctx, ownerID, agentID, id); err != nil {
+		var name string
+		err := tx.QueryRowContext(ctx, `SELECT display_name FROM users WHERE id = ?`, id).Scan(&name)
+		if err == sql.ErrNoRows || (err == nil && name == "") {
+			name = "Former member"
+		} else if err != nil {
+			return err
+		}
+		if err := s.deleteShareTx(ctx, tx, thread, agent, owner.ID, id, name); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ListShares returns grants for a bot the caller owns.
@@ -251,7 +251,9 @@ func (s *Store) ListShares(ctx context.Context, ownerID, agentID string) ([]Agen
 
 // ListSharedAgents returns bots shared with the caller.
 // Place fields come from that viewer's row. The owner's section, position,
-// and last_used_at are not read.
+// and last_used_at are not read. Unpinned cards sort by when they were
+// shared. An empty pinned_at is not a key, or a place row would outrank
+// a share that has none.
 func (s *Store) ListSharedAgents(ctx context.Context, callerID string) ([]SharedAgent, error) {
 	if _, err := s.GetUser(ctx, callerID); err != nil {
 		return nil, err
@@ -264,7 +266,7 @@ JOIN users owner ON owner.id = a.user_id AND owner.workspace_id = s.workspace_id
 JOIN users viewer ON viewer.id = ? AND viewer.workspace_id = s.workspace_id AND viewer.disabled_at IS NULL
 LEFT JOIN agent_share_places p ON p.agent_id = s.agent_id AND p.user_id = ? AND p.workspace_id = s.workspace_id
 WHERE s.member_id = ?
-ORDER BY CASE WHEN COALESCE(p.pinned, 0) = 1 THEN 0 ELSE 1 END, p.pinned_at DESC, s.created_at DESC, a.name ASC`, callerID, callerID, callerID)
+ORDER BY CASE WHEN COALESCE(p.pinned, 0) = 1 THEN 0 ELSE 1 END, CASE WHEN COALESCE(p.pinned, 0) = 1 THEN p.pinned_at END DESC, s.created_at DESC, a.name ASC`, callerID, callerID, callerID)
 	if err != nil {
 		return nil, err
 	}
@@ -363,9 +365,6 @@ func (s *Store) TeamRun(ctx context.Context, callerID, runID string) (User, Agen
 // CreateSharedMessage stores a grantee's line on the owner's primary chat.
 // user_id is the thread owner. author_id is the person who posted.
 func (s *Store) CreateSharedMessage(ctx context.Context, callerID, agentID, body string) (Message, error) {
-	if _, _, err := s.TeamAccess(ctx, callerID, agentID); err != nil {
-		return Message{}, err
-	}
 	th, err := s.TeamDM(ctx, callerID, agentID)
 	if err != nil {
 		return Message{}, err
@@ -440,38 +439,59 @@ func (s *Store) liveWorkspaceMember(ctx context.Context, owner User, memberID st
 	return member, nil
 }
 
-func (s *Store) shareNoticeName(ctx context.Context, memberID string) (string, error) {
-	member, err := s.GetUser(ctx, memberID)
-	if err == nil {
-		if member.DisplayName != "" {
-			return member.DisplayName, nil
-		}
-		return "Former member", nil
+// insertShareTx adds one grant. A row that is already there writes nothing.
+// The notice commits with the grant, on the caller's transaction.
+func (s *Store) insertShareTx(ctx context.Context, tx *sql.Tx, thread Thread, agent Agent, ownerID string, member User) error {
+	stamp := s.stamp(s.Now())
+	res, err := tx.ExecContext(ctx, `INSERT INTO agent_shares(agent_id, member_id, user_id, workspace_id, created_at) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(agent_id, member_id) DO NOTHING`, agent.ID, member.ID, ownerID, agent.WorkspaceID, stamp)
+	if err != nil {
+		return err
 	}
-	if errors.Is(err, ErrNotFound) {
-		return "Former member", nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
 	}
-	return "", err
+	if n == 0 {
+		return nil
+	}
+	body := member.DisplayName + " can now use this chat."
+	return s.insertShareNotice(ctx, tx, thread, agent, ownerID, member.ID, body, "share.granted")
 }
 
-func (s *Store) insertShareNotice(ctx context.Context, tx *sql.Tx, agent Agent, ownerID, memberID, body, action string) error {
-	var threadID, workspaceID, threadUser string
-	err := tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'dm' ORDER BY created_at LIMIT 1`, ownerID, agent.ID).
-		Scan(&threadID, &workspaceID, &threadUser)
+// deleteShareTx removes one grant and that viewer's place row.
+// A missing grant writes nothing.
+func (s *Store) deleteShareTx(ctx context.Context, tx *sql.Tx, thread Thread, agent Agent, ownerID, memberID, name string) error {
+	res, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE agent_id = ? AND member_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, ownerID, agent.WorkspaceID)
 	if err != nil {
-		return scanErr(err)
+		return err
 	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE agent_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, agent.WorkspaceID); err != nil {
+		return err
+	}
+	body := name + " can no longer use this chat."
+	return s.insertShareNotice(ctx, tx, thread, agent, ownerID, memberID, body, "share.revoked")
+}
+
+func (s *Store) insertShareNotice(ctx context.Context, tx *sql.Tx, thread Thread, agent Agent, ownerID, memberID, body, action string) error {
 	id, err := newID()
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, origin, created_at) VALUES (?, ?, ?, ?, 'system', ?, ?, 'share', ?)`,
-		id, workspaceID, threadUser, threadID, ownerID, body, s.stamp(s.Now())); err != nil {
+		id, thread.WorkspaceID, thread.UserID, thread.ID, ownerID, body, s.stamp(s.Now())); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(map[string]string{"member_id": memberID})
 	if err != nil {
 		return err
 	}
-	return s.insertAudit(ctx, tx, workspaceID, ownerID, "user", ownerID, action, "agent:"+agent.ID, string(raw))
+	return s.insertAudit(ctx, tx, thread.WorkspaceID, ownerID, "user", ownerID, action, "agent:"+agent.ID, string(raw))
 }
