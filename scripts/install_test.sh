@@ -1134,6 +1134,34 @@ printf '%s\n' "$out" | grep -q 'created CastBot abcdef' || fail "release assista
 [[ "$(tr -d '[:space:]' <"$prefix/opt/castbot/VERSION")" == "0.20261124.1" ]] || fail "release version"
 [[ -x "$prefix/opt/castbot/releases/$relcommit/castbot" ]] || fail "release binary"
 grep -F 'release_kind)" == "source"' "$install" >/dev/null || fail "go stays off the release path"
+envfile="$prefix/etc/castbot/castbot.env"
+if grep -q 'CASTBOT_IMAGE=' "$envfile"; then
+  fail "release without a machine host stored an image"
+fi
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+selector="$prefix/select.sh"
+printf '%s\n' '#!/bin/sh' 'echo selector-ran >&2' 'exit 1' > "$selector"
+chmod 0755 "$selector"
+mkdir -p "$prefix/repo"
+out=$(run_release "$prefix" "$copy" \
+  CASTBOT_PUBLIC_HOST='bot.example.com' \
+  CASTBOT_DO_TOKEN="$token" \
+  CASTBOT_RUNTIME_REPO="$prefix/repo" \
+  CASTBOT_RUNTIME_IMAGE_SH="$selector" \
+  2>"$prefix/select.err")
+printf '%s\n' "$out" | grep -q 'Runtime image: ghcr.io/scott/castbot-runtime:fedcba9876543210fedcba9876543210fedcba98' || fail "release image output"
+envfile="$prefix/etc/castbot/castbot.env"
+grep -q '^CASTBOT_IMAGE=ghcr.io/scott/castbot-runtime:fedcba9876543210fedcba9876543210fedcba98$' "$envfile" || fail "release image"
+grep -q '^CASTBOT_DO_TOKEN=' "$envfile" || fail "release token stored"
+grep -q '^CASTBOT_PUBLIC_URL=https://bot.example.com$' "$envfile" || fail "release public url"
+if printf '%s\n' "$out" | grep -q "$token"; then
+  fail "token in release image output"
+fi
+if grep -q 'selector-ran' "$prefix/select.err" || grep -q 'no published runtime image' "$prefix/select.err"; then
+  fail "release install ignored the signed image"
+fi
 rm -rf "$prefix"
 
 prefix=$(mktemp -d)

@@ -45,6 +45,7 @@ GROUP="root"
 ACCOUNT_NEW=0
 SRC_DIR=""
 RELEASE_TMP=""
+RELEASE_IMAGE=""
 MINISIGN_WORK=""
 TMP_ENV=""
 LAST_ERR=""
@@ -75,9 +76,11 @@ stored in the vault. It is not printed. Set CASTBOT_MODEL_PROVIDER,
 CASTBOT_MODEL_KEY, and CASTBOT_MODEL together, or leave all three unset.
 Without a hostname, castbot listens on 127.0.0.1:8080 only. With a
 hostname, the script reloads the proxy and waits until https for that
-name answers on /login with a valid certificate. The script chooses
-the runtime image when both the token and the hostname are set. Set
-CASTBOT_IMAGE to use a different one. The service still starts when
+name answers on /login with a valid certificate. When both the token
+and the hostname are set, a release install writes the runtime image
+named in the signed release. A source build chooses the newest public
+tag whose guest inputs match that commit. Set CASTBOT_IMAGE to use a
+different one. The service still starts when
 the machine host stays off. Sign-in is the email and the password.
 Two-factor can be turned on later in Settings.
 
@@ -893,8 +896,9 @@ manifest_string() {
 }
 
 # download_release verifies a signed release and sets SHA, REL_VERSION,
-# and RELEASE_BUILT. Bytes come from the castbot release assets, or from
-# CASTBOT_RELEASE_FIXTURE when a test points at a local directory.
+# RELEASE_BUILT, and RELEASE_IMAGE. Bytes come from the castbot release
+# assets, or from CASTBOT_RELEASE_FIXTURE when a test points at a local
+# directory.
 download_release() {
   local max_bin=$((100 * 1024 * 1024)) max_meta=$((1024 * 1024))
   local name version commit guest image image_commit notes asset
@@ -963,6 +967,7 @@ download_release() {
   SHA=$commit
   REL_VERSION=$version
   RELEASE_BUILT="$RELEASE_TMP/$asset"
+  RELEASE_IMAGE=$image
 }
 
 install_binary() {
@@ -1075,8 +1080,10 @@ machine_host_wanted() {
 }
 
 # resolve_image fills CASTBOT_IMAGE only when the machine host can start.
-# Without a token and a public host, the image stays unset and the host
-# stays off. The service still listens.
+# A signed release already names that image. A source build selects the
+# newest public tag whose guest inputs match the commit. Without a token
+# and a public host, the image stays unset and the host stays off. The
+# service still listens.
 resolve_image() {
   local have_image=0
   if [[ -e "$ENV_FILE" ]] && grep -q '^CASTBOT_IMAGE=' "$ENV_FILE"; then
@@ -1094,6 +1101,14 @@ resolve_image() {
     return 0
   fi
   if [[ -n "$IMAGE" ]]; then
+    printf 'Runtime image: %s\n' "$IMAGE"
+    return 0
+  fi
+  if [[ -n "$RELEASE_IMAGE" ]]; then
+    IMAGE=$RELEASE_IMAGE
+    if ! valid_image "$IMAGE"; then
+      die "runtime image has a character that is not allowed"
+    fi
     printf 'Runtime image: %s\n' "$IMAGE"
     return 0
   fi
