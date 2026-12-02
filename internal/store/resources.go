@@ -39,6 +39,10 @@ type Agent struct {
 	Size        string
 	Position    int
 	CreatedAt   string
+	// LastUsedAt is when this person last opened their own bot.
+	// Empty means unused, so home can rank it after a used shared chat.
+	// A shared card keeps this blank and uses SharedAgent.LastUsedAt.
+	LastUsedAt string
 }
 
 // Thread is a conversation owned by one user.
@@ -280,10 +284,10 @@ func (s *Store) GetAgent(ctx context.Context, userID, id string) (Agent, error) 
 	return a, nil
 }
 
-const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.position, a.created_at FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
+const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.position, a.created_at, COALESCE(a.last_used_at, '') FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
 
 func agentScan(a *Agent) []any {
-	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.Position, &a.CreatedAt}
+	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.Position, &a.CreatedAt, &a.LastUsedAt}
 }
 
 func scanAgents(rows *sql.Rows) ([]Agent, error) {

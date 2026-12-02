@@ -39,16 +39,20 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.renderAgentList(w, r, user)
 		return
 	}
-	agent, err := s.store.PreferredAgent(r.Context(), user.ID)
+	id, err := s.homeAgentID(r.Context(), user.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		http.Redirect(w, r, "/new-agent", http.StatusSeeOther)
+		s.renderAgentList(w, r, user)
 		return
 	}
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/agents/"+url.PathEscape(agent.ID), http.StatusSeeOther)
+	dest := "/agents/" + url.PathEscape(id)
+	if n := r.URL.Query().Get("notice"); n != "" {
+		dest += "?notice=" + url.QueryEscape(n)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // renderAgentList is the phone agent list and the sidebar search page.
@@ -62,6 +66,9 @@ func (s *Server) renderAgentList(w http.ResponseWriter, r *http.Request, user st
 	}
 	p.Page = "home"
 	p.Title = "Agents"
+	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
+		p.Notice = n
+	}
 	s.render(w, http.StatusOK, "app", finish(p))
 }
 
@@ -70,7 +77,15 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.store.TouchAgentUse(r.Context(), user.ID, r.PathValue("id")); err != nil && !errors.Is(err, store.ErrNotFound) {
+	id := r.PathValue("id")
+	if err := s.store.TouchAgentUse(r.Context(), user.ID, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if _, err := s.store.GetAgent(r.Context(), user.ID, id); errors.Is(err, store.ErrNotFound) {
+		s.paintSharedChat(w, r, user)
+		return
+	} else if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -78,7 +93,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("notice") == "running" {
 		formError = stillRunning
 	}
-	s.renderChat(w, r, user, r.PathValue("id"), r.URL.Query().Get("pane") == "1", "chat", http.StatusOK, formError)
+	s.renderChat(w, r, user, id, r.URL.Query().Get("pane") == "1", "chat", http.StatusOK, formError)
 }
 
 func (s *Server) agentTab(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +165,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		p.RosterNote = rosterNote(names)
 	}
 	p.FormError = formError
+	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
+		p.Notice = n
+	}
 	p.Pane = pane
 	p.markOn(agent.ID)
 	threads, err := s.store.ListThreadsByAgent(r.Context(), user.ID, agent.ID)
@@ -190,6 +208,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			return nil
 		}
 		p.Messages = presentMessages(msgs, p.Agent, s.store.Now(), userLocation(user.Timezone))
+		if current.Kind == "dm" {
+			s.nameHumanLines(r.Context(), current.Kind, msgs, p.Messages)
+		}
 		if current.Kind == "agent_dm" || current.Kind == "agent_chat" {
 			s.labelSpeakers(r.Context(), user.ID, msgs, p.Messages)
 		}
@@ -719,11 +740,29 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 		s.decorateAgent(ctx, user.ID, &view, row, has)
 		by[a.SectionID] = append(by[a.SectionID], view)
 	}
+	shared, err := s.store.ListSharedAgents(ctx, user.ID)
+	if err != nil {
+		return page{}, err
+	}
+	var sharedViews []agentView
+	for _, card := range shared {
+		view := presentAgent(card.Agent, false, loc)
+		// The owner's approval count stays on the card. It is not this person's work.
+		view.Sub = "Shared"
+		view.SubClass = ""
+		view.ActSub = ""
+		view.Shared = true
+		sharedViews = append(sharedViews, view)
+	}
 	var sv []sectionView
 	for _, sec := range sections {
+		rows := by[sec.ID]
+		if sec.Kind == "agents" {
+			rows = append(rows, sharedViews...)
+		}
 		sv = append(sv, sectionView{
 			ID: sec.ID, Name: sec.Name, Kind: sec.Kind,
-			Agents: by[sec.ID], Groups: placed[sec.ID], Collapsed: folds[sec.ID],
+			Agents: rows, Groups: placed[sec.ID], Collapsed: folds[sec.ID],
 		})
 	}
 	p := page{
@@ -735,7 +774,7 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 		Sections:     sv,
 		Approvals:    approvals,
 		AgentCount:   len(agents),
-		Empty:        len(agents) == 0,
+		Empty:        len(agents) == 0 && len(sharedViews) == 0,
 		RoleLine:     roleLine(user.Role, user.WorkspaceName),
 		Groups:       groupLinks,
 		GroupsFolded: folds["groups"],
@@ -833,7 +872,7 @@ func presentMessages(msgs []store.Message, agent agentView, now time.Time, loc *
 		if m.Origin == "routine" && m.AuthorKind == "user" {
 			v.Prompt = true
 		}
-		if m.Origin == "created" {
+		if m.Origin == "created" || m.Origin == "share" {
 			v.Sys = true
 		}
 		if m.Origin == "setup" {
@@ -1006,6 +1045,149 @@ var notices = map[string]string{
 	"sessions":   "Other sessions were signed out.",
 	"two-factor": "Two-factor is on. A code is required when you sign in on a new device.",
 	"update":     "Saved.",
+	"unshared":   "That chat is no longer shared with you.",
+}
+
+// homeAgentID picks the chat home opens.
+// The viewer's own bot wins a tie and wins when both sides are unused.
+// A shared chat that was opened beats an own bot that never was.
+// With no own bot, the newest shared use wins, then the newest grant.
+func (s *Server) homeAgentID(ctx context.Context, userID string) (string, error) {
+	own, ownErr := s.store.PreferredAgent(ctx, userID)
+	if ownErr != nil && !errors.Is(ownErr, store.ErrNotFound) {
+		return "", ownErr
+	}
+	shares, err := s.store.ListSharedAgents(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	var best store.SharedAgent
+	have := false
+	for _, card := range shares {
+		if !have || shareBeats(card, best) {
+			best = card
+			have = true
+		}
+	}
+	if ownErr != nil {
+		if !have {
+			return "", store.ErrNotFound
+		}
+		return best.ID, nil
+	}
+	if have && best.LastUsedAt != "" && (own.LastUsedAt == "" || best.LastUsedAt > own.LastUsedAt) {
+		return best.ID, nil
+	}
+	return own.ID, nil
+}
+
+func shareBeats(a, b store.SharedAgent) bool {
+	if a.LastUsedAt != b.LastUsedAt {
+		return a.LastUsedAt > b.LastUsedAt
+	}
+	if a.LastUsedAt == "" && a.SharedAt != b.SharedAt {
+		return a.SharedAt > b.SharedAt
+	}
+	return false
+}
+
+// paintSharedChat shows the owner's primary chat to a grantee.
+// It does not greet, resume, or open the creator panels.
+func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user store.User) {
+	owner, agent, err := s.store.TeamAccess(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	if err := s.store.TouchSharedUse(r.Context(), user.ID, agent.ID); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	dm, err := s.store.TeamDM(r.Context(), user.ID, agent.ID)
+	if s.missing(w, err) {
+		return
+	}
+	if thread := r.URL.Query().Get("thread"); thread != "" && thread != dm.ID {
+		s.missing(w, store.ErrNotFound)
+		return
+	}
+	p, err := s.shell(r, user)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	loc := userLocation(user.Timezone)
+	// The viewer id misses the owner's machine, so this paint does not probe it.
+	p.Agent = s.paintAgent(r.Context(), user.ID, agent, true, loc)
+	p.HasAgent = true
+	p.Shared = true
+	p.Page = "chat"
+	p.Tab = "chat"
+	p.Title = agent.Name
+	p.ThreadID = dm.ID
+	p.OtherApprovals = p.Approvals
+	p.markOn(agent.ID)
+	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
+		p.Notice = n
+	}
+	msgs, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	p.Messages = presentMessages(msgs, p.Agent, s.store.Now(), loc)
+	s.nameHumanLines(r.Context(), dm.Kind, msgs, p.Messages)
+	csrf := from(r).CSRF
+	var cards []cardView
+	if rows, err := s.store.ListThreadApprovals(r.Context(), owner.ID, dm.ID); err == nil {
+		for _, row := range rows {
+			cards = append(cards, s.presentApproval(row, user, csrf))
+		}
+	}
+	cards = append(cards, s.connectCardViews(r.Context(), owner, agent.ID, csrf)...)
+	cards = append(cards, s.secretDeleteViews(r.Context(), owner, agent.ID, csrf)...)
+	cards = append(cards, s.secretCardViews(r.Context(), owner, agent.ID, csrf)...)
+	p.Messages = stripCreatorCards(groupFoldedApprovals(weaveCards(p.Messages, cards, map[string]bool{})))
+	_ = s.render(w, http.StatusOK, "app", finish(p))
+}
+
+// nameHumanLines labels a direct chat once more than one person has spoken.
+// A single author stays unlabeled. A missing account is a former member.
+func (s *Server) nameHumanLines(ctx context.Context, kind string, msgs []store.Message, views []msgView) {
+	if kind != "dm" || len(msgs) != len(views) {
+		return
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, m := range msgs {
+		if m.AuthorKind != "user" || seen[m.AuthorID] {
+			continue
+		}
+		seen[m.AuthorID] = true
+		ids = append(ids, m.AuthorID)
+	}
+	if len(ids) < 2 {
+		return
+	}
+	names := map[string]string{}
+	for _, id := range ids {
+		names[id] = "Former member"
+		if id == "" {
+			continue
+		}
+		person, err := s.store.GetUser(ctx, id)
+		if err != nil {
+			continue
+		}
+		if name := strings.TrimSpace(person.DisplayName); name != "" {
+			names[id] = name
+		}
+	}
+	for i, m := range msgs {
+		if m.AuthorKind != "user" {
+			continue
+		}
+		views[i].Name = names[m.AuthorID]
+	}
 }
 
 func back(r *http.Request) string {

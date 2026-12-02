@@ -281,9 +281,9 @@ func TestLoginAndSessionCookie(t *testing.T) {
 			t.Fatalf("session cookie %q missing %s", line, bit)
 		}
 	}
-	code, _, hdr = h.do(http.MethodGet, "/", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" {
-		t.Fatalf("home %d %s", code, hdr.Get("Location"))
+	code, _, _ = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("home %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/new-agent", "", ip, nil)
 	if code != 200 || !strings.Contains(body, "Alex Rivera") {
@@ -440,11 +440,11 @@ func TestCSRFThemeEchoAndSessions(t *testing.T) {
 	if code != http.StatusSeeOther || hdr.Get("Location") != "/" {
 		t.Fatalf("trusted device still asked for a code: %d %s", code, hdr.Get("Location"))
 	}
-	code, _, hdr = h.do(http.MethodGet, "/", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" {
-		t.Fatalf("home %d %s", code, hdr.Get("Location"))
+	code, _, _ = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("home %d", code)
 	}
-	// Home is a redirect, so the session token comes from the page it opens.
+	// The empty home carries the session token. New agent stays its own page.
 	code, _, _ = h.do(http.MethodGet, "/new-agent", "", ip, nil)
 	if code != http.StatusOK {
 		t.Fatalf("new agent %d", code)

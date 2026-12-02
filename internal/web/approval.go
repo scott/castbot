@@ -699,17 +699,35 @@ func (s *Server) presentApproval(row store.Approval, user store.User, csrf strin
 			if when != "" {
 				view.When = when
 			}
-		} else if when == "" {
-			view.Line = "Approved by you"
+		} else if keptApprover(row.DecidedBy, user.ID) {
+			if when == "" {
+				view.Line = "Approved by you"
+			} else {
+				view.Line = "Approved by you at " + when
+				view.When = when
+			}
+		} else if name := s.memberDisplayName(row.DecidedBy); name != "" {
+			if when == "" {
+				view.Line = "Approved by " + name
+			} else {
+				view.Line = "Approved by " + name + " at " + when
+				view.When = when
+			}
 		} else {
-			view.Line = "Approved by you at " + when
-			view.When = when
+			view.Line = "Approved"
 		}
 	case "denied":
 		view.Fold = "Denied"
 		view.Line = "Denied"
-		if row.DecidedBy == "routine" {
+		switch {
+		case row.DecidedBy == "routine":
 			view.Line = "Denied by the routine setting"
+		case row.DecidedBy == user.ID:
+			view.Line = "Denied by you"
+		case row.DecidedBy != "" && !strings.HasPrefix(row.DecidedBy, "system:"):
+			if name := s.memberDisplayName(row.DecidedBy); name != "" {
+				view.Line = "Denied by " + name
+			}
 		}
 		if when := clockLabel(row.DecidedAt, loc); when != "" {
 			view.When = when
@@ -794,6 +812,72 @@ func clipRunes(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// keptApprover leaves the original "you" sentence for an empty actor,
+// the viewer, a routine, or a system decision.
+func keptApprover(decidedBy, viewerID string) bool {
+	return decidedBy == "" || decidedBy == viewerID || decidedBy == "routine" || strings.HasPrefix(decidedBy, "system:")
+}
+
+func (s *Server) memberDisplayName(userID string) string {
+	person, err := s.store.GetUser(context.Background(), userID)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(person.DisplayName)
+}
+
+func stripCreatorCards(msgs []msgView) []msgView {
+	for i := range msgs {
+		if msgs[i].HasCard {
+			msgs[i].Card = stripCreatorCard(msgs[i].Card)
+		}
+		for j := range msgs[i].CardGroup {
+			msgs[i].CardGroup[j] = stripCreatorCard(msgs[i].CardGroup[j])
+		}
+	}
+	return msgs
+}
+
+// stripCreatorCard removes write controls a grantee must not use.
+// A pending secret, connect, or delete card keeps one waiting line.
+// A tool card keeps Approve and Deny and loses Always.
+func stripCreatorCard(card cardView) cardView {
+	kind := creatorCardKind(card)
+	if kind == "" {
+		card.AlwaysURL = ""
+		return card
+	}
+	if card.Pending {
+		card.Pending = false
+		card.Extra = ""
+		card.SubmitURL = ""
+		card.DeclineURL = ""
+		card.SettingsURL = ""
+		card.ApproveURL = ""
+		card.DenyURL = ""
+		card.AlwaysURL = ""
+		card.Line = "Waiting for the person who created this bot."
+		return card
+	}
+	if kind == "connect" && card.Line == "Approved by you" {
+		card.Line = "Approved"
+	}
+	return card
+}
+
+func creatorCardKind(card cardView) string {
+	if card.Secret {
+		return "secret"
+	}
+	if strings.Contains(card.ApproveURL, "/connect-approvals/") || strings.Contains(card.AlwaysURL, "/connect-approvals/") {
+		return "connect"
+	}
+	if strings.Contains(card.ApproveURL, "/secret-deletes/") || strings.Contains(card.DenyURL, "/secret-deletes/") {
+		return "delete"
+	}
+	return ""
 }
 
 func (s *Server) cardsFor(ctx context.Context, user store.User, runID, csrf string) ([]cardView, error) {

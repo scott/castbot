@@ -1019,7 +1019,13 @@ func (s *Server) agentAvatar(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	mime, body, err := s.store.GetAvatar(r.Context(), user.ID, r.PathValue("id"))
+	id := r.PathValue("id")
+	mime, body, err := s.store.GetAvatar(r.Context(), user.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		if owner, _, terr := s.store.TeamAccess(r.Context(), user.ID, id); terr == nil {
+			mime, body, err = s.store.GetAvatar(r.Context(), owner.ID, id)
+		}
+	}
 	if s.missing(w, err) {
 		return
 	}

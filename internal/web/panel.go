@@ -183,6 +183,7 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 	case "agent":
 		s.fillGlance(r, user, agent, p)
 		s.fillAgentPages(r, user, agent, p)
+		s.fillSharePeople(r, user, agent, p)
 	case "approvals":
 		s.fillApprovals(r, user, agent, p)
 	case "secrets":
@@ -211,6 +212,10 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 
 func restoreNeeds(p *page) {
 	fix := func(a *agentView) {
+		// Shared stays "Shared" even when the owner's bot has approvals waiting.
+		if a.Shared {
+			return
+		}
 		if a.Approvals > 0 {
 			a.Sub = joinDot(a.Title, "needs you")
 			a.SubClass = ""
@@ -222,6 +227,32 @@ func restoreNeeds(p *page) {
 			fix(&p.Sections[i].Agents[j])
 		}
 	}
+}
+
+func (s *Server) fillSharePeople(r *http.Request, user store.User, agent store.Agent, p *page) {
+	people, err := s.store.ListMembers(r.Context(), user.ID)
+	if err != nil {
+		return
+	}
+	shares, err := s.store.ListShares(r.Context(), user.ID, agent.ID)
+	if err != nil {
+		return
+	}
+	on := map[string]bool{}
+	for _, row := range shares {
+		on[row.MemberID] = true
+	}
+	var members []memberView
+	for _, person := range people {
+		if person.ID == user.ID {
+			continue
+		}
+		members = append(members, memberView{
+			ID: person.ID, Name: person.DisplayName, Email: person.Email,
+			Checked: on[person.ID],
+		})
+	}
+	p.Members = members
 }
 
 func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent, p *page) {
