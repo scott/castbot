@@ -825,37 +825,6 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	return p, nil
 }
 
-// sharedPlace is the open-chat sub. The sidebar sub stays "Pinned" or
-// "Shared" without the section name, because the card already sits under
-// that header. groupPlace uses the same split.
-func sharedPlace(pinned bool, section string) string {
-	label := "Shared"
-	if pinned {
-		label = "Pinned"
-	}
-	if section == "" {
-		return label
-	}
-	return label + " · " + section
-}
-
-func sharedChrome(p page, agentID string) (place string, pinned bool, sectionID string) {
-	for _, sec := range p.Sections {
-		for _, a := range sec.Agents {
-			if a.ID != agentID || !a.Shared {
-				continue
-			}
-			name := ""
-			if a.PlaceID != "" {
-				name = sectionName(p, a.PlaceID)
-			}
-			pin := a.Sub == "Pinned"
-			return sharedPlace(pin, name), pin, a.PlaceID
-		}
-	}
-	return "Shared", false, ""
-}
-
 func (p *page) markOn(id string) {
 	for i := range p.Sections {
 		for j := range p.Sections[i].Agents {
@@ -1179,7 +1148,25 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	p.SharePlace, p.SharePinned, p.ShareSection = sharedChrome(p, agent.ID)
+	// An empty PlaceID is the Agents bucket. That section can also hold an
+	// explicit place, so the header must not append the Agents name.
+	p.SharePlace = "Shared"
+found:
+	for _, sec := range p.Sections {
+		for _, a := range sec.Agents {
+			if a.ID != agent.ID || !a.Shared {
+				continue
+			}
+			name := ""
+			if a.PlaceID != "" {
+				name = sectionName(p, a.PlaceID)
+			}
+			p.SharePinned = a.Sub == "Pinned"
+			p.ShareSection = a.PlaceID
+			p.SharePlace = groupPlace("Shared", p.SharePinned, name)
+			break found
+		}
+	}
 	loc := userLocation(user.Timezone)
 	// The viewer id misses the owner's machine, so this paint does not probe it.
 	p.Agent = s.paintAgent(r.Context(), user.ID, agent, true, loc)

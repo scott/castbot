@@ -443,7 +443,7 @@ func (s *Server) groupPage(r *http.Request, user store.User, threadID string) (p
 		ID: th.ID, Title: th.Title, Who: groupWho(agents, humans), Poll: open,
 		Owner: th.UserID == user.ID, Pinned: card.Pinned, SectionID: card.SectionID,
 		Letter: letter(th.Title),
-		Place:  groupPlace(card.Pinned, sectionName(p, card.SectionID)),
+		Place:  groupPlace("Group chat", card.Pinned, sectionName(p, card.SectionID)),
 		Note:   askSentence(r.URL.Query().Get("ask"), sectionName(p, card.SectionID)),
 	}
 	return p, nil
@@ -476,8 +476,10 @@ func (s *Server) startGroupReplies(ctx context.Context, th store.Thread, visible
 	s.fanGroup(ctx, th, visible, agents, true, "")
 }
 
-func groupPlace(pinned bool, section string) string {
-	label := "Group chat"
+// The unpinned word is "Group chat" or "Shared". The section name stays off
+// the sidebar row, which already sits under that header.
+func groupPlace(unpinned string, pinned bool, section string) string {
+	label := unpinned
 	if pinned {
 		label = "Pinned"
 	}

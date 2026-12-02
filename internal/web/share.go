@@ -97,12 +97,9 @@ func (s *Server) sectionShared(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/agents/"+url.PathEscape(id), http.StatusSeeOther)
 }
 
-// viewerShare loads the grant this person can place. TeamAccess misses for
-// the owner and for anyone without a grant, which is not found.
+// viewerShare loads the grant this person can place. A card missing from
+// the list is not found, including for the owner.
 func (s *Server) viewerShare(r *http.Request, userID, agentID string) (store.SharedAgent, error) {
-	if _, _, err := s.store.TeamAccess(r.Context(), userID, agentID); err != nil {
-		return store.SharedAgent{}, err
-	}
 	cards, err := s.store.ListSharedAgents(r.Context(), userID)
 	if err != nil {
 		return store.SharedAgent{}, err
