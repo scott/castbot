@@ -24,9 +24,9 @@ func TestHomeOpensPreferredChat(t *testing.T) {
 
 	user, secret := h.account("home-104@example.com", "Alex Rivera", "correct-horse-1")
 	h.login("home-104@example.com", "correct-horse-1", secret, ip, false)
-	wantHome(t, h, ip, "/new-agent")
-	code, _, hdr = h.do(http.MethodGet, "/?list=0", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" {
+	wantEmptyHome(t, h, ip)
+	code, body, hdr := h.do(http.MethodGet, "/?list=0", "", ip, nil)
+	if code != http.StatusOK || hdr.Get("Location") != "" || !strings.Contains(body, "No bots here yet") {
 		t.Fatalf("other list query %d %s", code, hdr.Get("Location"))
 	}
 	code, list, _ := h.do(http.MethodGet, "/?list=1", "", ip, nil)
@@ -86,7 +86,7 @@ func TestHomeOpensPreferredChat(t *testing.T) {
 	}
 	wantHome(t, h, ip, "/agents/"+newer.ID)
 
-	code, body, _ := h.do(http.MethodPost, "/agents/"+newer.ID+"/delete", h.form(nil), ip, nil)
+	code, body, _ = h.do(http.MethodPost, "/agents/"+newer.ID+"/delete", h.form(nil), ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, "ok") {
 		t.Fatalf("delete recent %d %s", code, body)
 	}
@@ -97,13 +97,13 @@ func TestHomeOpensPreferredChat(t *testing.T) {
 			t.Fatalf("delete %s %d %s", id, code, body)
 		}
 	}
-	wantHome(t, h, ip, "/new-agent")
+	wantEmptyHome(t, h, ip)
 
 	code, _, hdr = h.do(http.MethodGet, "/login", "", ip, nil)
 	if code != http.StatusSeeOther || hdr.Get("Location") != "/" {
 		t.Fatalf("signed-in login %d %s", code, hdr.Get("Location"))
 	}
-	wantHome(t, h, ip, "/new-agent")
+	wantEmptyHome(t, h, ip)
 
 	only := homeAgent(t, h, user.ID, "Faye", time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC))
 	code, _, _ = h.do(http.MethodGet, "/agents/"+only.ID, "", ip, nil)
@@ -136,6 +136,20 @@ func TestHomeOpensPreferredChat(t *testing.T) {
 	got, err := h.st.PreferredAgent(context.Background(), user.ID)
 	if err != nil || got.ID != only.ID {
 		t.Fatalf("other user changed the owner preferred %s %v", got.ID, err)
+	}
+}
+
+func wantEmptyHome(t *testing.T, h *harness, ip string) {
+	t.Helper()
+	code, body, hdr := h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusOK || hdr.Get("Location") != "" {
+		t.Fatalf("empty home %d %s", code, hdr.Get("Location"))
+	}
+	if !strings.Contains(body, "No bots here yet. A bot shared with you shows up in this list, with its chat. You can also create your own.") {
+		t.Fatal("empty home sentence missing")
+	}
+	if strings.Contains(body, "Create your first agent") || strings.Contains(body, "Pick an agent") {
+		t.Fatal("empty home used the old first-run screen")
 	}
 }
 

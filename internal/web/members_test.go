@@ -86,7 +86,7 @@ func TestMembersInvitesAndGroupChat(t *testing.T) {
 		t.Fatalf("accept %d %s", code, hdr.Get("Location"))
 	}
 	code, home, hdr := h.do(http.MethodGet, "/", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" {
+	if code != http.StatusOK || hdr.Get("Location") != "" || !strings.Contains(home, "No bots here yet") || strings.Contains(home, "Create your first agent") {
 		t.Fatalf("accepted home %d %s", code, hdr.Get("Location"))
 	}
 	code, home, _ = h.do(http.MethodGet, "/new-agent", "", ip, nil)
@@ -196,9 +196,9 @@ func TestMembersInvitesAndGroupChat(t *testing.T) {
 	if code != http.StatusNotFound {
 		t.Fatalf("blair revoke %d", code)
 	}
-	code, body, hdr = h.do(http.MethodGet, "/", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" || strings.Contains(body, "Standup") || strings.Contains(body, "owner private note 13") || strings.Contains(body, groupID) {
-		t.Fatalf("blair home %d %s", code, hdr.Get("Location"))
+	code, body, _ = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusOK || strings.Contains(body, "Standup") || strings.Contains(body, "owner private note 13") || strings.Contains(body, groupID) {
+		t.Fatalf("blair home %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/new-agent", "", ip, nil)
 	if strings.Contains(body, "Standup") || strings.Contains(body, "owner private note 13") || strings.Contains(body, groupID) || strings.Contains(body, "/agents/"+atlas.ID) {
@@ -222,9 +222,9 @@ func TestMembersInvitesAndGroupChat(t *testing.T) {
 
 	h.logout(ip)
 	h.loginPassword("pip-s13@example.com", password, ip)
-	code, body, hdr = h.do(http.MethodGet, "/", "", ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/new-agent" || strings.Contains(body, "Standup") || strings.Contains(body, "owner private note 13") {
-		t.Fatalf("member home %d %s", code, hdr.Get("Location"))
+	code, body, _ = h.do(http.MethodGet, "/", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, "Standup") || !strings.Contains(body, "No bots here yet") || !strings.Contains(body, "No agents yet") || strings.Contains(body, "owner private note 13") || strings.Contains(body, "/agents/"+atlas.ID) {
+		t.Fatalf("member home %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/?list=1", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, "Standup") || strings.Contains(body, "Pick an agent") || strings.Contains(body, "Create your first agent") || strings.Contains(body, `action="/groups"`) || strings.Contains(body, "/agents/"+atlas.ID) || strings.Contains(body, "owner private note 13") {

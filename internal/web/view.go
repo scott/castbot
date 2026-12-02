@@ -32,7 +32,7 @@ type agentView struct {
 	Model, Status, ChipClass, ChipLabel, ChipMeta      string
 	SizeLabel, IdleLabel, Created                      string
 	Approvals, Unread                                  int
-	On, Avatar, Checked                                bool
+	On, Avatar, Checked, Shared                        bool
 	ActSub                                             template.HTML
 }
 
@@ -195,6 +195,7 @@ type page struct {
 	Toasts              []toastView
 	Agent               agentView
 	HasAgent            bool
+	Shared              bool
 	Messages            []msgView
 	Lives               []liveView
 	Tab                 string
