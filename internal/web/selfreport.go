@@ -233,7 +233,7 @@ func (s *Server) approvalHistoryText(ctx context.Context, user store.User, agent
 	var waiting []cardView
 	var earlier []earlierCard
 	for i, row := range rows {
-		card := s.presentApproval(row, user, "")
+		card := s.presentApproval(ctx, row, user, "")
 		if row.Status == "expired" {
 			card.Line = "No answer in 10 min, denied"
 		}

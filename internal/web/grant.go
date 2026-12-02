@@ -32,17 +32,17 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if current.Status != "pending" || current.Origin != "web" {
-		s.writeCard(w, user, current, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 		return
 	}
 	if runTerminal(runRow.Status) {
 		next, _, merr := s.store.MarkPendingInactive(r.Context(), user.ID, current.ID, "user", user.ID)
 		if merr != nil {
-			s.writeCard(w, user, current, from(r).CSRF)
+			s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 			return
 		}
 		s.runs.Hub.Notify(runRow.ID)
-		s.writeCard(w, user, next, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), decisionTimeout)
@@ -52,11 +52,11 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !claimed {
-		s.writeCard(w, user, row, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 		return
 	}
 	if !s.markBusy(row.ID) {
-		s.writeCard(w, user, row, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 		return
 	}
 	defer s.clearBusy(row.ID)
@@ -87,12 +87,12 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.runs.Hub.Notify(runRow.ID)
-		s.writeCard(w, user, fresh, from(r).CSRF)
+		s.writeCard(r.Context(), w, user, fresh, from(r).CSRF)
 		return
 	}
 	s.runs.Hub.Notify(runRow.ID)
 	extras, agents := s.sweepGrant(ctx, user, msgID, row.ID, "")
-	s.writeGrantCards(w, user, s.presentApproval(next, user, from(r).CSRF), extras, runRow.AgentID, agents, runRow.ID, from(r).CSRF)
+	s.writeGrantCards(w, user, s.presentApproval(r.Context(), next, user, from(r).CSRF), extras, runRow.AgentID, agents, runRow.ID, from(r).CSRF)
 }
 
 func (s *Server) alwaysApproveConnect(w http.ResponseWriter, r *http.Request) {
@@ -288,7 +288,7 @@ func (s *Server) sweepGrant(ctx context.Context, user store.User, messageID, ski
 				continue
 			}
 			s.runs.Hub.Notify(runRow.ID)
-			cards = append(cards, s.presentApproval(next, user, ""))
+			cards = append(cards, s.presentApproval(ctx, next, user, ""))
 			agents = append(agents, runRow.AgentID)
 		}
 	}

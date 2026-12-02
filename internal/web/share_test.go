@@ -120,6 +120,18 @@ func TestShareChatRead(t *testing.T) {
 
 	h.logout(ip)
 	h.loginPassword("share-pip@example.com", password, ip)
+	idle, err := h.st.ListSharedAgents(ctx, pip.ID)
+	if err != nil || len(idle) != 1 || idle[0].LastUsedAt != "" {
+		t.Fatalf("place stamp before open %#v %v", idle, err)
+	}
+	code, _, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?thread=not-the-dm", "", ip, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("other thread before open %d", code)
+	}
+	idle, err = h.st.ListSharedAgents(ctx, pip.ID)
+	if err != nil || len(idle) != 1 || idle[0].LastUsedAt != "" {
+		t.Fatal("bad thread moved the place stamp")
+	}
 	code, _, hdr = h.do(http.MethodGet, "/?notice=unshared", "", ip, nil)
 	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+agent.ID+"?notice=unshared" {
 		t.Fatalf("shared home %d %s", code, hdr.Get("Location"))
@@ -131,9 +143,20 @@ func TestShareChatRead(t *testing.T) {
 	if strings.Contains(body, `id="composer"`) || strings.Contains(body, "data-panel-toggle") || strings.Contains(body, "?panel=machine") || strings.Contains(body, "data-share-bot") {
 		t.Fatal("grantee saw creator controls")
 	}
+	opened, err := h.st.ListSharedAgents(ctx, pip.ID)
+	if err != nil || len(opened) != 1 || opened[0].LastUsedAt == "" {
+		t.Fatal("open did not record a place stamp")
+	}
+	clockMu.Lock()
+	clock = clock.Add(31 * time.Second)
+	clockMu.Unlock()
 	code, _, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?thread=not-the-dm", "", ip, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("other thread %d", code)
+	}
+	again, err := h.st.ListSharedAgents(ctx, pip.ID)
+	if err != nil || len(again) != 1 || again[0].LastUsedAt != opened[0].LastUsedAt {
+		t.Fatal("bad thread moved the place stamp")
 	}
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?thread="+thread.ID, "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, note) {
@@ -309,43 +332,43 @@ func TestPresentApprovalNames(t *testing.T) {
 	owner, _ := h.account("name-owner@example.com", "Alex Rivera", "correct-horse-1")
 	other, _ := h.account("name-other@example.com", "Blair Quinn", "correct-horse-1")
 	row := store.Approval{Status: "approved", Tool: "bash", DecidedBy: other.ID}
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Approved by Blair Quinn" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Approved by Blair Quinn" {
 		t.Fatalf("other approver %q", got)
 	}
-	if got := h.srv.presentApproval(row, other, "tok").Line; got != "Approved by you" {
+	if got := h.srv.presentApproval(context.Background(), row, other, "tok").Line; got != "Approved by you" {
 		t.Fatalf("viewer approver %q", got)
 	}
 	row.DecidedBy = ""
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Approved by you" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Approved by you" {
 		t.Fatalf("empty approver %q", got)
 	}
 	row.DecidedBy = "missing-person"
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Approved" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Approved" {
 		t.Fatalf("missing approver %q", got)
 	}
 	row.Via = store.GrantVia
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != store.GrantLine {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != store.GrantLine {
 		t.Fatalf("grant %q", got)
 	}
 	row = store.Approval{Status: "denied", Tool: "bash", DecidedBy: other.ID}
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Denied by Blair Quinn" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Denied by Blair Quinn" {
 		t.Fatalf("other denier %q", got)
 	}
 	row.DecidedBy = owner.ID
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Denied by you" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Denied by you" {
 		t.Fatalf("viewer denier %q", got)
 	}
 	row.DecidedBy = ""
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Denied" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Denied" {
 		t.Fatalf("empty denier %q", got)
 	}
 	row.DecidedBy = "routine"
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Denied by the routine setting" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Denied by the routine setting" {
 		t.Fatalf("routine %q", got)
 	}
 	row.DecidedBy = "system:stop"
 	row.Status = "approved"
-	if got := h.srv.presentApproval(row, owner, "tok").Line; got != "Approved by you" {
+	if got := h.srv.presentApproval(context.Background(), row, owner, "tok").Line; got != "Approved by you" {
 		t.Fatalf("system %q", got)
 	}
 }

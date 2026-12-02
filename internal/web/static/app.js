@@ -1231,25 +1231,20 @@ document.addEventListener("submit", function (ev) {
   if (!bot) {
     return;
   }
-  var boxes = form.querySelectorAll("input[data-share-name]");
   var names = [];
-  for (var i = 0; i < boxes.length; i++) {
-    if (!boxes[i].checked) {
-      continue;
-    }
-    var name = boxes[i].getAttribute("data-share-name");
+  form.querySelectorAll("input[data-share-name]:checked").forEach(function (box) {
+    var name = box.getAttribute("data-share-name");
     if (name) {
       names.push(name);
     }
-  }
+  });
   if (!names.length) {
     return;
   }
   var who = names[0];
-  if (names.length === 2) {
-    who = names[0] + " and " + names[1];
-  } else if (names.length > 2) {
-    who = names.slice(0, names.length - 1).join(", ") + ", and " + names[names.length - 1];
+  if (names.length > 1) {
+    var last = names[names.length - 1];
+    who = names.slice(0, -1).join(", ") + (names.length > 2 ? ", and " : " and ") + last;
   }
   var line = "Share " + bot + " and its whole chat with " + who + "? They can read every message and send new ones. Their messages use your machine, including waking it. Secrets and files stay with you.";
   if (!window.confirm(line)) {

@@ -468,7 +468,7 @@ func (s *Server) fillApprovalsCtx(ctx context.Context, user store.User, agent st
 	now := s.store.Now()
 	var earlier []earlierCard
 	for i, row := range rows {
-		card := s.presentApproval(row, user, csrf)
+		card := s.presentApproval(ctx, row, user, csrf)
 		if row.Status == "expired" {
 			card.Line = "No answer in 10 min, denied"
 		}
