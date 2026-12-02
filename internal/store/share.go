@@ -1,0 +1,477 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+// AgentShare is one grant to use a bot's primary chat.
+// UserID is the bot owner. MemberID is the person who was granted access.
+type AgentShare struct {
+	AgentID     string
+	MemberID    string
+	UserID      string
+	WorkspaceID string
+	CreatedAt   string
+}
+
+// SharedAgent is a bot shared with the caller.
+// Place fields are that person's sidebar row. Agent.SectionID and Agent.Position
+// stay empty here so the owner's layout is not reused as the viewer's.
+type SharedAgent struct {
+	Agent
+	PlaceSection string
+	Pinned       bool
+	PinnedAt     string
+	LastUsedAt   string
+	SharedAt     string
+}
+
+// migrateV41 stores who may use one bot's primary chat, and where that
+// person places the card. A grant is not a copy of the bot or the thread.
+func (s *Store) migrateV41() error {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS agent_shares (
+  agent_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, member_id)
+)`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_shares_member ON agent_shares(member_id, workspace_id)`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS agent_share_places (
+  agent_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  section_id TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  pinned_at TEXT NOT NULL DEFAULT '',
+  last_used_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (agent_id, user_id)
+)`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_share_places_user ON agent_share_places(user_id, workspace_id)`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (41) ON CONFLICT(version) DO NOTHING`)
+	return err
+}
+
+// ShareAgent grants one workspace member the owner's primary chat.
+// The caller must own the bot. A repeat grant succeeds and writes nothing.
+// Sharing with yourself, or with someone who is not a live member of this
+// workspace, is ErrInvalid.
+func (s *Store) ShareAgent(ctx context.Context, ownerID, agentID, memberID string) error {
+	agent, err := s.GetAgent(ctx, ownerID, agentID)
+	if err != nil {
+		return err
+	}
+	owner, err := s.GetUser(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	member, err := s.liveWorkspaceMember(ctx, owner, memberID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stamp := s.stamp(s.Now())
+	res, err := tx.ExecContext(ctx, `INSERT INTO agent_shares(agent_id, member_id, user_id, workspace_id, created_at) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(agent_id, member_id) DO NOTHING`, agent.ID, member.ID, owner.ID, agent.WorkspaceID, stamp)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return tx.Commit()
+	}
+	// The notice has to commit with the grant. A separate message write
+	// could record access that was rolled back.
+	body := member.DisplayName + " can now use this chat."
+	if err := s.insertShareNotice(ctx, tx, agent, owner.ID, member.ID, body, "share.granted"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RevokeShare removes one grant. A missing grant succeeds and writes nothing.
+// The viewer's place row goes with the grant so a later grant starts unpinned.
+func (s *Store) RevokeShare(ctx context.Context, ownerID, agentID, memberID string) error {
+	agent, err := s.GetAgent(ctx, ownerID, agentID)
+	if err != nil {
+		return err
+	}
+	memberID = strings.TrimSpace(memberID)
+	name, err := s.shareNoticeName(ctx, memberID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE agent_id = ? AND member_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, ownerID, agent.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE agent_id = ? AND user_id = ? AND workspace_id = ?`, agent.ID, memberID, agent.WorkspaceID); err != nil {
+		return err
+	}
+	body := name + " can no longer use this chat."
+	if err := s.insertShareNotice(ctx, tx, agent, ownerID, memberID, body, "share.revoked"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetAgentShares makes the grant set match memberIDs.
+// An empty set revokes everyone. A set that already matches writes nothing.
+// Any id that is not a live member of the bot's workspace is ErrInvalid,
+// and nothing is written.
+func (s *Store) SetAgentShares(ctx context.Context, ownerID, agentID string, memberIDs []string) error {
+	agent, err := s.GetAgent(ctx, ownerID, agentID)
+	if err != nil {
+		return err
+	}
+	owner, err := s.GetUser(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	want := make([]string, 0, len(memberIDs))
+	seen := map[string]bool{}
+	for _, id := range memberIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return ErrInvalid
+		}
+		if seen[id] {
+			continue
+		}
+		if _, err := s.liveWorkspaceMember(ctx, owner, id); err != nil {
+			return err
+		}
+		seen[id] = true
+		want = append(want, id)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT member_id FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, owner.ID, agent.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	var current []string
+	have := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		current = append(current, id)
+		have[id] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if len(want) == len(current) {
+		same := true
+		for _, id := range want {
+			if !have[id] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return nil
+		}
+	}
+	for _, id := range want {
+		if have[id] {
+			continue
+		}
+		if err := s.ShareAgent(ctx, ownerID, agentID, id); err != nil {
+			return err
+		}
+	}
+	for _, id := range current {
+		if seen[id] {
+			continue
+		}
+		if err := s.RevokeShare(ctx, ownerID, agentID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListShares returns grants for a bot the caller owns.
+func (s *Store) ListShares(ctx context.Context, ownerID, agentID string) ([]AgentShare, error) {
+	agent, err := s.GetAgent(ctx, ownerID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, member_id, user_id, workspace_id, created_at FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, agent.UserID, agent.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentShare
+	for rows.Next() {
+		var row AgentShare
+		if err := rows.Scan(&row.AgentID, &row.MemberID, &row.UserID, &row.WorkspaceID, &row.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// ListSharedAgents returns bots shared with the caller.
+// Place fields come from that viewer's row. The owner's section, position,
+// and last_used_at are not read.
+func (s *Store) ListSharedAgents(ctx context.Context, callerID string) ([]SharedAgent, error) {
+	if _, err := s.GetUser(ctx, callerID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.workspace_id, a.user_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.created_at,
+  COALESCE(p.section_id, ''), COALESCE(p.pinned, 0), COALESCE(p.pinned_at, ''), COALESCE(p.last_used_at, ''), s.created_at
+FROM agent_shares s
+JOIN agents a ON a.id = s.agent_id AND a.user_id = s.user_id AND a.workspace_id = s.workspace_id AND a.deleted_at IS NULL
+JOIN users owner ON owner.id = a.user_id AND owner.workspace_id = s.workspace_id AND owner.disabled_at IS NULL
+JOIN users viewer ON viewer.id = ? AND viewer.workspace_id = s.workspace_id AND viewer.disabled_at IS NULL
+LEFT JOIN agent_share_places p ON p.agent_id = s.agent_id AND p.user_id = ? AND p.workspace_id = s.workspace_id
+WHERE s.member_id = ?
+ORDER BY CASE WHEN COALESCE(p.pinned, 0) = 1 THEN 0 ELSE 1 END, p.pinned_at DESC, s.created_at DESC, a.name ASC`, callerID, callerID, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SharedAgent
+	for rows.Next() {
+		var card SharedAgent
+		var pinned int
+		if err := rows.Scan(&card.ID, &card.WorkspaceID, &card.UserID, &card.Name, &card.Title, &card.Description, &card.CanDelegate, &card.Color, &card.Model, &card.AvatarPath, &card.Status, &card.Activity, &card.Unread, &card.Approvals, &card.IdleTimeout, &card.Size, &card.CreatedAt, &card.PlaceSection, &pinned, &card.PinnedAt, &card.LastUsedAt, &card.SharedAt); err != nil {
+			return nil, err
+		}
+		card.Pinned = pinned == 1
+		out = append(out, card)
+	}
+	return out, rows.Err()
+}
+
+// TeamAccess loads a bot shared with the caller.
+// The returned user and agent belong to the owner. A missing grant, a
+// disabled account, or a deleted bot is ErrNotFound.
+func (s *Store) TeamAccess(ctx context.Context, callerID, agentID string) (User, Agent, error) {
+	if strings.TrimSpace(callerID) == "" || strings.TrimSpace(agentID) == "" {
+		return User{}, Agent{}, ErrNotFound
+	}
+	caller, err := s.GetUser(ctx, callerID)
+	if err != nil {
+		return User{}, Agent{}, err
+	}
+	if caller.Disabled {
+		return User{}, Agent{}, ErrNotFound
+	}
+	var ownerID string
+	err = s.db.QueryRowContext(ctx, `SELECT a.user_id
+FROM agent_shares s
+JOIN agents a ON a.id = s.agent_id AND a.user_id = s.user_id AND a.workspace_id = s.workspace_id AND a.deleted_at IS NULL
+JOIN users owner ON owner.id = a.user_id AND owner.workspace_id = s.workspace_id AND owner.disabled_at IS NULL
+JOIN users grantee ON grantee.id = ? AND grantee.workspace_id = s.workspace_id AND grantee.disabled_at IS NULL
+WHERE s.agent_id = ? AND s.member_id = ?`, callerID, agentID, callerID).Scan(&ownerID)
+	if err != nil {
+		return User{}, Agent{}, scanErr(err)
+	}
+	owner, err := s.GetUser(ctx, ownerID)
+	if err != nil {
+		return User{}, Agent{}, err
+	}
+	agent, err := s.GetAgent(ctx, ownerID, agentID)
+	if err != nil {
+		return User{}, Agent{}, err
+	}
+	return owner, agent, nil
+}
+
+// TeamDM returns the owner's primary chat for a bot shared with the caller.
+func (s *Store) TeamDM(ctx context.Context, callerID, agentID string) (Thread, error) {
+	owner, agent, err := s.TeamAccess(ctx, callerID, agentID)
+	if err != nil {
+		return Thread{}, err
+	}
+	return s.DMThread(ctx, owner.ID, agent.ID)
+}
+
+// TeamRun loads one run by id, then requires the caller to be a grantee of
+// that run's primary chat. The id lookup is not scoped to the caller because
+// the owner is not known until the row is read. Any other thread kind,
+// owner, or missing grant is ErrNotFound.
+func (s *Store) TeamRun(ctx context.Context, callerID, runID string) (User, Agent, Run, error) {
+	if strings.TrimSpace(callerID) == "" || strings.TrimSpace(runID) == "" {
+		return User{}, Agent{}, Run{}, ErrNotFound
+	}
+	var run Run
+	var routine, finished sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE id = ?`, runID).
+		Scan(&run.ID, &run.WorkspaceID, &run.ThreadID, &run.AgentID, &run.UserID, &routine, &run.Status, &run.StreamOffset, &run.StartedAt, &finished, &run.Error)
+	if err != nil {
+		return User{}, Agent{}, Run{}, scanErr(err)
+	}
+	run.RoutineRunID = routine.String
+	run.FinishedAt = finished.String
+	owner, agent, err := s.TeamAccess(ctx, callerID, run.AgentID)
+	if err != nil {
+		return User{}, Agent{}, Run{}, err
+	}
+	if owner.ID != run.UserID {
+		return User{}, Agent{}, Run{}, ErrNotFound
+	}
+	dm, err := s.DMThread(ctx, owner.ID, run.AgentID)
+	if err != nil {
+		return User{}, Agent{}, Run{}, err
+	}
+	if dm.ID != run.ThreadID {
+		return User{}, Agent{}, Run{}, ErrNotFound
+	}
+	return owner, agent, run, nil
+}
+
+// CreateSharedMessage stores a grantee's line on the owner's primary chat.
+// user_id is the thread owner. author_id is the person who posted.
+func (s *Store) CreateSharedMessage(ctx context.Context, callerID, agentID, body string) (Message, error) {
+	if _, _, err := s.TeamAccess(ctx, callerID, agentID); err != nil {
+		return Message{}, err
+	}
+	th, err := s.TeamDM(ctx, callerID, agentID)
+	if err != nil {
+		return Message{}, err
+	}
+	body = strings.TrimSpace(body)
+	if body == "" || len(body) > 8000 {
+		return Message{}, ErrInvalid
+	}
+	id, err := newID()
+	if err != nil {
+		return Message{}, err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO messages(id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, created_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?)`,
+		id, th.WorkspaceID, th.UserID, th.ID, callerID, body, s.stamp(s.Now())); err != nil {
+		return Message{}, err
+	}
+	return s.GetMessage(ctx, th.UserID, id)
+}
+
+// TouchSharedUse records that this viewer opened the shared bot or sent a
+// message. The stamp matches agents.last_used_at so the two columns sort
+// together. The owner's agent row is not written.
+func (s *Store) TouchSharedUse(ctx context.Context, callerID, agentID string) error {
+	owner, agent, err := s.TeamAccess(ctx, callerID, agentID)
+	if err != nil {
+		return err
+	}
+	stamp := s.Now().UTC().Format(agentUseLayout)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO agent_share_places(agent_id, user_id, workspace_id, last_used_at) VALUES (?, ?, ?, ?)
+ON CONFLICT(agent_id, user_id) DO UPDATE SET last_used_at = excluded.last_used_at`, agent.ID, callerID, owner.WorkspaceID, stamp)
+	return err
+}
+
+// PlaceSharedAgent stores the viewer's section and pin for a shared bot.
+// It does not move the owner's agent. A missing grant is ErrNotFound.
+func (s *Store) PlaceSharedAgent(ctx context.Context, callerID, agentID, sectionID string, pinned bool) error {
+	owner, agent, err := s.TeamAccess(ctx, callerID, agentID)
+	if err != nil {
+		return err
+	}
+	sectionID = strings.TrimSpace(sectionID)
+	pin := 0
+	pinnedAt := ""
+	if pinned {
+		pin = 1
+		pinnedAt = s.stamp(s.Now())
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO agent_share_places(agent_id, user_id, workspace_id, section_id, pinned, pinned_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(agent_id, user_id) DO UPDATE SET section_id = excluded.section_id, pinned = excluded.pinned, pinned_at = excluded.pinned_at`,
+		agent.ID, callerID, owner.WorkspaceID, sectionID, pin, pinnedAt)
+	return err
+}
+
+// liveWorkspaceMember is a person already in the owner's workspace.
+// The owner, a pending invite, a disabled account, and another workspace
+// are ErrInvalid.
+func (s *Store) liveWorkspaceMember(ctx context.Context, owner User, memberID string) (User, error) {
+	memberID = strings.TrimSpace(memberID)
+	if memberID == "" || memberID == owner.ID {
+		return User{}, ErrInvalid
+	}
+	member, err := s.GetUser(ctx, memberID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return User{}, ErrInvalid
+		}
+		return User{}, err
+	}
+	if member.Disabled || member.WorkspaceID != owner.WorkspaceID {
+		return User{}, ErrInvalid
+	}
+	return member, nil
+}
+
+func (s *Store) shareNoticeName(ctx context.Context, memberID string) (string, error) {
+	member, err := s.GetUser(ctx, memberID)
+	if err == nil {
+		if member.DisplayName != "" {
+			return member.DisplayName, nil
+		}
+		return "Former member", nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		return "Former member", nil
+	}
+	return "", err
+}
+
+func (s *Store) insertShareNotice(ctx context.Context, tx *sql.Tx, agent Agent, ownerID, memberID, body, action string) error {
+	var threadID, workspaceID, threadUser string
+	err := tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'dm' ORDER BY created_at LIMIT 1`, ownerID, agent.ID).
+		Scan(&threadID, &workspaceID, &threadUser)
+	if err != nil {
+		return scanErr(err)
+	}
+	id, err := newID()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, origin, created_at) VALUES (?, ?, ?, ?, 'system', ?, ?, 'share', ?)`,
+		id, workspaceID, threadUser, threadID, ownerID, body, s.stamp(s.Now())); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(map[string]string{"member_id": memberID})
+	if err != nil {
+		return err
+	}
+	return s.insertAudit(ctx, tx, workspaceID, ownerID, "user", ownerID, action, "agent:"+agent.ID, string(raw))
+}
