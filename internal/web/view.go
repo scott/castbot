@@ -140,6 +140,7 @@ type chromeView struct {
 	Tail           string
 	Act            template.HTML
 	HideAct        bool
+	Shared         bool
 }
 
 // approvalDayGroup is one date in the Earlier list, newest day first.
@@ -196,6 +197,8 @@ type page struct {
 	Agent               agentView
 	HasAgent            bool
 	Shared              bool
+	SharedNoMachine     bool
+	Poll                string
 	Messages            []msgView
 	Lives               []liveView
 	Tab                 string

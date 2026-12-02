@@ -368,6 +368,10 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.postSharedMessage(w, r, user)
+		return
+	}
 	if s.missing(w, err) {
 		return
 	}
@@ -746,13 +750,7 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	}
 	var sharedViews []agentView
 	for _, card := range shared {
-		view := presentAgent(card.Agent, false, loc)
-		// The owner's approval count stays on the card. It is not this person's work.
-		view.Sub = "Shared"
-		view.SubClass = ""
-		view.ActSub = ""
-		view.Shared = true
-		sharedViews = append(sharedViews, view)
+		sharedViews = append(sharedViews, s.paintSharedCard(ctx, card, false, loc))
 	}
 	var sv []sectionView
 	for _, sec := range sections {
@@ -1131,6 +1129,12 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
 		p.Notice = n
 	}
+	if _, err := s.store.LiveVM(r.Context(), owner.ID, agent.ID); errors.Is(err, store.ErrNotFound) {
+		p.SharedNoMachine = true
+	}
+	if s.replacing(r.Context(), owner.ID, agent.ID) {
+		p.Replace.Lock = true
+	}
 	msgs, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -1139,16 +1143,50 @@ func (s *Server) paintSharedChat(w http.ResponseWriter, r *http.Request, user st
 	p.Messages = presentMessages(msgs, p.Agent, s.store.Now(), loc)
 	s.nameHumanLines(r.Context(), dm.Kind, msgs, p.Messages)
 	csrf := from(r).CSRF
+	p.Lives = s.loadLives(r, owner, dm.ID, p.Agent)
+	for i := range p.Lives {
+		// loadLives presents with the account that owns the run.
+		// "you" is the person reading this page.
+		if rows, err := s.store.ListRunApprovals(r.Context(), owner.ID, p.Lives[i].RunID); err == nil {
+			cards := make([]cardView, 0, len(rows))
+			for _, row := range rows {
+				cards = append(cards, s.presentApproval(r.Context(), row, user, csrf))
+			}
+			for _, card := range p.Lives[i].Cards {
+				if creatorCardKind(card) != "" {
+					cards = append(cards, card)
+				}
+			}
+			p.Lives[i].Cards = cards
+		}
+		p.Lives[i] = stripLive(p.Lives[i])
+	}
+	liveRuns := map[string]bool{}
+	var pollRun string
+	for _, lv := range p.Lives {
+		if lv.Failed {
+			continue
+		}
+		liveRuns[lv.RunID] = true
+		pollRun = lv.RunID
+	}
 	var cards []cardView
 	if rows, err := s.store.ListThreadApprovals(r.Context(), owner.ID, dm.ID); err == nil {
 		for _, row := range rows {
 			cards = append(cards, s.presentApproval(r.Context(), row, user, csrf))
 		}
 	}
-	cards = append(cards, s.connectCardViews(r.Context(), owner, agent.ID, csrf)...)
-	cards = append(cards, s.secretDeleteViews(r.Context(), owner, agent.ID, csrf)...)
-	cards = append(cards, s.secretCardViews(r.Context(), owner, agent.ID, csrf)...)
-	p.Messages = stripCreatorCards(groupFoldedApprovals(weaveCards(p.Messages, cards, map[string]bool{})))
+	if len(p.Lives) == 0 {
+		cards = append(cards, s.connectCardViews(r.Context(), owner, agent.ID, csrf)...)
+		cards = append(cards, s.secretDeleteViews(r.Context(), owner, agent.ID, csrf)...)
+		cards = append(cards, s.secretCardViews(r.Context(), owner, agent.ID, csrf)...)
+	}
+	p.Messages = stripCreatorCards(groupFoldedApprovals(weaveCards(p.Messages, cards, liveRuns)))
+	since := ""
+	if len(msgs) > 0 {
+		since = msgs[len(msgs)-1].ID
+	}
+	p.Poll = feedPath(agent.ID, since, pollRun)
 	_ = s.render(w, http.StatusOK, "app", finish(p))
 }
 

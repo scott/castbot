@@ -29,6 +29,8 @@ type liveSend struct {
 	heldTail   string
 	csrf       string
 	stopID     string
+	viewer     store.User
+	shared     bool
 }
 
 // tailGap caps live markdown tail swaps at about 13 frames a second.

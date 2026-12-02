@@ -548,3 +548,44 @@ func agentLastUsed(t *testing.T, s *Store, agentID string) string {
 	}
 	return used
 }
+
+func TestMessagesAfter(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "after-owner@example.com", "Alex Rivera")
+	sec, err := s.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, thread, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Atlas", Title: "Helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.CreateMessage(ctx, owner.ID, thread.ID, "user", owner.ID, "first line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateMessage(ctx, owner.ID, thread.ID, "user", owner.ID, "second line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.MessagesAfter(ctx, owner.ID, thread.ID, first.ID)
+	if err != nil || len(got) != 1 || got[0].ID != second.ID {
+		t.Fatalf("after first %#v %v", got, err)
+	}
+	got, err = s.MessagesAfter(ctx, owner.ID, thread.ID, second.ID)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("after last %#v %v", got, err)
+	}
+	got, err = s.MessagesAfter(ctx, owner.ID, thread.ID, "")
+	if err != nil || len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID {
+		t.Fatalf("empty since %#v %v", got, err)
+	}
+	got, err = s.MessagesAfter(ctx, owner.ID, thread.ID, "missing-id")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("unknown since %#v %v", got, err)
+	}
+	if _, err := s.MessagesAfter(ctx, "missing-user", thread.ID, ""); err != ErrNotFound {
+		t.Fatalf("other user %v", err)
+	}
+}

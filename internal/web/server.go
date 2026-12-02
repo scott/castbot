@@ -449,6 +449,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /usage", s.redirectLegacy)
 
 	mux.HandleFunc("GET /agents/{id}", s.chat)
+	mux.HandleFunc("GET /agents/{id}/feed", s.chatFeed)
 	mux.HandleFunc("GET /agents/{id}/edit", s.editAgent)
 	mux.HandleFunc("POST /agents/{id}/edit", s.saveAgent)
 	mux.HandleFunc("POST /agents/{id}/import", s.importAgent)
