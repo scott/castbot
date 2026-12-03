@@ -22,8 +22,8 @@ func (s *Server) ModelCatalog() *modellist.Catalog {
 }
 
 // modelToken is the key a run would use for this provider.
-// A vault row wins. Otherwise the server environment is used.
-// The value is not logged.
+// The workspace owner's saved key is shared with every member.
+// Otherwise the server environment is used. The value is not logged.
 func (s *Server) modelToken(ctx context.Context, userID, provider string) (string, bool) {
 	provider = strings.TrimSpace(provider)
 	if provider == "" || provider == "bedrock" {
@@ -36,12 +36,9 @@ func (s *Server) modelToken(ctx context.Context, userID, provider string) (strin
 	if !ok || slot.Manifest != provider {
 		return "", false
 	}
-	rows, err := s.store.ProviderSecrets(ctx, userID, []string{slot.ID, slot.Manifest})
-	if err != nil {
-		return "", false
-	}
-	if len(rows) > 0 && strings.TrimSpace(rows[0].Value) != "" {
-		return strings.TrimSpace(rows[0].Value), true
+	_, value, _ := s.accountVault(ctx, userID, []string{slot.ID, slot.Manifest})
+	if value != "" {
+		return value, true
 	}
 	if v := strings.TrimSpace(providerEnv(slot.Manifest)); v != "" {
 		return v, true

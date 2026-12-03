@@ -24,6 +24,10 @@ const serverKeyLabel = "Server key (set by the admin, shared by all agents). Add
 // The long note is shown once, not repeated as the label.
 const serverKeyShort = "Server key"
 
+// accountKeyShort is the label when a member runs on the owner's saved key.
+// The owner's label and the value stay off the member's pages.
+const accountKeyShort = "Account key"
+
 func isServerKey(label string) bool {
 	return strings.TrimSpace(label) == serverKeyLabel
 }
@@ -90,16 +94,57 @@ func slotForModel(model string) (keySlot, bool) {
 	return keySlot{}, false
 }
 
+// accountVault is the provider key agents in this workspace run with.
+// The owner's newest saved key is the one every member uses.
+// A member's own key is used only when the owner has not saved one.
+// shared is set when the value comes from the owner and the caller is a member.
+// The value stays off any page.
+func (s *Server) accountVault(ctx context.Context, userID string, ids []string) (label, value string, shared bool) {
+	ownerID := userID
+	if owner, err := s.store.WorkspaceOwner(ctx, userID); err == nil && owner.ID != "" {
+		ownerID = owner.ID
+	}
+	label, value = providerVault(ctx, s, ownerID, ids)
+	if value != "" {
+		if ownerID != userID {
+			return accountKeyShort, value, true
+		}
+		return label, value, false
+	}
+	if ownerID != userID {
+		label, value = providerVault(ctx, s, userID, ids)
+		return label, value, false
+	}
+	return "", "", false
+}
+
+func providerVault(ctx context.Context, s *Server, userID string, ids []string) (label, value string) {
+	rows, err := s.store.ProviderSecrets(ctx, userID, ids)
+	if err != nil {
+		return "", ""
+	}
+	for _, row := range rows {
+		value = strings.TrimSpace(row.Value)
+		if value == "" {
+			continue
+		}
+		label = strings.TrimSpace(row.Label)
+		if label == "" {
+			label = strings.TrimSpace(row.Name)
+		}
+		return label, value
+	}
+	return "", ""
+}
+
 // effectiveModelSecret returns the guest env name and value for a model.
-// The newest vault row for that provider wins. Otherwise the process env is used.
+// The workspace owner's newest vault row wins, so members share one key.
+// Otherwise the caller's own row, then the process env, is used.
 func (s *Server) effectiveModelSecret(ctx context.Context, userID, model string) (envName, value, missing string) {
 	vault := ""
 	slot, slotted := slotForModel(model)
 	if slotted {
-		rows, err := s.store.ProviderSecrets(ctx, userID, []string{slot.ID, slot.Manifest})
-		if err == nil && len(rows) > 0 {
-			vault = strings.TrimSpace(rows[0].Value)
-		}
+		_, vault, _ = s.accountVault(ctx, userID, []string{slot.ID, slot.Manifest})
 	}
 	if _, ok := castcfg.InferenceFor(model); ok {
 		envName, value, missing = castcfg.ProviderSecretFrom(model, vault)

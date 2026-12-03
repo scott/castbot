@@ -408,17 +408,15 @@ func (s *Server) secretNamesText(ctx context.Context, user store.User, agent sto
 	var rep report
 	rep.line("Values stay in your vault. They are not shown.")
 	if slot, ok := slotForModel(agent.Model); ok {
-		sec, have, err := s.slotKey(ctx, user.ID, slot)
-		if err != nil {
-			return "Secrets could not be read.", true
-		}
-		sec.Value = ""
-		if !have {
+		label, value, _ := s.accountVault(ctx, user.ID, []string{slot.ID, slot.Manifest})
+		if value == "" && strings.TrimSpace(providerEnv(slot.Manifest)) == "" {
 			rep.line("No model key is saved for this model.")
 		} else {
-			label := strings.TrimSpace(sec.Label)
+			if value == "" {
+				label = serverKeyShort
+			}
 			if label == "" {
-				label = strings.TrimSpace(sec.Name)
+				label = slot.Title
 			}
 			if isServerKey(label) {
 				label = serverKeyShort

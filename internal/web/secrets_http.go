@@ -372,7 +372,7 @@ func (s *Server) vaultKeyNew(w http.ResponseWriter, r *http.Request) {
 	form := vaultForm{
 		Title: "Add " + slot.Title + " key", Action: "/settings/secrets/keys/" + slot.ID,
 		Submit: "Save key", Key: true, Slot: slot.ID,
-		Intro: "castbot uses this to call the model for agents you own. Other people on this castbot never see it.",
+		Intro: "Everyone in this workspace uses this key to call the model. The value is never shown.",
 	}
 	v, err := s.listView(r, user, form, "")
 	if s.missing(w, err) {
@@ -454,7 +454,7 @@ func (s *Server) renderKeyError(w http.ResponseWriter, r *http.Request, user sto
 	form := vaultForm{
 		Title: "Add " + slot.Title + " key", Action: "/settings/secrets/keys/" + slot.ID,
 		Submit: "Save key", Key: true, Slot: slot.ID, Label: label, NameErr: msg,
-		Intro: "castbot uses this to call the model for agents you own. Other people on this castbot never see it.",
+		Intro: "Everyone in this workspace uses this key to call the model. The value is never shown.",
 	}
 	v, err := s.listView(r, user, form, "")
 	if s.missing(w, err) {

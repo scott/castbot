@@ -231,20 +231,21 @@ func (s *Server) refreshCard(ctx context.Context, userID string, card *setupStat
 }
 
 // userModelKey is the label for the key this model will run with.
-// A vault row wins. A non-empty server provider key still counts as available
-// and is labeled serverKeyShort. The server value is not copied onto the agent.
-// Launch resolves it the same way an existing agent does.
+// The workspace owner's saved key is shared with every member.
+// A member's own key counts only when the owner has not saved one.
+// A non-empty server provider key still counts and is labeled serverKeyShort.
+// The value is not copied onto the agent. Launch resolves it the same way.
 func (s *Server) userModelKey(ctx context.Context, userID, model string) (string, bool) {
 	slot, ok := slotForModel(model)
 	if !ok {
 		return "", false
 	}
-	rows, err := s.store.ProviderSecrets(ctx, userID, []string{slot.ID, slot.Manifest})
-	if err != nil {
-		return "", false
-	}
-	if len(rows) > 0 && strings.TrimSpace(rows[0].Value) != "" {
-		return strings.TrimSpace(rows[0].Label), true
+	label, value, _ := s.accountVault(ctx, userID, []string{slot.ID, slot.Manifest})
+	if value != "" {
+		if label == "" {
+			label = slot.Title
+		}
+		return label, true
 	}
 	if strings.TrimSpace(providerEnv(slot.Manifest)) != "" {
 		return serverKeyShort, true
@@ -304,7 +305,7 @@ func presentSetup(card setupState, editing bool) setupView {
 		ModelLabel: modelLabel(card.Model), KeyLabel: card.KeyLabel, KeyLine: modelKeyLine(card.KeyLabel), KeyMiss: missingKeyRest(card.Model),
 		Size: card.Size, SizeLabel: machineLine(card.Size), Idle: card.Idle,
 		IdleLabel: pauseLine(card.Idle), HourCost: hour, DayCost: day, Lead: card.Lead,
-		Auto: card.Auto, Stripped: card.Stripped, Conflict: card.Conflict, HasKey: card.HasKey, ServerKey: card.KeyLabel == serverKeyShort,
+		Auto: card.Auto, Stripped: card.Stripped, Conflict: card.Conflict, HasKey: card.HasKey, ServerKey: sharedKeyLabel(card.KeyLabel),
 		Alt: card.Alt, Editing: editing, Letter: letter(card.Name), Color: card.Color,
 	}
 	if v.Job == "" {
@@ -346,13 +347,18 @@ func modelLabel(id string) string {
 	return id
 }
 
+func sharedKeyLabel(label string) bool {
+	label = strings.TrimSpace(label)
+	return label == serverKeyShort || label == accountKeyShort
+}
+
 func modelKeyLine(label string) string {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		return ""
 	}
-	if label == serverKeyShort {
-		return serverKeyShort
+	if sharedKeyLabel(label) {
+		return label
 	}
 	return "From your vault · " + label
 }
