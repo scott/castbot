@@ -216,11 +216,12 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 	}
 	endpoint, token, err := s.store.VMCredentials(detach(ctx), userID, agent.ID)
 	if err == nil && endpoint != "" && token != "" {
-		pctx, pcancel := context.WithTimeout(detach(ctx), 90*time.Second)
-		if perr := h.Probe(pctx, endpoint, token); perr == nil {
-			s.noteGuestReady(detach(ctx), userID, agent.ID, created.ID, time.Since(started))
+		vm, verr := s.store.LiveVM(detach(ctx), userID, agent.ID)
+		if verr == nil {
+			pctx, pcancel := context.WithTimeout(detach(ctx), 90*time.Second)
+			s.probeGuest(pctx, h, userID, agent.ID, vm, endpoint, token, started)
+			pcancel()
 		}
-		pcancel()
 	}
 }
 

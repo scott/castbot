@@ -57,6 +57,8 @@ func (s *Server) noteIfEdgeResume(ctx context.Context, userID, agentID, microID,
 
 // kickProbe asks the guest for castlet health after a token is saved.
 // The bootstrap response is not held open for it.
+// The guest stores that token only after it reads the response, so the
+// first health check can be 401. One 401 is not the end of boot.
 func (s *Server) kickProbe(userID, agentID string) {
 	parent := s.base
 	if parent == nil {
@@ -65,27 +67,84 @@ func (s *Server) kickProbe(userID, agentID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 		defer cancel()
-		vm, err := s.store.LiveVM(ctx, userID, agentID)
-		if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
-			return
-		}
-		endpoint, token, err := s.store.VMCredentials(ctx, userID, agentID)
-		if err != nil || endpoint == "" || token == "" {
+		vm, endpoint, token, ok := s.waitRunningGuest(ctx, userID, agentID, 2*time.Second)
+		if !ok {
 			return
 		}
 		h, _, _ := s.hostConfig()
 		if h == nil {
 			return
 		}
-		if err := h.Probe(ctx, endpoint, token); err != nil {
+		s.probeGuest(ctx, h, userID, agentID, vm, endpoint, token, time.Time{})
+	}()
+}
+
+// waitRunningGuest polls until the live machine is running and has an agent token.
+// Bootstrap often lands while the row still says creating. A short wait lets
+// FinishVM commit before the probe is abandoned.
+func (s *Server) waitRunningGuest(ctx context.Context, userID, agentID string, limit time.Duration) (store.VM, string, string, bool) {
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		vm, err := s.store.LiveVM(ctx, userID, agentID)
+		if err == nil && vm.State == "running" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
+			endpoint, token, credErr := s.store.VMCredentials(ctx, userID, agentID)
+			if credErr == nil && endpoint != "" && token != "" {
+				return vm, endpoint, token, true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return store.VM{}, "", "", false
+		case <-deadline.C:
+			return store.VM{}, "", "", false
+		case <-tick.C:
+		}
+	}
+}
+
+// probeGuest records guest ready when health succeeds.
+// A 401 is retried. The guest installs the agent token after the bootstrap
+// response, and the edge probe does not retry 401 on its own. Any other
+// probe error stops. The chat stays on Starting until this records ready.
+func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agentID string, vm store.VM, endpoint, token string, started time.Time) {
+	if h == nil || endpoint == "" || token == "" {
+		return
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		err := h.Probe(ctx, endpoint, token)
+		if err == nil {
+			d := time.Duration(0)
+			if !started.IsZero() {
+				d = time.Since(started)
+			} else if t, perr := time.Parse(time.RFC3339, vm.CreatedRunning); perr == nil && !t.IsZero() {
+				d = time.Since(t)
+			}
+			if d < 0 {
+				d = 0
+			}
+			s.noteGuestReady(ctx, userID, agentID, vm.MicroVMID, d)
 			return
 		}
-		d := time.Duration(0)
-		if t, err := time.Parse(time.RFC3339, vm.CreatedRunning); err == nil && !t.IsZero() {
-			d = time.Since(t)
+		if ctx.Err() != nil || !probeUnauthorized(err) {
+			return
 		}
-		s.noteGuestReady(ctx, userID, agentID, vm.MicroVMID, d)
-	}()
+	}
+}
+
+func probeUnauthorized(err error) bool {
+	return err != nil && err.Error() == "probe status 401"
 }
 
 func (s *Server) noteVM(ctx context.Context, userID, agentID, microID, kind string, d time.Duration) {
