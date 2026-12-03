@@ -1239,6 +1239,28 @@ found:
 		since = msgs[len(msgs)-1].ID
 	}
 	p.Poll = feedPath(agent.ID, since, pollRun)
+	p.ShareOwner = strings.TrimSpace(owner.DisplayName)
+	if p.ShareOwner == "" {
+		p.ShareOwner = "The owner"
+	}
+	p.ShareJob = strings.TrimSpace(agent.Description)
+	p.ShareModel = modelLabel(agent.Model)
+	if p.ShareModel == "" {
+		p.ShareModel = "No model saved"
+	}
+	// A stored creator tab must not open machine, secrets, or files.
+	if panelPartial(r) || r.URL.Query().Get("panel") == "share" {
+		p.Panel = "share"
+		p.Pane = true
+	}
+	if panelPartial(r) {
+		_ = s.render(w, http.StatusOK, "sharePane", p)
+		return
+	}
+	if switchPartial(r) {
+		_ = s.render(w, http.StatusOK, "stage", finish(p))
+		return
+	}
 	_ = s.render(w, http.StatusOK, "app", finish(p))
 }
 

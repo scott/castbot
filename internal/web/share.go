@@ -70,7 +70,7 @@ func (s *Server) pinShared(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, s.store.PlaceSharedAgent(r.Context(), user.ID, id, card.PlaceSection, !card.Pinned)) {
 		return
 	}
-	http.Redirect(w, r, "/agents/"+url.PathEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, sharePanelPath(id), http.StatusSeeOther)
 }
 
 // sectionShared moves the viewer's card. The section must be one GetSection
@@ -94,7 +94,12 @@ func (s *Server) sectionShared(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, s.store.PlaceSharedAgent(r.Context(), user.ID, id, sectionID, card.Pinned)) {
 		return
 	}
-	http.Redirect(w, r, "/agents/"+url.PathEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, sharePanelPath(id), http.StatusSeeOther)
+}
+
+// sharePanelPath returns the shared chat with its sidebar open.
+func sharePanelPath(id string) string {
+	return "/agents/" + url.PathEscape(id) + "?panel=share"
 }
 
 // viewerShare loads the grant this person can place. A card missing from

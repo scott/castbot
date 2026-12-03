@@ -150,8 +150,11 @@ func TestShareChatRead(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, note) || !strings.Contains(body, `id="composer"`) || !strings.Contains(body, `id="chat-poll"`) || !strings.Contains(body, "No machine yet. The person who created this bot starts it.") || !strings.Contains(body, "That chat is no longer shared with you.") || !strings.Contains(body, `class="sysline"`) || !strings.Contains(body, "Pip Lane can now use this chat.") {
 		t.Fatalf("grantee chat %d", code)
 	}
-	if strings.Contains(body, "You can read this chat.") || strings.Contains(body, `id="attach"`) || strings.Contains(body, "data-panel-toggle") || strings.Contains(body, "?panel=machine") || strings.Contains(body, "data-share-bot") {
+	if strings.Contains(body, "You can read this chat.") || strings.Contains(body, `id="attach"`) || strings.Contains(body, "?panel=machine") || strings.Contains(body, "?panel=agent") || strings.Contains(body, "data-share-bot") || strings.Contains(body, `action="/agents/`+agent.ID+`/pin"`) || strings.Contains(body, `class="share-card"`) {
 		t.Fatal("grantee saw creator controls")
+	}
+	if !strings.Contains(body, "data-panel-toggle") || !strings.Contains(body, "?panel=share") {
+		t.Fatal("grantee sidebar toggle missing")
 	}
 	opened, err := h.st.ListSharedAgents(ctx, pip.ID)
 	if err != nil || len(opened) != 1 || opened[0].LastUsedAt == "" {
@@ -414,8 +417,19 @@ func TestSharePinAndSection(t *testing.T) {
 	}
 	advance(time.Second)
 	code, chat, _ := h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared</span>`) || !strings.Contains(chat, `id="composer"`) || !strings.Contains(chat, `id="chat-poll"`) || !strings.Contains(chat, `action="/agents/`+atlas.ID+`/pin"`) || !strings.Contains(chat, `action="/agents/`+atlas.ID+`/section"`) || !strings.Contains(chat, ">Pin<") || !strings.Contains(chat, "This places the bot in your sidebar only.") || strings.Contains(chat, `id="attach"`) || strings.Contains(chat, "You can read this chat.") {
-		t.Fatal("grantee controls missing")
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared</span>`) || !strings.Contains(chat, `id="composer"`) || !strings.Contains(chat, `id="chat-poll"`) || !strings.Contains(chat, `data-shared="1"`) || !strings.Contains(chat, `?panel=share`) || strings.Contains(chat, `action="/agents/`+atlas.ID+`/pin"`) || strings.Contains(chat, "This places the bot in your sidebar only.") || strings.Contains(chat, `class="share-card"`) || strings.Contains(chat, `id="attach"`) || strings.Contains(chat, "You can read this chat.") || strings.Contains(chat, `/edit`) {
+		t.Fatal("grantee chat still holds the place controls")
+	}
+	code, side, _ := h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=share", "", ip, nil)
+	paneAt := strings.Index(side, `id="agent-panel"`)
+	pinAt := strings.Index(side, `action="/agents/`+atlas.ID+`/pin"`)
+	compAt := strings.Index(side, `id="composer"`)
+	if code != http.StatusOK || paneAt < 0 || pinAt < paneAt || compAt < 0 || compAt > paneAt || !strings.Contains(side, `action="/agents/`+atlas.ID+`/section"`) || !strings.Contains(side, ">Pin<") || !strings.Contains(side, "This places the bot in your sidebar only.") || !strings.Contains(side, "Your sidebar") || !strings.Contains(side, "Shared by") || !strings.Contains(side, "Alex Rivera") || !strings.Contains(side, "Helper") || !strings.Contains(side, "No model saved") || !strings.Contains(side, "No machine yet") || strings.Contains(side, `id="attach"`) || strings.Contains(side, `/edit`) || strings.Contains(side, "Delete agent") || strings.Contains(side, "class=\"ptabs\"") {
+		t.Fatal("shared sidebar missing")
+	}
+	code, frag, _ := h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=machine", "", ip, map[string]string{"HX-Request": "true", "HX-Target": "agent-panel"})
+	if code != http.StatusOK || !strings.Contains(frag, "Your sidebar") || strings.Contains(frag, "<!doctype") || strings.Contains(frag, `id="composer"`) || strings.Contains(frag, "Delete agent") || strings.Contains(frag, "Replace machine") {
+		t.Fatal("creator panel leaked into the shared sidebar")
 	}
 	opened := sharedCard(t, h, pip.ID, atlas.ID)
 	if opened.LastUsedAt == "" || opened.Pinned || opened.PlaceSection != "" || opened.SectionID != "" {
@@ -427,7 +441,7 @@ func TestSharePinAndSection(t *testing.T) {
 	}
 
 	code, _, hdr = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID+"?panel=share" {
 		t.Fatalf("pin %d %s", code, hdr.Get("Location"))
 	}
 	pinned := sharedCard(t, h, pip.ID, atlas.ID)
@@ -446,7 +460,7 @@ func TestSharePinAndSection(t *testing.T) {
 	if code != http.StatusOK || !nameOrder(agentsBlock, "Faye", "Atlas", "Moss") || !strings.Contains(agentsBlock, `id="ag-sub-`+atlas.ID+`">Pinned</span>`) || strings.Contains(list, `aria-label="Collapse Pinned"`) || strings.Contains(list, `aria-label="Expand Pinned"`) {
 		t.Fatal("pin did not stay in Agents")
 	}
-	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=share", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Pinned</span>`) || !strings.Contains(chat, ">Unpin<") {
 		t.Fatal("open chat pin sub")
 	}
@@ -466,7 +480,7 @@ func TestSharePinAndSection(t *testing.T) {
 	}
 
 	code, _, hdr = h.do(http.MethodPost, "/agents/"+atlas.ID+"/section", h.form(url.Values{"section": {research.ID}}), ip, nil)
-	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID {
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/agents/"+atlas.ID+"?panel=share" {
 		t.Fatalf("section %d %s", code, hdr.Get("Location"))
 	}
 	placed := sharedCard(t, h, pip.ID, atlas.ID)
@@ -489,8 +503,12 @@ func TestSharePinAndSection(t *testing.T) {
 		t.Fatal("pinned card did not stay in Research")
 	}
 	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Pinned · Research</span>`) || !strings.Contains(chat, `value="`+research.ID+`" selected`) {
+	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Pinned · Research</span>`) || strings.Contains(chat, `value="`+research.ID+`" selected`) {
 		t.Fatal("open chat section sub")
+	}
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=share", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(chat, `value="`+research.ID+`" selected`) {
+		t.Fatal("sidebar section select")
 	}
 
 	if code, _, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil); code != http.StatusSeeOther {
@@ -500,7 +518,7 @@ func TestSharePinAndSection(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(list, `id="ag-sub-`+atlas.ID+`">Shared</span>`) || strings.Contains(secHTML(list, `id="sb-kind-agents"`), `/agents/`+atlas.ID+`"`) {
 		t.Fatal("unpin left the section")
 	}
-	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
+	code, chat, _ = h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=share", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(chat, `<span class="nm">Atlas</span><span class="sub">Shared · Research</span>`) || !strings.Contains(chat, ">Pin<") {
 		t.Fatal("open chat shared section")
 	}
@@ -541,6 +559,10 @@ func TestSharePinAndSection(t *testing.T) {
 	code, body, _ = h.do(http.MethodGet, "/agents/"+atlas.ID, "", ip, nil)
 	if code != http.StatusNotFound || strings.Contains(body, "Atlas") || strings.Contains(body, "Moss") {
 		t.Fatalf("third open %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, "/agents/"+atlas.ID+"?panel=share", "", ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "Your sidebar") || strings.Contains(body, "Alex Rivera") {
+		t.Fatalf("third panel %d", code)
 	}
 	code, body, _ = h.do(http.MethodPost, "/agents/"+atlas.ID+"/pin", h.form(nil), ip, nil)
 	if code != http.StatusNotFound || strings.Contains(body, "Atlas") {

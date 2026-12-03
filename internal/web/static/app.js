@@ -593,10 +593,18 @@ function bindGroupSetup(root) {
 
 function agentPanelTab() {
   var tab = storeGet("castbot.panelTab") || "agent";
-  if (!tab || tab === "closed" || tab === "group") {
+  if (!tab || tab === "closed" || tab === "group" || tab === "share") {
     return "agent";
   }
   return tab;
+}
+
+function sharedChat() {
+  return !!(document.body && document.body.getAttribute("data-shared") === "1");
+}
+
+function keepPanelTab(name) {
+  return !!name && name !== "group" && name !== "share";
 }
 
 function panelOpen() {
@@ -655,12 +663,12 @@ function bootPanel() {
     var wide = window.matchMedia && window.matchMedia("(min-width: 1280px)").matches;
     var pref = storeGet("castbot.panel");
     if (wide && pref !== "closed") {
-      window.__castbotOpen = onGroup ? "group" : agentPanelTab();
+      window.__castbotOpen = onGroup ? "group" : (sharedChat() ? "share" : agentPanelTab());
     }
   }
   if (panel) {
     storeSet("castbot.panel", "open");
-    if (panel !== "group") {
+    if (keepPanelTab(panel) && !sharedChat()) {
       storeSet("castbot.panelTab", panel);
     }
     armPanelHistory();
@@ -752,7 +760,7 @@ function openDefaultPanel() {
   }
   history.pushState({ castbotPanel: true }, "", url);
   storeSet("castbot.panel", "open");
-  if (tab !== "group") {
+  if (keepPanelTab(tab)) {
     storeSet("castbot.panelTab", tab);
   }
 }
@@ -779,9 +787,11 @@ function agentSwitchURL(link) {
   if (!url.searchParams.get("panel")) {
     if (group) {
       url.searchParams.set("panel", "group");
+    } else if (link.getAttribute("data-shared") === "1") {
+      url.searchParams.set("panel", "share");
     } else {
       var current = new URLSearchParams(location.search).get("panel");
-      if (!current || current === "group" || current === "closed") {
+      if (!current || current === "group" || current === "share" || current === "closed") {
         current = agentPanelTab();
       }
       url.searchParams.set("panel", current);
@@ -822,6 +832,11 @@ function applyStageMeta() {
     document.body.setAttribute("data-agent", agent);
   } else {
     document.body.removeAttribute("data-agent");
+  }
+  if (meta.getAttribute("data-shared") === "1") {
+    document.body.setAttribute("data-shared", "1");
+  } else {
+    document.body.removeAttribute("data-shared");
   }
 }
 
@@ -1255,6 +1270,9 @@ document.addEventListener("submit", function (ev) {
 document.addEventListener("keydown", trapPanelTab);
 
 document.addEventListener("DOMContentLoaded", function () {
+  // app.js is in the head, so a call at parse time runs before body exists
+  // and misses data-shared. A shared chat would then open the creator tab.
+  bootPanel();
   openDefaultPanel();
   rememberView();
   restoreDraft();
@@ -1265,7 +1283,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   var tog = document.querySelector("[data-panel-toggle]");
   if (tog && !panelOpen()) {
-    var tab = onGroupChat() ? "group" : agentPanelTab();
+    var tab = onGroupChat() ? "group" : (sharedChat() ? "share" : agentPanelTab());
     var url = new URL(tog.getAttribute("href"), location.origin);
     url.searchParams.set("panel", tab);
     var next = url.pathname + url.search;
@@ -1484,7 +1502,7 @@ document.addEventListener("DOMContentLoaded", function () {
           var panelName = next.searchParams.get("panel");
           if (panelName) {
             storeSet("castbot.panel", "open");
-            if (panelName !== "group") {
+            if (keepPanelTab(panelName)) {
               storeSet("castbot.panelTab", panelName);
             }
           }
@@ -1514,7 +1532,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var panelName = new URL(href || location.href, location.origin).searchParams.get("panel");
     if (panelName) {
       storeSet("castbot.panel", "open");
-      if (panelName !== "group") {
+      if (keepPanelTab(panelName)) {
         storeSet("castbot.panelTab", panelName);
       }
     }
@@ -1589,5 +1607,3 @@ document.addEventListener("click", function (ev) {
   }
   switchChat(dest, false);
 }, true);
-
-bootPanel();
