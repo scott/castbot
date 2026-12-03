@@ -238,6 +238,7 @@ func (s *Server) feedLives(r *http.Request, owner, viewer store.User, agent agen
 		if shared {
 			view = stripLive(view)
 		}
+		view.Cards = chatApprovals(view.Cards)
 		out = append(out, view)
 	}
 	return out

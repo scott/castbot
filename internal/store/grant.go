@@ -11,7 +11,8 @@ import (
 const (
 	// GrantVia marks a card decided by Always approve for one prompt.
 	GrantVia = "prompt"
-	// GrantLine is the chat line on a card approved for this prompt.
+	// GrantLine is the history line on a card Always approve settled.
+	// The chat does not show that card.
 	GrantLine = "Approved for this prompt"
 	// GrantNote is the audit detail for that decision. It has no secret values.
 	GrantNote = "Always approve for this prompt"

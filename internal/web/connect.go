@@ -967,7 +967,7 @@ func (s *Server) connectCardViews(ctx context.Context, user store.User, agentID,
 		}
 		out = append(out, s.presentConnect(user, row, csrf))
 	}
-	return out
+	return chatApprovals(out)
 }
 
 func (s *Server) presentSecret(user store.User, row store.SecretRequest, csrf string) cardView {
@@ -1046,6 +1046,7 @@ func (s *Server) presentConnect(user store.User, row store.ConnectApproval, csrf
 		view.AlwaysURL = ""
 		view.Line = "Approved by you"
 		if row.Via == store.GrantVia {
+			view.Grant = true
 			view.Line = store.GrantLine
 		}
 	case "denied":

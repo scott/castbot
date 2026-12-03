@@ -716,6 +716,7 @@ func (s *Server) presentApproval(ctx context.Context, row store.Approval, user s
 		view.AlwaysURL = ""
 		when := clockLabel(row.DecidedAt, loc)
 		if row.Via == store.GrantVia {
+			view.Grant = true
 			view.Line = store.GrantLine
 			if when != "" {
 				view.When = when
@@ -919,7 +920,7 @@ func (s *Server) cardsFor(ctx context.Context, user store.User, runID, csrf stri
 	for _, row := range rows {
 		out = append(out, s.presentApproval(ctx, row, user, csrf))
 	}
-	return out, nil
+	return chatApprovals(out), nil
 }
 
 func (s *Server) sharedCardsHTML(ctx context.Context, account, viewer store.User, runID, csrf string) (string, error) {
@@ -933,6 +934,7 @@ func (s *Server) sharedCardsHTML(ctx context.Context, account, viewer store.User
 	}
 	runRow, err := s.store.GetRun(ctx, account.ID, runID)
 	if err != nil {
+		cards = chatApprovals(cards)
 		if len(cards) == 0 {
 			return "", nil
 		}
@@ -941,6 +943,7 @@ func (s *Server) sharedCardsHTML(ctx context.Context, account, viewer store.User
 	secrets := stripCardViews(s.secretCardViews(ctx, account, runRow.AgentID, csrf))
 	cards = append(cards, stripCardViews(s.connectCardViews(ctx, account, runRow.AgentID, csrf))...)
 	cards = append(cards, stripCardViews(s.secretDeleteViews(ctx, account, runRow.AgentID, csrf))...)
+	cards = chatApprovals(cards)
 	if len(cards) == 0 && len(secrets) == 0 {
 		return "", nil
 	}
@@ -958,6 +961,7 @@ func (s *Server) cardsHTML(ctx context.Context, user store.User, runID, csrf str
 		cards = append(cards, s.connectCardViews(ctx, user, runRow.AgentID, csrf)...)
 		cards = append(cards, s.secretDeleteViews(ctx, user, runRow.AgentID, csrf)...)
 	}
+	cards = chatApprovals(cards)
 	if len(cards) == 0 && len(secrets) == 0 {
 		return "", nil
 	}

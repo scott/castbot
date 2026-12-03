@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/scott/castbot/internal/run"
@@ -330,24 +332,24 @@ func (s *Server) writeCardView(w http.ResponseWriter, view cardView) {
 	_, _ = w.Write([]byte(body))
 }
 
+// grantCardGone removes one approval card from the open thread.
+// Always approve settles the call without leaving a folded card behind.
+func grantCardGone(id string) string {
+	return `<div id="appr-` + html.EscapeString(id) + `" hx-swap-oob="delete"></div>`
+}
+
 func (s *Server) writeGrantCards(w http.ResponseWriter, user store.User, primary cardView, extras []cardView, pageAgent string, also []string, runID, csrf string) {
-	primary.CSRF = csrf
-	body, err := execTemplate("approvalCard", primary)
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
-	primary.OOB = true
-	if extra, err := execTemplate("approvalCard", primary); err == nil {
-		body += extra
-	}
+	var b strings.Builder
+	b.WriteString(grantCardGone(primary.ID))
+	seenCard := map[string]bool{primary.ID: true}
 	for _, card := range extras {
-		card.CSRF = csrf
-		card.OOB = true
-		if chunk, err := execTemplate("approvalCard", card); err == nil {
-			body += chunk
+		if card.ID == "" || seenCard[card.ID] {
+			continue
 		}
+		seenCard[card.ID] = true
+		b.WriteString(grantCardGone(card.ID))
 	}
+	body := b.String()
 	// The pending bar and the Approvals pane belong to the page the click
 	// came from. Another agent's pane uses the same id, so swapping it
 	// would replace the list the person is looking at.

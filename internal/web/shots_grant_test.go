@@ -119,7 +119,7 @@ func shootGrant(t *testing.T, browser context.Context, dir string, width, height
 	assertNoSideScroll(t, tabCtx)
 	if err := chromedp.Run(tabCtx, chromedp.Tasks{
 		chromedp.Click(`form.always button`, chromedp.ByQuery),
-		shotPoll(t, "approved for this prompt", js(`(function(){var t=document.body.textContent||"";return t.indexOf("Approved for this prompt")>=0&&t.indexOf("git status")>=0;})()`)),
+		shotPoll(t, "grant cards left the chat", js(`(function(){var msgs=document.getElementById("msgs");var pane=document.getElementById("approvals-pane");if(!msgs||!pane)return false;var mt=msgs.textContent||"";var pt=pane.textContent||"";return mt.indexOf("Approved for this prompt")<0&&mt.indexOf("git status")<0&&pt.indexOf("Approved for this prompt")>=0&&pt.indexOf("git status")>=0;})()`)),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,8 @@ package web
 import (
 	"strings"
 	"testing"
+
+	"github.com/scott/castbot/internal/store"
 )
 
 func TestGroupFoldedApprovalsMergesRuns(t *testing.T) {
@@ -78,6 +80,68 @@ func TestGroupFoldedApprovalsSkipsPendingAndSecrets(t *testing.T) {
 	pair := groupFoldedApprovals([]msgView{settled, settled})
 	if len(pair) != 1 || !pair[0].HasCardGroup || len(pair[0].CardGroup) != 2 {
 		t.Fatalf("pair should group: %+v", pair)
+	}
+}
+
+func TestWeaveDropsGrantCards(t *testing.T) {
+	user := func(id, at string) msgView {
+		return msgView{ID: id, Author: "user", Body: "hi", At: at}
+	}
+	card := func(id, at string, grant bool) cardView {
+		line := "Approved by you"
+		if grant {
+			line = "Approved for this prompt"
+		}
+		return cardView{ID: id, Fold: "Approved", Approved: true, Tool: id, At: at, Grant: grant, Line: line}
+	}
+	msgs := []msgView{
+		user("m1", "2026-11-10T18:00:00Z"),
+		user("m2", "2026-11-10T18:00:05Z"),
+	}
+	cards := []cardView{
+		card("real-a", "2026-11-10T18:00:01Z", false),
+		card("grant-a", "2026-11-10T18:00:02Z", true),
+		card("real-b", "2026-11-10T18:00:03Z", false),
+		card("grant-b", "2026-11-10T18:00:06Z", true),
+		card("real-c", "2026-11-10T18:00:07Z", false),
+	}
+	out := groupFoldedApprovals(weaveCards(msgs, cards, nil))
+	if len(out) != 4 || !out[1].HasCardGroup || len(out[1].CardGroup) != 2 || !out[3].HasCard || out[3].Card.ID != "real-c" {
+		t.Fatalf("views %+v", out)
+	}
+	body, err := execTemplate("messages", page{Messages: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "grant-a") || strings.Contains(body, "grant-b") || strings.Contains(body, "Approved for this prompt") {
+		t.Fatalf("grant card leaked %s", body)
+	}
+	if !strings.Contains(body, ">2 approvals<") || strings.Contains(body, ">3 approvals<") {
+		t.Fatalf("stack count %s", body)
+	}
+	if !strings.Contains(body, "real-a") || !strings.Contains(body, "real-c") {
+		t.Fatalf("real cards missing %s", body)
+	}
+}
+
+func TestGrantCardStaysInHistory(t *testing.T) {
+	hidden, err := execTemplate("approvalCard", cardView{
+		ID: "g1", Tool: "bash", Grant: true, Line: store.GrantLine, Fold: "Approved", Approved: true,
+	})
+	if err != nil || strings.TrimSpace(hidden) != "" {
+		t.Fatalf("chat grant rendered %v", err)
+	}
+	hist, err := execTemplate("approvalCard", cardView{
+		ID: "g1", Tool: "bash", Grant: true, Hist: true, Line: store.GrantLine, Fold: "Approved", Approved: true,
+	})
+	if err != nil || !strings.Contains(hist, store.GrantLine) || !strings.Contains(hist, `id="hist-appr-g1"`) {
+		t.Fatal("history dropped the grant card")
+	}
+	plain, err := execTemplate("approvalCard", cardView{
+		ID: "a1", Tool: "bash", Fold: "Approved", Approved: true, Line: "Approved by you",
+	})
+	if err != nil || !strings.Contains(plain, `id="appr-a1"`) || !strings.Contains(plain, "Approved by you") {
+		t.Fatal("real card hidden")
 	}
 }
 
