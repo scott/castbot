@@ -205,6 +205,9 @@ type page struct {
 	SharePlace          string
 	ShareSection        string
 	SharePinned         bool
+	ShareOwner          string
+	ShareJob            string
+	ShareModel          string
 	Messages            []msgView
 	Lives               []liveView
 	Tab                 string

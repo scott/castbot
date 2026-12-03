@@ -273,8 +273,7 @@ code, .mono { font-family: var(--mono); font-size: .9em; }
 
 /* composer */
 .comp-wrap { width: 100%; max-width: 780px; margin: 0 auto; padding: 8px 28px 22px; display: grid; gap: 8px; }
-.share-card { width: 100%; max-width: 780px; margin: 0 auto; padding: 8px 28px 22px; display: grid; gap: 10px; }
-.share-card .selwrap { max-width: 280px; }
+.share-pane .kv dd { overflow-wrap: anywhere; }
 .pending-bar { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--acc-soft); border: 1px solid var(--acc-line); font-size: 13.5px; font-weight: 600; }
 .pending-bar[hidden] { display: none; }
 .pending-bar .i { color: var(--acc); }
@@ -589,7 +588,6 @@ textarea.ta { width: 100%; min-height: 92px; border-radius: 10px; border: 1px so
   .kv { grid-template-columns: 1fr; gap: 0; }
   .kv dd { margin-bottom: 6px; }
   .comp-wrap { position: sticky; bottom: 0; z-index: 5; background: var(--bg); padding: 6px 10px 12px; border-top: 1px solid var(--line); }
-  .share-card { padding: 6px 10px 12px; }
   .comp { padding: 8px 8px 8px 14px; }
   .comp .row .hint { display: none; }
   .comp .send, .btn.stop { width: 44px; height: 44px; }
@@ -906,7 +904,7 @@ textarea.ph::placeholder { color: var(--tx3); }
 .ch-body { min-height: 0; }
 .main:has(.ch-body) { overflow: hidden; height: 100vh; height: 100dvh; }
 .ch-body { flex: 1 1 auto; overflow-x: hidden; overflow-y: auto; }
-.ch-h, .comp-wrap, .share-card { flex: none; }
+.ch-h, .comp-wrap { flex: none; }
 @media (max-width: 760px) {
   .p-chat .main:has(.ch-body) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
   .p-chat .comp-wrap { position: static; }
