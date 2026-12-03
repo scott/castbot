@@ -279,6 +279,24 @@ func (s *Store) AcceptInvite(ctx context.Context, token, passwordHash, totp stri
 	return s.GetUser(ctx, uid)
 }
 
+// WorkspaceOwner is the owner of the caller's workspace.
+// The caller may be that owner. A missing caller is ErrNotFound.
+func (s *Store) WorkspaceOwner(ctx context.Context, userID string) (User, error) {
+	caller, err := s.GetUser(ctx, userID)
+	if err != nil {
+		return User{}, err
+	}
+	if caller.Role == "owner" && !caller.Disabled {
+		return caller, nil
+	}
+	var id string
+	err = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE workspace_id = ? AND role = 'owner' AND disabled_at IS NULL ORDER BY created_at LIMIT 1`, caller.WorkspaceID).Scan(&id)
+	if err != nil {
+		return User{}, scanErr(err)
+	}
+	return s.GetUser(ctx, id)
+}
+
 // ListMembers returns the people in the caller's workspace.
 func (s *Store) ListMembers(ctx context.Context, userID string) ([]User, error) {
 	caller, err := s.GetUser(ctx, userID)

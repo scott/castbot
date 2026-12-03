@@ -139,7 +139,7 @@ func (s *Server) keyFineFor(ctx context.Context, userID, model string, oob bool)
 		return keyFine{OOB: oob}
 	}
 	return keyFine{
-		Line: modelKeyLine(label), Label: label, Server: label == serverKeyShort, OOB: oob,
+		Line: modelKeyLine(label), Label: label, Server: sharedKeyLabel(label), OOB: oob,
 	}
 }
 

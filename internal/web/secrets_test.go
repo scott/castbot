@@ -511,6 +511,113 @@ func TestNewestVaultKeyWins(t *testing.T) {
 	}
 }
 
+func TestMemberUsesTheAccountProviderKey(t *testing.T) {
+	ip := "203.0.113.88:9"
+	h := newHarness(t)
+	ctx := context.Background()
+	const password = "correct-horse-1"
+	owner, _ := h.account("ada-share@example.com", "Ada", password)
+	member := workspaceMember(t, h, owner, "pip-share@example.com", "Pip")
+	other, _ := h.account("bea-share@example.com", "Bea", password)
+	model := defaultModelID()
+	slot, ok := slotForModel(model)
+	if !ok {
+		t.Fatal("default model has no provider")
+	}
+	t.Setenv(castcfg.ProviderKeyEnv(slot.Manifest), "")
+	const ownerKey = "owner-provider-value"
+	const memberKey = "member-provider-value"
+	saved, err := h.st.CreateSecret(ctx, owner.ID, store.SecretInput{
+		Name: "ACCOUNT_OPENROUTER", Label: "owner-private-label", Provider: slot.ID, Value: ownerKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, value, missing := h.srv.effectiveModelSecret(ctx, member.ID, model)
+	if missing != "" || value != ownerKey {
+		t.Fatal("member did not use the account key")
+	}
+	_, value, missing = h.srv.effectiveModelSecret(ctx, owner.ID, model)
+	if missing != "" || value != ownerKey {
+		t.Fatal("owner did not keep the account key")
+	}
+	_, value, missing = h.srv.effectiveModelSecret(ctx, other.ID, model)
+	if value == ownerKey || missing == "" {
+		t.Fatal("another workspace used the account key")
+	}
+	label, have := h.srv.userModelKey(ctx, member.ID, model)
+	if !have || label != accountKeyShort {
+		t.Fatal("member was still asked for a key")
+	}
+	token, have := h.srv.modelToken(ctx, member.ID, slot.Manifest)
+	if !have || token != ownerKey {
+		t.Fatal("model list did not use the account key")
+	}
+	if _, err := h.st.CreateSecret(ctx, member.ID, store.SecretInput{
+		Name: "MEMBER_OPENROUTER", Label: "member-key", Provider: slot.ID, Value: memberKey,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, value, missing = h.srv.effectiveModelSecret(ctx, member.ID, model)
+	if missing != "" || value != ownerKey {
+		t.Fatal("member key overrode the account key")
+	}
+	agent := vaultAgent(t, h.st, member.ID, "Cipher")
+	if err := h.st.SetAgentModel(ctx, member.ID, agent.ID, model); err != nil {
+		t.Fatal(err)
+	}
+	agent.Model = model
+	text, failed := h.srv.secretNamesText(ctx, member, agent)
+	if failed || strings.Contains(text, ownerKey) || strings.Contains(text, "owner-private-label") || !strings.Contains(text, accountKeyShort) {
+		t.Fatal("secret report leaked the account key")
+	}
+	h.loginPassword("pip-share@example.com", password, ip)
+	code, body, _ := h.do(http.MethodGet, "/settings/secrets", "", ip, nil)
+	if code != http.StatusOK || strings.Contains(body, ownerKey) || strings.Contains(body, "owner-private-label") {
+		t.Fatalf("secrets page %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, "/settings/secrets/item/"+saved.ID, "", ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, ownerKey) {
+		t.Fatalf("member opened the owner key %d", code)
+	}
+	if err := h.st.DeleteSecret(ctx, owner.ID, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, value, missing = h.srv.effectiveModelSecret(ctx, member.ID, model)
+	if missing != "" || value != memberKey {
+		t.Fatal("member key was ignored after the account key was removed")
+	}
+	rows, err := h.st.ListSecrets(ctx, member.ID, "")
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err)
+	}
+	if err := h.st.DeleteSecret(ctx, member.ID, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(castcfg.ProviderKeyEnv(slot.Manifest), "env-provider-value")
+	_, value, missing = h.srv.effectiveModelSecret(ctx, member.ID, model)
+	if missing != "" || value != "env-provider-value" {
+		t.Fatal("env fallback missed a member")
+	}
+}
+
+func workspaceMember(t *testing.T, h *harness, owner store.User, email, name string) store.User {
+	t.Helper()
+	hash, err := auth.Hash("correct-horse-1", h.st.Argon())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := h.st.CreateInvite(context.Background(), owner.ID, email, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := h.st.AcceptInvite(context.Background(), token, hash, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return member
+}
+
 func TestMigrateKeepsHMACAndSkipsReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.db")
 	opt := store.Options{SecretsKey: bytes.Repeat([]byte{0x3c}, 32), Argon: auth.Params{Time: 1, Memory: 8 * 1024, Threads: 1, KeyLen: 32}}

@@ -317,16 +317,13 @@ func (s *Server) modelLine(r *http.Request, userID, model string) (string, strin
 	}
 	sub := "Keys stay on your account."
 	if slot, ok := slotForModel(model); ok {
-		if sec, have, err := s.slotKey(r.Context(), userID, slot); err == nil && have {
-			label := strings.TrimSpace(sec.Label)
-			if label == "" {
-				label = strings.TrimSpace(sec.Name)
-			}
-			if isServerKey(label) {
-				sub = serverKeyLabel
-			} else if label != "" {
-				sub = "From your vault · " + label
-			}
+		label, value, shared := s.accountVault(r.Context(), userID, []string{slot.ID, slot.Manifest})
+		if value != "" && shared {
+			sub = "Account key, shared by this workspace."
+		} else if value != "" && label != "" {
+			sub = "From your vault · " + label
+		} else if strings.TrimSpace(providerEnv(slot.Manifest)) != "" {
+			sub = serverKeyLabel
 		}
 	}
 	return modelLabel(model), sub
@@ -345,19 +342,20 @@ func (s *Server) secretGlance(r *http.Request, userID string, agent store.Agent)
 		}
 	}
 	if slot, ok := slotForModel(agent.Model); ok {
-		if sec, have, err := s.slotKey(r.Context(), userID, slot); err == nil && have {
+		label, value, _ := s.accountVault(r.Context(), userID, []string{slot.ID, slot.Manifest})
+		if value != "" {
 			n++
-			if isServerKey(sec.Label) {
+			if label == "" {
+				label = slot.Title
+			}
+			if isServerKey(label) {
 				server = len(names) == 0
 			} else {
-				label := strings.TrimSpace(sec.Label)
-				if label == "" {
-					label = strings.TrimSpace(sec.Name)
-				}
-				if label != "" {
-					names = append([]string{label}, names...)
-				}
+				names = append([]string{label}, names...)
 			}
+		} else if strings.TrimSpace(providerEnv(slot.Manifest)) != "" {
+			n++
+			server = len(names) == 0
 		}
 	}
 	title := "No secrets"
