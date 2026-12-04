@@ -936,6 +936,7 @@ function onEscape(ev) {
 var paneKey = "castbot.paneWidth";
 var paneMin = 300;
 var paneMax = 760;
+var paneStep = 20;
 
 function defaultPaneWidth() {
   var app = document.querySelector(".app");
@@ -961,15 +962,37 @@ function readPaneWidth() {
   return defaultPaneWidth();
 }
 
-function applyPaneWidth(px) {
-  var id = "castbot-pane-w";
-  var el = document.getElementById(id);
-  if (!el) {
-    el = document.createElement("style");
-    el.id = id;
-    document.head.appendChild(el);
+function bucketPaneWidth(px) {
+  var bucket = Math.round(px / paneStep) * paneStep;
+  if (bucket < paneMin) {
+    bucket = paneMin;
   }
-  el.textContent = ":root { --pane-w-user: " + px + "px; }";
+  if (bucket > paneMax) {
+    bucket = paneMax;
+  }
+  return bucket;
+}
+
+function clearPaneWidthClass() {
+  var app = document.querySelector(".app");
+  if (!app) {
+    return;
+  }
+  var list = app.classList;
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (/^pane-w-\d+$/.test(list[i])) {
+      list.remove(list[i]);
+    }
+  }
+}
+
+function applyPaneWidth(px) {
+  var app = document.querySelector(".app");
+  if (!app) {
+    return;
+  }
+  clearPaneWidthClass();
+  app.classList.add("pane-w-" + bucketPaneWidth(px));
 }
 
 function bindPaneResizer() {
@@ -1045,13 +1068,13 @@ function bindPaneResizer() {
 }
 
 function readComputedPaneWidth() {
-  var el = document.getElementById("castbot-pane-w");
-  if (el && el.textContent) {
-    var m = el.textContent.match(/(\d+)\s*px/);
-    if (m) {
-      var n = parseInt(m[1], 10);
-      if (n >= paneMin && n <= paneMax) {
-        return n;
+  var app = document.querySelector(".app");
+  if (app) {
+    var list = app.classList;
+    for (var i = 0; i < list.length; i++) {
+      var m = /^pane-w-(\d+)$/.exec(list[i]);
+      if (m) {
+        return parseInt(m[1], 10);
       }
     }
   }

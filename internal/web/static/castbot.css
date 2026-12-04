@@ -110,6 +110,30 @@ code, .mono { font-family: var(--mono); font-size: .9em; }
 .pane-resizer:hover::before, .pane-resizer:focus-visible::before, body.pane-drag .pane-resizer::before { width: 3px; background: var(--acc); }
 .app.with-pane #pane-resizer { display: block; }
 body.pane-drag { cursor: col-resize; user-select: none; }
+.app.pane-w-300 { --pane-w-user: 300px; }
+.app.pane-w-320 { --pane-w-user: 320px; }
+.app.pane-w-340 { --pane-w-user: 340px; }
+.app.pane-w-360 { --pane-w-user: 360px; }
+.app.pane-w-380 { --pane-w-user: 380px; }
+.app.pane-w-400 { --pane-w-user: 400px; }
+.app.pane-w-420 { --pane-w-user: 420px; }
+.app.pane-w-440 { --pane-w-user: 440px; }
+.app.pane-w-460 { --pane-w-user: 460px; }
+.app.pane-w-480 { --pane-w-user: 480px; }
+.app.pane-w-500 { --pane-w-user: 500px; }
+.app.pane-w-520 { --pane-w-user: 520px; }
+.app.pane-w-540 { --pane-w-user: 540px; }
+.app.pane-w-560 { --pane-w-user: 560px; }
+.app.pane-w-580 { --pane-w-user: 580px; }
+.app.pane-w-600 { --pane-w-user: 600px; }
+.app.pane-w-620 { --pane-w-user: 620px; }
+.app.pane-w-640 { --pane-w-user: 640px; }
+.app.pane-w-660 { --pane-w-user: 660px; }
+.app.pane-w-680 { --pane-w-user: 680px; }
+.app.pane-w-700 { --pane-w-user: 700px; }
+.app.pane-w-720 { --pane-w-user: 720px; }
+.app.pane-w-740 { --pane-w-user: 740px; }
+.app.pane-w-760 { --pane-w-user: 760px; }
 @media (min-width: 1600px) {
   .app.with-pane:not(.wide-pane) { --pane-w: var(--pane-w-user, 480px); }
 }
