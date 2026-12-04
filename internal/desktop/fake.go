@@ -3,17 +3,19 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 )
 
 // fakeDriver is the browser the protocol tests use. It does not start a display.
 type fakeDriver struct {
-	opens  int
-	clicks []string
-	typed  []string
-	keys   []string
-	gone   bool
+	opens        int
+	clicks       []string
+	typed        []string
+	keys         []string
+	gone         bool
+	framesBroken bool
 }
 
 func (f *fakeDriver) Open(context.Context, OpenOpt) error {
@@ -51,6 +53,9 @@ func (f *fakeDriver) Key(_ context.Context, key string) error {
 func (f *fakeDriver) Scroll(context.Context, int) error { return nil }
 
 func (f *fakeDriver) Frame(context.Context) ([]byte, error) {
+	if f.framesBroken {
+		return nil, errors.New("frame")
+	}
 	return tinyJPEG(), nil
 }
 

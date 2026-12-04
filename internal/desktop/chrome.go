@@ -33,6 +33,9 @@ func FindChrome() string {
 	return ""
 }
 
+// launchDriver starts a browser session. Tests replace it.
+var launchDriver = launchChrome
+
 func launchChrome(ctx context.Context, opt OpenOpt) (Driver, error) {
 	d := &chromeDriver{}
 	if err := d.Open(ctx, opt); err != nil {

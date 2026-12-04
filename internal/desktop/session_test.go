@@ -105,6 +105,32 @@ func TestToolProtocolAndLock(t *testing.T) {
 	}
 }
 
+func TestOpenReopensWhenCaptureFails(t *testing.T) {
+	old := launchDriver
+	defer func() { launchDriver = old }()
+	var drivers []*fakeDriver
+	launchDriver = func(context.Context, OpenOpt) (Driver, error) {
+		d := &fakeDriver{}
+		drivers = append(drivers, d)
+		d.opens++
+		return d, nil
+	}
+	s := NewSession()
+	s.SetMemory(func() int { return 4096 })
+	s.SetProfile(t.TempDir())
+	s.SetDownloads(t.TempDir())
+	if text, isErr := s.Call(context.Background(), ToolOpen, nil); isErr || text != Opened || len(drivers) != 1 {
+		t.Fatalf("first open %s %v drivers=%d", text, isErr, len(drivers))
+	}
+	drivers[0].framesBroken = true
+	if text, isErr := s.Call(context.Background(), ToolOpen, nil); isErr || text != Opened || len(drivers) != 2 {
+		t.Fatalf("reopen %s %v drivers=%d", text, isErr, len(drivers))
+	}
+	if _, ok := s.Frame(context.Background()); !ok {
+		t.Fatal("no frame after reopen")
+	}
+}
+
 func TestAddrStaysOnLoopback(t *testing.T) {
 	t.Setenv("CASTBOT_DESKTOP_ADDR", "0.0.0.0:8091")
 	if Addr() != DefaultAddr {

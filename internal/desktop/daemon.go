@@ -136,6 +136,7 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
 		tick := time.NewTicker(400 * time.Millisecond)
 		defer tick.Stop()
+		misses := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -143,8 +144,16 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 			case <-tick.C:
 				buf, ok := d.session.Frame(ctx)
 				if !ok {
+					misses++
+					if misses >= 8 {
+						misses = 0
+						d.session.Close()
+						d.writeStatus(ws)
+						go d.openForView(ws)
+					}
 					continue
 				}
+				misses = 0
 				if err := ws.WriteBinary(buf); err != nil {
 					return
 				}
