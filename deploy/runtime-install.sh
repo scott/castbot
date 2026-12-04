@@ -16,8 +16,8 @@ apt-get install -y --no-install-recommends \
   build-essential='12.9' \
   xvfb='2:21.1.7-3+deb12u12' \
   openbox='3.6.1-10' \
-  chromium='156.0.8078.114-1~deb12u1' \
-  chromium-common='156.0.8078.114-1~deb12u1' \
+  chromium='156.0.8078.129-1~deb12u1' \
+  chromium-common='156.0.8078.129-1~deb12u1' \
   fonts-liberation='1:1.07.4-11'
 rm -rf /var/lib/apt/lists/*
 
