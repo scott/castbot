@@ -962,7 +962,14 @@ function readPaneWidth() {
 }
 
 function applyPaneWidth(px) {
-  document.documentElement.style.setProperty("--pane-w-user", px + "px");
+  var id = "castbot-pane-w";
+  var el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement("style");
+    el.id = id;
+    document.head.appendChild(el);
+  }
+  el.textContent = ":root { --pane-w-user: " + px + "px; }";
 }
 
 function bindPaneResizer() {
@@ -1038,10 +1045,15 @@ function bindPaneResizer() {
 }
 
 function readComputedPaneWidth() {
-  var v = getComputedStyle(document.documentElement).getPropertyValue("--pane-w-user");
-  var n = parseInt(v, 10);
-  if (n >= paneMin && n <= paneMax) {
-    return n;
+  var el = document.getElementById("castbot-pane-w");
+  if (el && el.textContent) {
+    var m = el.textContent.match(/(\d+)\s*px/);
+    if (m) {
+      var n = parseInt(m[1], 10);
+      if (n >= paneMin && n <= paneMax) {
+        return n;
+      }
+    }
   }
   return defaultPaneWidth();
 }

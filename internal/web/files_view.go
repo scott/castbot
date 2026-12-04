@@ -52,6 +52,7 @@ type fileTreeNode struct {
 	Name     string
 	Path     string
 	Archive  string
+	Paused   bool
 	Files    []fileRow
 	Children []fileTreeNode
 }
@@ -301,10 +302,10 @@ func buildFileTree(base string, rows []store.CachedFile, paused bool, loc *time.
 		}
 		cur.files = append(cur.files, workspaceRow(base, row, paused, loc, now))
 	}
-	return materializeTree(base, root)
+	return materializeTree(base, root, paused)
 }
 
-func materializeTree(base string, root *treeBuilder) ([]fileRow, []fileTreeNode) {
+func materializeTree(base string, root *treeBuilder, paused bool) ([]fileRow, []fileTreeNode) {
 	if root == nil {
 		return nil, nil
 	}
@@ -316,16 +317,17 @@ func materializeTree(base string, root *treeBuilder) ([]fileRow, []fileTreeNode)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		folders = append(folders, treeFromBuilder(base, root.children[name]))
+		folders = append(folders, treeFromBuilder(base, root.children[name], paused))
 	}
 	return root.files, folders
 }
 
-func treeFromBuilder(base string, b *treeBuilder) fileTreeNode {
+func treeFromBuilder(base string, b *treeBuilder, paused bool) fileTreeNode {
 	node := fileTreeNode{
 		Name:    b.name,
 		Path:    b.path,
 		Archive: archiveHref(base, b.path),
+		Paused:  paused,
 		Files:   b.files,
 	}
 	sort.Slice(node.Files, func(i, j int) bool { return node.Files[i].Name < node.Files[j].Name })
@@ -335,7 +337,7 @@ func treeFromBuilder(base string, b *treeBuilder) fileTreeNode {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		node.Children = append(node.Children, treeFromBuilder(base, b.children[name]))
+		node.Children = append(node.Children, treeFromBuilder(base, b.children[name], paused))
 	}
 	return node
 }
