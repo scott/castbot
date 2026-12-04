@@ -34,7 +34,7 @@ const (
 	shimCommand = "/usr/local/bin/castbot-mcp"
 )
 
-const skillBody = `Use this computer when the person asks you to open a site, read a page, or fill a form.
+const skillBody = `The screen is a desktop with Browser, Terminal, and Files. Use this computer when the person asks you to open a site, read a page, or fill a form.
 
 Call desktop_open first. If it says the machine is too small, tell the person a computer needs a medium machine or a larger one. Do not keep trying.
 
