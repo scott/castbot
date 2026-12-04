@@ -48,6 +48,7 @@ type chromeDriver struct {
 	browser       context.Context
 	booted        bool
 	display       string
+	cmd           *exec.Cmd
 	xvfb          *exec.Cmd
 	wm            *exec.Cmd
 }
@@ -84,6 +85,14 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Flag("window-size", fmt.Sprintf("%d,%d", Width, Height)),
 		chromedp.UserDataDir(opt.Profile),
 		chromedp.Env("DISPLAY="+display),
+		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
+			if cmd.SysProcAttr == nil {
+				cmd.SysProcAttr = &syscall.SysProcAttr{}
+			}
+			cmd.SysProcAttr.Setpgid = true
+			cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+			c.cmd = cmd
+		}),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	c.allocCancel = allocCancel
@@ -198,6 +207,9 @@ func (c *chromeDriver) Press(ctx context.Context, key string, down bool) error {
 }
 
 func (c *chromeDriver) Close() {
+	if c.cmd != nil && c.cmd.Process != nil {
+		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if c.browserCancel != nil {
 		c.browserCancel()
 		c.browserCancel = nil
@@ -208,6 +220,7 @@ func (c *chromeDriver) Close() {
 	}
 	killGroup(c.wm)
 	killGroup(c.xvfb)
+	c.cmd = nil
 	c.wm = nil
 	c.xvfb = nil
 }
