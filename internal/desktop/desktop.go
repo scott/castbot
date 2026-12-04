@@ -31,6 +31,7 @@ const (
 	ToolHandback = "desktop_handback"
 
 	TooSmall     = "This machine is too small for a computer. A computer needs a medium machine, 2 vCPU and 4 GiB, or a larger one."
+	Opening      = "Opening the computer."
 	NotOpen      = "The computer is not open."
 	NotInstalled = "The computer browser is not installed."
 	PersonHas    = "The person has the computer."

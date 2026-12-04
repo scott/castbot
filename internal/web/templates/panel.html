@@ -90,7 +90,7 @@
 <div class="pbody">
 {{if or (eq .Machine.State "running") (eq .Machine.State "paused")}}
 <div class="desk" id="desktop-screen" data-live="/agents/{{.Agent.ID}}/desktop/live">
-<canvas width="1280" height="800" aria-label="Computer"></canvas>
+<div class="stage"><canvas width="1280" height="800" aria-label="Computer"></canvas><p class="wait" id="desk-wait">Opening the computer.</p></div>
 <div class="acts">
 <form method="post" action="/agents/{{.Agent.ID}}/desktop/control" hx-post="/agents/{{.Agent.ID}}/desktop/control" hx-target="#desk-note" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="take"><button class="btn sm pri" type="submit">Take control</button></form>
 <form method="post" action="/agents/{{.Agent.ID}}/desktop/control" hx-post="/agents/{{.Agent.ID}}/desktop/control" hx-target="#desk-note" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="release"><button class="btn sm" type="submit">Give back</button></form>

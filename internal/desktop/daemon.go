@@ -128,6 +128,9 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 	}()
 	d.writeStatus(ws)
+	if os.Getenv("CASTBOT_DESKTOP_ON_VIEW") == "1" {
+		go d.openForView(ws)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -182,9 +185,24 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
+func (d *Daemon) openForView(ws *wsConn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	_, _ = d.session.Call(ctx, ToolOpen, nil)
+	d.writeStatus(ws)
+}
+
 func (d *Daemon) writeStatus(ws *wsConn) {
 	open, held := d.session.Status()
-	raw, err := json.Marshal(map[string]any{"t": "status", "open": open, "held": held})
+	msg := map[string]any{"t": "status", "open": open, "held": held}
+	if !open {
+		note := d.session.Why()
+		if note == "" {
+			note = Opening
+		}
+		msg["note"] = note
+	}
+	raw, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}

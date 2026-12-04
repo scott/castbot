@@ -1593,7 +1593,10 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 .hosted-page pre { overflow-x: auto; max-width: 100%; }
 
 .desk { min-width: 0; display: grid; gap: 8px; }
+.desk .stage { position: relative; min-width: 0; }
 .desk canvas { width: 100%; max-width: 100%; height: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+.desk .wait { position: absolute; left: 16px; right: 16px; top: 16px; margin: 0; }
+.desk.live .wait { display: none; }
 .desk .acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .desk .acts form { margin: 0; }
 .desk .note { margin: 0; overflow-wrap: anywhere; }

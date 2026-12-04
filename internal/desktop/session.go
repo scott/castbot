@@ -50,6 +50,7 @@ type Session struct {
 	downloads string
 	opened    bool
 	held      bool
+	why       string
 }
 
 // NewSession reads the machine size from MemTotal and starts no browser.
@@ -271,36 +272,55 @@ func (s *Session) Close() {
 	s.held = false
 }
 
+// Why is the sentence shown while the screen has no picture yet.
+func (s *Session) Why() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened {
+		return ""
+	}
+	return s.why
+}
+
 func (s *Session) open(ctx context.Context) (string, bool) {
-	if s.held {
-		return PersonHas, true
+	if s.opened {
+		if s.held {
+			return PersonHas, true
+		}
+		return Opened, false
 	}
 	if s.mem == nil || s.mem() < MinMemoryMiB {
+		s.why = TooSmall
 		return TooSmall, true
-	}
-	if s.opened {
-		return Opened, false
 	}
 	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir()}
 	if err := os.MkdirAll(opt.Profile, 0o700); err != nil {
+		s.why = CouldNot
 		return CouldNot, true
 	}
 	if err := os.MkdirAll(opt.Downloads, 0o770); err != nil {
+		s.why = CouldNot
 		return CouldNot, true
 	}
 	if s.driver == nil {
 		d, err := launchChrome(ctx, opt)
 		if err != nil {
-			return speak(err)
+			text, isErr := speak(err)
+			s.why = text
+			return text, isErr
 		}
 		s.driver = d
 		s.opened = true
+		s.why = ""
 		return Opened, false
 	}
 	if err := s.driver.Open(ctx, opt); err != nil {
-		return speak(err)
+		text, isErr := speak(err)
+		s.why = text
+		return text, isErr
 	}
 	s.opened = true
+	s.why = ""
 	return Opened, false
 }
 

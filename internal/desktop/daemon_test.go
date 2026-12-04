@@ -176,3 +176,77 @@ func TestHeldRouteLocksWithoutReplacingTheViewer(t *testing.T) {
 		t.Fatalf("click %s %v", out.Text, out.Error)
 	}
 }
+
+func TestLiveViewOpensTheComputer(t *testing.T) {
+	t.Setenv("CASTBOT_DESKTOP_ON_VIEW", "1")
+	fake := &fakeDriver{}
+	s := NewSession()
+	s.UseDriver(fake)
+	s.SetMemory(func() int { return 4096 })
+	s.SetProfile(t.TempDir())
+	s.SetDownloads(t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = Serve(ctx, ln, s) }()
+	ws, err := dialWS(context.Background(), ln.Addr().String(), "/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	var sawFrame bool
+	for time.Now().Before(deadline) && !sawFrame {
+		_ = ws.c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		op, payload, err := ws.Read()
+		if err != nil {
+			continue
+		}
+		if op == 2 && len(payload) > 0 {
+			sawFrame = true
+		}
+	}
+	if !sawFrame || !s.Opened() || fake.opens != 1 {
+		t.Fatalf("frame %v open %v opens %d", sawFrame, s.Opened(), fake.opens)
+	}
+}
+
+func TestLiveViewRefusesASmallMachine(t *testing.T) {
+	t.Setenv("CASTBOT_DESKTOP_ON_VIEW", "1")
+	fake := &fakeDriver{}
+	s := NewSession()
+	s.UseDriver(fake)
+	s.SetMemory(func() int { return 2048 })
+	s.SetProfile(t.TempDir())
+	s.SetDownloads(t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = Serve(ctx, ln, s) }()
+	ws, err := dialWS(context.Background(), ln.Addr().String(), "/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	var saw bool
+	for time.Now().Before(deadline) && !saw {
+		_ = ws.c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		op, payload, err := ws.Read()
+		if err != nil {
+			continue
+		}
+		if op == 1 && bytes.Contains(payload, []byte(TooSmall)) {
+			saw = true
+		}
+	}
+	if !saw || s.Opened() || fake.opens != 0 {
+		t.Fatalf("refusal %v open %v opens %d", saw, s.Opened(), fake.opens)
+	}
+}

@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/scott/castbot/internal/desksock"
@@ -39,6 +42,10 @@ func (s *Supervisor) desktopLive(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := w.(http.Hijacker); !ok {
 		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	if err := ensureDesktop(r.Context()); err != nil {
+		http.Error(w, "The computer is not open.", http.StatusServiceUnavailable)
 		return
 	}
 	guest, err := desksock.Dial(r.Context(), "http://"+desktopAddr()+"/live", nil)
@@ -88,4 +95,46 @@ func (s *Supervisor) desktopHeld(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
+// ensureDesktop starts the loopback session when the owner opens the screen.
+// The browser itself starts on that socket. Nothing starts at boot.
+func ensureDesktop(ctx context.Context) error {
+	if desktopUp(ctx) {
+		return nil
+	}
+	cmd := exec.Command("/usr/local/bin/castbot-desktop")
+	cmd.Env = append(os.Environ(), "CASTBOT_DESKTOP_ON_VIEW=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if desktopUp(ctx) {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return errors.New("down")
+}
+
+func desktopUp(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+desktopAddr()+"/health", nil)
+	if err != nil {
+		return false
+	}
+	res, err := desktopClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64))
+	return res.StatusCode == http.StatusOK
 }
