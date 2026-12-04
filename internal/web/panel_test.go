@@ -57,7 +57,7 @@ func TestAgentPageHasNoTopTabs(t *testing.T) {
 	if strings.Contains(body, `class="tabs"`) {
 		t.Fatal("opening the panel brought the top tabs back")
 	}
-	for _, tab := range []string{">Agent<", ">Machine<", ">Secrets<", ">Approvals<", ">Routines<", ">Files<"} {
+	for _, tab := range []string{">Agent<", ">Machine<", ">Secrets<", ">Approvals<", ">Routines<", ">Files<", ">Computer<"} {
 		if !strings.Contains(body, tab) {
 			t.Fatalf("panel missing tab %s", tab)
 		}

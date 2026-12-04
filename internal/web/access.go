@@ -1,6 +1,9 @@
 package web
 
 import (
+	"bufio"
+	"errors"
+	"net"
 	"net/http"
 	"path"
 	"strings"
@@ -75,4 +78,16 @@ func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack")
+	}
+	if !w.wrote {
+		w.status = http.StatusSwitchingProtocols
+		w.wrote = true
+	}
+	return hj.Hijack()
 }

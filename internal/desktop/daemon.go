@@ -25,6 +25,7 @@ type Daemon struct {
 type liveHub struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	ws     *wsConn
 }
 
 func (h *liveHub) claim(parent context.Context) context.Context {
@@ -44,6 +45,7 @@ func Serve(ctx context.Context, ln net.Listener, s *Session) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", d.health)
 	mux.HandleFunc("POST /call", d.call)
+	mux.HandleFunc("POST /held", d.held)
 	mux.HandleFunc("GET /live", d.live)
 	srv := &http.Server{
 		Handler:           mux,
@@ -84,13 +86,43 @@ func (d *Daemon) call(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"text": text, "error": isErr})
 }
 
+func (d *Daemon) held(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var body struct {
+		Held bool `json:"held"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256)).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	d.session.SetHeld(body.Held)
+	d.hub.mu.Lock()
+	ws := d.hub.ws
+	d.hub.mu.Unlock()
+	if ws != nil {
+		d.writeStatus(ws)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
 func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 	ws, err := acceptWS(w, r)
 	if err != nil {
 		return
 	}
 	ctx := d.hub.claim(r.Context())
-	defer ws.Close()
+	d.hub.mu.Lock()
+	d.hub.ws = ws
+	d.hub.mu.Unlock()
+	defer func() {
+		d.hub.mu.Lock()
+		if d.hub.ws == ws {
+			d.hub.ws = nil
+		}
+		d.hub.mu.Unlock()
+		ws.Close()
+	}()
 	go func() {
 		<-ctx.Done()
 		_ = ws.Close()

@@ -29,7 +29,7 @@ type toastView struct {
 
 func requestedPanel(r *http.Request) string {
 	switch r.URL.Query().Get("panel") {
-	case "agent", "machine", "secrets", "approvals", "routines", "files":
+	case "agent", "machine", "secrets", "approvals", "routines", "files", "computer":
 		return r.URL.Query().Get("panel")
 	}
 	if r.URL.Query().Get("pane") == "1" {
@@ -91,6 +91,8 @@ func panelTemplate(p page) string {
 		return "secretPanel"
 	case "machine":
 		return "machinePane"
+	case "computer":
+		return "computerPane"
 	case "approvals":
 		return "approvalsPane"
 	default:
@@ -174,6 +176,10 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 	if panel != "" {
 		p.Panel = panel
 		p.Pane = true
+		switch r.URL.Query().Get("desk") {
+		case "yours", "back", "closed":
+			p.Desk = r.URL.Query().Get("desk")
+		}
 		if !strings.HasSuffix(r.URL.Path, "/machine/card") {
 			p.Page = "chat"
 			p.Tab = "chat"
@@ -308,6 +314,7 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	rows = append(rows, glanceRow{Title: routineTitle, Sub: routineSub, Href: base + "?panel=routines"})
 	fileTitle, fileSub := s.fileGlance(r, user, agent, loc)
 	rows = append(rows, glanceRow{Title: fileTitle, Sub: fileSub, Href: base + "?panel=files"})
+	rows = append(rows, glanceRow{Title: "Computer", Sub: "Open the screen", Href: base + "?panel=computer"})
 	p.Glance = rows
 }
 

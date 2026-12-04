@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -137,6 +138,11 @@ type AgentHost interface {
 	// Logs reads the guest log tail. A request to a paused guest wakes it,
 	// so callers must skip Logs unless the saved state is already running.
 	Logs(ctx context.Context, endpoint, agentToken string) (string, error)
+	// DialDesktop opens the guest computer socket. The caller splices frames.
+	// The returned conn is already past the websocket handshake.
+	DialDesktop(ctx context.Context, endpoint, agentToken string) (net.Conn, error)
+	// HoldDesktop sets or clears the person's lock. It does not open a second socket.
+	HoldDesktop(ctx context.Context, endpoint, agentToken string, held bool) error
 }
 
 // WorkspaceFile is one guest workspace path and its size. It has no contents.

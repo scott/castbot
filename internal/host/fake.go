@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"strings"
 	"sync"
 
@@ -74,6 +75,12 @@ type Fake struct {
 	Disks map[string]*GuestDisk
 	// LogTail is the text Logs returns. Logs does not resume a paused machine.
 	LogTail string
+	// DesktopDial opens the computer socket in tests. Nil returns ErrGuest.
+	DesktopDial func(ctx context.Context, endpoint, token string) (net.Conn, error)
+	// DesktopHeld is the last lock HoldDesktop recorded.
+	DesktopHeld bool
+	// HoldErr is returned from HoldDesktop after the call is recorded.
+	HoldErr error
 	// createdEndpoint is the address of the latest Create.
 	createdEndpoint string
 	healthCalls     map[string]int
@@ -551,6 +558,27 @@ func (f *Fake) ImportMemory(_ context.Context, endpoint, _ string, body io.Reade
 	d := f.diskLocked(endpoint)
 	d.Memory = raw
 	return nil
+}
+
+// DialDesktop returns the test socket. It does not call the machine API.
+func (f *Fake) DialDesktop(ctx context.Context, endpoint, token string) (net.Conn, error) {
+	f.mu.Lock()
+	f.Calls = append(f.Calls, "dial-desktop")
+	fn := f.DesktopDial
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, ErrGuest
+	}
+	return fn(ctx, endpoint, token)
+}
+
+// HoldDesktop records the person's lock. It does not open a socket.
+func (f *Fake) HoldDesktop(_ context.Context, _, _ string, held bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, "hold-desktop")
+	f.DesktopHeld = held
+	return f.HoldErr
 }
 
 // Logs returns the seeded tail.

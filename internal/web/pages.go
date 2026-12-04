@@ -83,6 +83,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.store.GetAgent(r.Context(), user.ID, id); errors.Is(err, store.ErrNotFound) {
+		if requestedPanel(r) == "computer" {
+			s.missing(w, err)
+			return
+		}
 		s.paintSharedChat(w, r, user)
 		return
 	} else if err != nil {
@@ -929,6 +933,9 @@ func presentMessages(msgs []store.Message, agent agentView, now time.Time, loc *
 		}
 		if m.Origin == "greet" {
 			v.Pre = true
+		}
+		if desktopCard(m.Origin, body) {
+			v.Desktop = true
 		}
 		// A relay row holds the prompt for the chief's next turn. The
 		// specialist's words stay on the agent thread the owner can open.

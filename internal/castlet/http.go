@@ -58,6 +58,10 @@ func (s *Supervisor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveJournal(w, r)
 	case r.URL.Path == "/castlet/cli-tokens" && r.Method == http.MethodPost:
 		s.serveCLITokens(w, r)
+	case r.URL.Path == "/castlet/desktop" && r.Method == http.MethodGet:
+		s.desktopLive(w, r)
+	case r.URL.Path == "/castlet/desktop/held" && r.Method == http.MethodPost:
+		s.desktopHeld(w, r)
 	case r.URL.Path == "/.well-known/agent.json" && r.Method == http.MethodGet:
 		s.proxy(w, r)
 	case (r.URL.Path == "/" || r.URL.Path == "") && r.Method == http.MethodPost:
