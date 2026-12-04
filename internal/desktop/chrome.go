@@ -85,12 +85,14 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Flag("window-size", fmt.Sprintf("%d,%d", Width, Height)),
 		chromedp.UserDataDir(opt.Profile),
 		chromedp.Env("DISPLAY="+display),
+		chromedp.WSURLReadTimeout(45*time.Second),
 		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
 			if cmd.SysProcAttr == nil {
 				cmd.SysProcAttr = &syscall.SysProcAttr{}
 			}
+			// A death signal is delivered when the creating thread exits,
+			// which can happen while this process is still running.
 			cmd.SysProcAttr.Setpgid = true
-			cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 			c.cmd = cmd
 		}),
 	)
@@ -104,7 +106,7 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Navigate("about:blank"),
 		browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(opt.Downloads).WithEventsEnabled(true),
 	); err != nil {
-		return errNotInstalled
+		return err
 	}
 	return nil
 }
