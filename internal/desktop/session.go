@@ -265,8 +265,14 @@ func (s *Session) Status() (open, held bool) {
 func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeDriverLocked()
+}
+
+// closeDriverLocked drops a running session. The mutex is already held.
+func (s *Session) closeDriverLocked() {
 	if s.driver != nil {
 		s.driver.Close()
+		s.driver = nil
 	}
 	s.opened = false
 	s.held = false
@@ -287,7 +293,10 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		if s.held {
 			return PersonHas, true
 		}
-		return Opened, false
+		if s.captureOK(ctx) {
+			return Opened, false
+		}
+		s.closeDriverLocked()
 	}
 	if s.mem == nil || s.mem() < MinMemoryMiB {
 		s.why = TooSmall
@@ -303,7 +312,7 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		return CouldNot, true
 	}
 	if s.driver == nil {
-		d, err := launchChrome(ctx, opt)
+		d, err := launchDriver(ctx, opt)
 		if err != nil {
 			text, isErr := speak(err)
 			s.why = text
@@ -322,6 +331,18 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 	s.opened = true
 	s.why = ""
 	return Opened, false
+}
+
+// captureOK is one successful screen frame. It is called while s.mu is held.
+func (s *Session) captureOK(ctx context.Context) bool {
+	if s.driver == nil {
+		return false
+	}
+	d := s.driver
+	s.mu.Unlock()
+	buf, err := d.Frame(ctx)
+	s.mu.Lock()
+	return err == nil && len(buf) > 0
 }
 
 func (s *Session) profileDir() string {
