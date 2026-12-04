@@ -359,9 +359,13 @@ func TestMembersInvitesAndGroupChat(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "1 of 4") || strings.Contains(body, "2 of 4") || !strings.Contains(body, "Owner of Personal workspace") {
 		t.Fatalf("owner machines after member vm %d bytes", len(body))
 	}
-	code, _, _ = h.do(http.MethodGet, "/agents/"+notebook.ID, "", ip, nil)
-	if code != http.StatusNotFound {
+	code, body, _ = h.do(http.MethodGet, "/agents/"+notebook.ID, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, "?panel=machine") || strings.Contains(body, "?panel=share") {
 		t.Fatalf("owner notebook %d", code)
+	}
+	code, pane, _ := h.do(http.MethodGet, "/agents/"+notebook.ID+"?panel=agent", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(pane, `class="ptabs"`) || !strings.Contains(pane, "Created by Pip Lane.") || strings.Contains(pane, "share-pane") {
+		t.Fatalf("owner notebook panel %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/groups/"+groupID, "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(body, mention) || strings.Contains(body, "owner private note 13") || strings.Contains(body, "Notebook") {

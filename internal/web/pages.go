@@ -342,6 +342,12 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	}
 	s.fillPageCards(r.Context(), user.WorkspaceID, p.Messages)
 	s.armChatResume(&p, agent.ID, machine)
+	if su := from(r).User; su != nil && su.ID != "" && su.ID != user.ID {
+		p.StewardOf = strings.TrimSpace(user.DisplayName)
+		if p.StewardOf == "" {
+			p.StewardOf = "A member"
+		}
+	}
 	if status == 0 {
 		status = http.StatusOK
 	}
@@ -396,6 +402,10 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := strings.TrimSpace(r.FormValue("body"))
+	author := user.ID
+	if su := from(r).User; su != nil && su.ID != "" {
+		author = su.ID
+	}
 	extra, announced := s.pendingPathText(r, user.ID, agent.ID, agent.Name)
 	if extra != "" {
 		if body != "" {
@@ -409,7 +419,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.holdingForGreet(r.Context(), user.ID, agent.ID) {
-		msg, err := s.store.CreateOriginMessage(r.Context(), user.ID, thread.ID, "user", user.ID, body, "waiting")
+		msg, err := s.store.CreateOriginMessage(r.Context(), user.ID, thread.ID, "user", author, body, "waiting")
 		if s.bad(w, err) {
 			return
 		}
@@ -433,7 +443,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/agents/"+url.PathEscape(agent.ID), http.StatusSeeOther)
 		return
 	}
-	msg, err := s.store.CreateMessage(r.Context(), user.ID, thread.ID, "user", user.ID, body)
+	msg, err := s.store.CreateMessage(r.Context(), user.ID, thread.ID, "user", author, body)
 	if s.bad(w, err) {
 		return
 	}
@@ -703,6 +713,11 @@ func (s *Server) createSection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) shell(r *http.Request, user store.User) (page, error) {
+	// Steward handlers pass the member who owns the bot. The sidebar stays
+	// the signed-in person's.
+	if su := from(r).User; su != nil && su.ID != "" && su.ID != user.ID {
+		user = *su
+	}
 	p, err := s.fillSidebar(r.Context(), user, from(r).CSRF)
 	if err != nil {
 		return page{}, err

@@ -384,6 +384,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/account", s.saveName)
 	mux.HandleFunc("POST /settings/invites", s.createInvite)
 	mux.HandleFunc("POST /settings/invites/{id}/revoke", s.revokeInvite)
+	mux.HandleFunc("GET /settings/people/{id}", s.personShow)
+	mux.HandleFunc("POST /settings/people/{id}/role", s.personRole)
+	mux.HandleFunc("POST /settings/people/{id}/access", s.personAccess)
+	mux.HandleFunc("POST /settings/people/{id}/reinvite", s.personReinvite)
+	mux.HandleFunc("POST /settings/people/{id}/remove", s.personRemove)
 	mux.HandleFunc("GET /invite/{token}", s.inviteGet)
 	mux.HandleFunc("POST /invite/{token}", s.invitePost)
 	mux.HandleFunc("GET /groups/new", s.groupNew)
@@ -668,7 +673,16 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (store.User
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return store.User{}, store.Session{}, false
 	}
-	return *st.User, *st.Session, true
+	user := *st.User
+	// An owner opening a member's bot uses that member's rows, so the full
+	// panel can read the machine, secrets, and chat. The session user stays
+	// on the request for the sidebar.
+	if id := r.PathValue("id"); id != "" && strings.Contains(r.URL.Path, "/agents/") && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if acct, _, err := s.store.StewardAccount(r.Context(), user.ID, id); err == nil && acct.ID != user.ID {
+			user = acct
+		}
+	}
+	return user, *st.Session, true
 }
 
 func sameOrigin(r *http.Request) bool {

@@ -121,7 +121,8 @@ func inviteForm(r *http.Request, owner store.User, row store.Invite) page {
 	p := page{
 		Title: "Join " + owner.WorkspaceName, Email: row.Email,
 		Text: owner.DisplayName, StubTitle: owner.WorkspaceName, StubBody: row.DisplayName,
-		PathToken: r.PathValue("token"),
+		PathToken:   r.PathValue("token"),
+		ResetInvite: row.Kind == "reset",
 	}
 	// A signed-in person keeps their theme. A logged-out invitee uses the sign-in default.
 	if user := from(r).User; user != nil {

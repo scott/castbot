@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 41
+const SchemaVersion = 42
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -569,6 +569,10 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 41 lets the owner share one bot and its primary chat.
 	// Empty tables leave every existing bot private.
 	if err := s.migrateV41(); err != nil {
+		return err
+	}
+	// Version 42 marks an invite as a new account or a sign-in reset.
+	if err := s.migrateV42(); err != nil {
 		return err
 	}
 	return nil

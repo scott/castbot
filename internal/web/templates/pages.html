@@ -148,7 +148,7 @@
 <div id="search-pop"{{if not .SearchQuery}} hidden{{end}}>{{template "searchResults" .}}</div>
 {{if and .Update.Banner (eq .Page "home")}}<div class="banner ok sb-up" role="status"><span class="grow">Castbot {{.Update.Offer}} is ready. <a class="link" href="/settings#update">Settings</a></span></div>{{end}}
 {{template "sidebarSections" .}}
-<div class="sb-foot"><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me">{{.Initials}}</span><span class="grow"><span class="nm">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
+<div class="sb-foot"><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections" "person"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me">{{.Initials}}</span><span class="grow"><span class="nm">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
 </aside>
 {{end}}
 
@@ -313,9 +313,9 @@
 </section>
 {{end}}
 <section class="card" id="people" aria-labelledby="s-people"><div class="card-h"><h3 id="s-people">People</h3><span class="side">{{.User.WorkspaceName}}</span></div>
-<p class="fineprint">People here can be added to a group chat, or to one bot and its chat. Secrets and machines stay with the person who created them.</p>
+<p class="fineprint">An owner can change a person's role, choose which bots they can open, send a new sign-in link, or remove a member. Removed members lose access, and their bots move to the owner who removes them.</p>
 {{if .InviteLink}}<div class="field"><span class="lab">Invite link</span><div class="inp"><input readonly value="{{.InviteLink}}" aria-label="Invite link"></div></div>{{end}}
-{{range .Members}}<div class="set-row"><div class="grow"><div class="k">{{.Name}}{{if .You}} (you){{end}}</div><div class="v">{{.Email}}</div></div><span class="chip">{{.Role}}</span></div>{{end}}
+{{range .Members}}<div class="set-row"><div class="grow"><div class="k">{{if and $.CanInvite (not .You)}}<a class="link" href="/settings/people/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .You}} (you){{end}}</div><div class="v">{{.Email}}</div></div><span class="chip">{{.Role}}</span></div>{{end}}
 {{range .Invites}}<div class="set-row"><div class="grow"><div class="k">{{.Name}}</div><div class="v">{{.Email}}</div><span class="t2">Invite pending. {{.When}}.</span></div><form method="post" action="/settings/invites/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Revoke</button></form></div>{{end}}
 {{if .CanInvite}}<form method="post" action="/settings/invites"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="two"><div class="field"><span class="lab">Name</span><div class="inp"><input name="name" maxlength="80" aria-label="Invite name" required></div></div><div class="field"><span class="lab">Email</span><div class="inp"><input type="email" name="email" value="{{.InviteEmail}}" maxlength="254" aria-label="Invite email" required></div></div></div><button class="btn sm pri" type="submit">Create invite</button></form>{{else}}<p class="fineprint">The owner invites people to this workspace.</p>{{end}}
 </section>
@@ -342,6 +342,40 @@
 <div class="set-row"><div class="grow"><div class="v">This browser</div><span class="t2">{{.Sessions.CurrentLine}}</span></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit">Sign out</button></form></div>
 <div class="set-row"><div class="grow"><div class="v">Everywhere else</div><span class="t2">{{.Sessions.OtherLine}}</span></div><a class="btn" href="/settings/sessions">Sign out other sessions</a></div>
 </section>
+</div>
+{{end}}
+
+{{define "personMain"}}
+<header class="ph-top ph-only"><a class="ibtn" href="/settings#people" aria-label="Back">{{template "backsvg" .}}</a><span class="t">{{.Person.Name}}</span></header>
+<div class="page-h"><div><h1 class="dt-only">{{.Person.Name}}</h1><p class="sub"><a class="link" href="/settings#people">People</a></p></div></div>
+<div class="page-b">
+{{if .Notice}}<div class="banner ok" role="status"><span class="grow">{{.Notice}}</span></div>{{end}}
+{{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
+{{if .InviteLink}}<div class="field"><span class="lab">Sign-in link</span><div class="inp"><input readonly value="{{.InviteLink}}" aria-label="Sign-in link"></div></div><p class="fineprint">Copy this link now. It is shown once and expires in 7 days. The old password and authenticator stop working when they use it.</p>{{end}}
+{{if .Person.Confirm}}
+<section class="card"><div class="card-h"><h3>Remove {{.Person.Name}}</h3></div>
+<p>{{.Person.Name}} loses access to this workspace.{{if .Person.Own}} Their bots move to a section named {{.Person.Section}}.{{else}} They have no bots to move.{{end}}</p>
+<form method="post" action="/settings/people/{{.Person.ID}}/remove"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="confirm" value="yes"><div class="acts"><button class="btn danger" type="submit">Remove {{.Person.Name}}</button> <a class="btn" href="/settings/people/{{.Person.ID}}">Cancel</a></div></form>
+</section>
+{{else}}
+<section class="card"><div class="card-h"><h3>Account</h3></div>
+<div class="set-row"><div class="grow"><div class="k">Email</div><div class="v">{{.Person.Email}}</div></div><span class="chip">{{.Person.Role}}</span></div>
+<form method="post" action="/settings/people/{{.Person.ID}}/role"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><span class="lab">Role</span><div class="selwrap"><select class="sel" name="role" aria-label="Role"><option value="member"{{if eq .Person.RoleValue "member"}} selected{{end}}>Member</option><option value="owner"{{if eq .Person.RoleValue "owner"}} selected{{end}}>Owner</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div><button class="btn sm pri" type="submit">Save role</button></form>
+</section>
+<section class="card"><div class="card-h"><h3>Bots they can open</h3></div>
+<p class="fineprint">Checked bots are shared with {{.Person.Name}}. Bots they created stay with them.</p>
+{{if .Person.Access}}<form method="post" action="/settings/people/{{.Person.ID}}/access"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="access" value="1"><div class="glist">{{range .Person.Access}}<label class="check gpick"><input class="vh" type="checkbox" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">{{.Name}}</span>{{if .Title}}<span class="t2">{{.Title}}</span>{{end}}</span></label>{{end}}</div><button class="btn sm pri" type="submit">Save access</button></form>{{else}}<p class="fineprint">There are no other bots to share.</p>{{end}}
+</section>
+<section class="card"><div class="card-h"><h3>Bots they created</h3></div>
+{{if .Person.Own}}<div class="glist">{{range .Person.Own}}<a class="grow-row" href="/agents/{{.ID}}?panel=agent"><span class="grow"><span class="t1">{{.Name}}</span>{{if .Title}}<span class="t2">{{.Title}}</span>{{end}}</span></a>{{end}}</div>{{else}}<p class="fineprint">No bots yet.</p>{{end}}
+</section>
+<section class="card"><div class="card-h"><h3>Sign-in link</h3></div>
+<p class="fineprint">Send a new link when they lose a password or authenticator.</p>
+{{if .Person.PendingID}}<p class="fineprint">A sign-in link is already waiting. It expires in 7 days.</p><form method="post" action="/settings/invites/{{.Person.PendingID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Revoke link</button></form>{{end}}
+<form method="post" action="/settings/people/{{.Person.ID}}/reinvite"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit">Send a new sign-in link</button></form>
+</section>
+<section class="card"><a class="btn danger-ghost" href="/settings/people/{{.Person.ID}}?remove=1">Remove {{.Person.Name}}</a></section>
+{{end}}
 </div>
 {{end}}
 
@@ -566,6 +600,7 @@
 {{else if eq .Page "home"}}{{if or .Notice .Empty}}<div class="page-b">{{if .Notice}}<div class="banner ok" role="status"><span class="grow">{{.Notice}}</span></div>{{end}}{{if .Empty}}<p class="muted">No bots here yet. A bot shared with you shows up in this list, with its chat. You can also create your own.</p>{{end}}</div>{{end}}
 {{else if eq .Page "chat" "machine" "agent-routines" "agent-files"}}{{template "chatMain" .}}
 {{else if eq .Page "settings"}}{{template "settingsMain" .}}
+{{else if eq .Page "person"}}{{template "personMain" .}}
 {{else if eq .Page "group"}}{{template "groupMain" .}}
 {{else if eq .Page "group-new"}}{{template "groupNew" .}}
 {{else if eq .Page "secrets"}}{{template "vaultMain" .}}
