@@ -40,7 +40,7 @@ func TestStaticVersionedCacheAndETag(t *testing.T) {
 	ip := "203.0.113.44:9"
 	h.login("static-cache@example.com", "correct-horse-1", secret, ip, false)
 	_, appPage, _ := h.do(http.MethodGet, "/?list=1", "", ip, nil)
-	for _, name := range []string{"sse.js", "stream.js", "secrets.js", "files.js", "create.js", "htmx.min.js"} {
+	for _, name := range []string{"sse.js", "stream.js", "secrets.js", "files.js", "desktop.js", "create.js", "htmx.min.js"} {
 		url := staticHref(name)
 		if !strings.Contains(appPage, url) {
 			t.Fatalf("app shell missing %s", url)

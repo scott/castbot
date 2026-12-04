@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 const (
 	// DefaultIdle is the auto-pause idle time when an agent has none saved.
 	DefaultIdle = 5 * time.Minute
-	// DefaultCPU and DefaultMemoryMiB are the only size this slice provisions.
+	// DefaultCPU and DefaultMemoryMiB are the small machine. Medium is
+	// 2 vCPU and 4 GiB. Large is 8 vCPU and 16 GiB. A computer needs medium
+	// or large. A MicroVM cannot change size in place.
 	DefaultCPU       = 1
 	DefaultMemoryMiB = 2048
 	// DefaultDisk is the disk on that size. An archive copy stops there.
@@ -135,6 +138,11 @@ type AgentHost interface {
 	// Logs reads the guest log tail. A request to a paused guest wakes it,
 	// so callers must skip Logs unless the saved state is already running.
 	Logs(ctx context.Context, endpoint, agentToken string) (string, error)
+	// DialDesktop opens the guest computer socket. The caller splices frames.
+	// The returned conn is already past the websocket handshake.
+	DialDesktop(ctx context.Context, endpoint, agentToken string) (net.Conn, error)
+	// HoldDesktop sets or clears the person's lock. It does not open a second socket.
+	HoldDesktop(ctx context.Context, endpoint, agentToken string, held bool) error
 }
 
 // WorkspaceFile is one guest workspace path and its size. It has no contents.

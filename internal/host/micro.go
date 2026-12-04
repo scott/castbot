@@ -1202,8 +1202,8 @@ func validateSpec(spec CreateSpec) error {
 	if spec.Region == "" {
 		return errors.New("machine region is empty")
 	}
-	if spec.CPU != DefaultCPU || spec.MemoryMiB != DefaultMemoryMiB {
-		return errors.New("machine size must be 1:2048")
+	if !AllowedSize(spec.CPU, spec.MemoryMiB) {
+		return errors.New("machine size must be 1:2048, 2:4096, or 8:16384")
 	}
 	if spec.HTTPPort != DefaultHTTPPort {
 		return errors.New("machine http port must be 8080")

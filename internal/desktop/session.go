@@ -1,0 +1,388 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+const typeCap = 4000
+
+var refPattern = regexp.MustCompile(`^e[1-9][0-9]{0,2}$`)
+
+// OpenOpt is the browser profile and the download directory.
+// The profile lives under /app/.local so a replace keeps cookies.
+// Downloads land in the workspace the Files panel already lists.
+type OpenOpt struct {
+	Profile   string
+	Downloads string
+}
+
+// Driver is one browser. The chrome driver is used when none is set.
+// A driver must not log page text, frames, or keystrokes.
+type Driver interface {
+	Open(ctx context.Context, opt OpenOpt) error
+	Goto(ctx context.Context, rawURL string) error
+	Snapshot(ctx context.Context) (string, error)
+	Click(ctx context.Context, ref string) error
+	Type(ctx context.Context, ref, text string) error
+	Key(ctx context.Context, key string) error
+	Scroll(ctx context.Context, dy int) error
+	Frame(ctx context.Context) ([]byte, error)
+	Pointer(ctx context.Context, kind string, x, y int) error
+	Press(ctx context.Context, key string, down bool) error
+	Close()
+}
+
+// Session is the computer for one agent. Tool calls and the owner's
+// pointer share one lock, so a tool cannot click while the person holds it.
+type Session struct {
+	mu        sync.Mutex
+	driver    Driver
+	mem       func() int
+	profile   string
+	downloads string
+	opened    bool
+	held      bool
+}
+
+// NewSession reads the machine size from MemTotal and starts no browser.
+func NewSession() *Session {
+	return &Session{mem: MemoryMiB}
+}
+
+// UseDriver installs a browser. Tests use it so a call does not launch Chromium.
+func (s *Session) UseDriver(d Driver) {
+	s.mu.Lock()
+	s.driver = d
+	s.mu.Unlock()
+}
+
+// SetMemory replaces the size check. Tests pass 2048 to prove the refusal.
+func (s *Session) SetMemory(fn func() int) {
+	s.mu.Lock()
+	if fn == nil {
+		fn = func() int { return 0 }
+	}
+	s.mem = fn
+	s.mu.Unlock()
+}
+
+// SetProfile and SetDownloads override the on-disk paths before open.
+func (s *Session) SetProfile(dir string) {
+	s.mu.Lock()
+	s.profile = dir
+	s.mu.Unlock()
+}
+
+func (s *Session) SetDownloads(dir string) {
+	s.mu.Lock()
+	s.downloads = dir
+	s.mu.Unlock()
+}
+
+// Held reports whether the person has the pointer.
+func (s *Session) Held() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held
+}
+
+// SetHeld is the owner's take and give-back. It does not log the change.
+func (s *Session) SetHeld(v bool) {
+	s.mu.Lock()
+	s.held = v
+	s.mu.Unlock()
+}
+
+// Opened reports whether desktop_open has started the browser.
+func (s *Session) Opened() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opened
+}
+
+// Call runs one tool. The bool is the MCP isError flag.
+func (s *Session) Call(ctx context.Context, name string, args map[string]any) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch name {
+	case ToolOpen:
+		return s.open(ctx)
+	case ToolHandback:
+		if !s.opened {
+			return NotOpen, true
+		}
+		s.held = true
+		return HandbackWait, false
+	}
+	if !s.opened {
+		return NotOpen, true
+	}
+	if s.held && blocksWhileHeld(name) {
+		return PersonHas, true
+	}
+	switch name {
+	case ToolGoto:
+		raw, _ := args["url"].(string)
+		clean, ok := cleanURL(raw)
+		if !ok {
+			return BadURL, true
+		}
+		if err := s.driver.Goto(ctx, clean); err != nil {
+			return speak(err)
+		}
+		return "Opened " + clean, false
+	case ToolSnapshot:
+		text, err := s.driver.Snapshot(ctx)
+		if err != nil {
+			return speak(err)
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return "The page has no controls.", false
+		}
+		if utf8.RuneCountInString(text) > 6000 {
+			text = string([]rune(text)[:6000])
+		}
+		return text, false
+	case ToolClick:
+		ref, _ := args["ref"].(string)
+		if !refPattern.MatchString(ref) {
+			return NotOnPage, true
+		}
+		if err := s.driver.Click(ctx, ref); err != nil {
+			return speak(err)
+		}
+		return "Clicked " + ref + ".", false
+	case ToolType:
+		ref, _ := args["ref"].(string)
+		text, _ := args["text"].(string)
+		if !refPattern.MatchString(ref) {
+			return NotOnPage, true
+		}
+		if text == "" {
+			return TextEmpty, true
+		}
+		if utf8.RuneCountInString(text) > typeCap {
+			return TextTooLong, true
+		}
+		if err := s.driver.Type(ctx, ref, text); err != nil {
+			return speak(err)
+		}
+		return "Typed into " + ref + ".", false
+	case ToolKey:
+		key, _ := args["key"].(string)
+		if !allowedKey(key) {
+			return KeyRefused, true
+		}
+		if err := s.driver.Key(ctx, key); err != nil {
+			return speak(err)
+		}
+		return "Pressed " + key + ".", false
+	case ToolScroll:
+		dy := intArg(args["dy"])
+		if dy > 2000 {
+			dy = 2000
+		}
+		if dy < -2000 {
+			dy = -2000
+		}
+		if err := s.driver.Scroll(ctx, dy); err != nil {
+			return speak(err)
+		}
+		return "Scrolled.", false
+	default:
+		return "That computer tool is not available.", true
+	}
+}
+
+// Frame is one JPEG of the screen. It is empty when the computer is closed.
+func (s *Session) Frame(ctx context.Context) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.opened || s.driver == nil {
+		return nil, false
+	}
+	buf, err := s.driver.Frame(ctx)
+	if err != nil || len(buf) == 0 {
+		return nil, false
+	}
+	return buf, true
+}
+
+// Pointer moves or clicks for the person who holds the computer.
+// Events are dropped when the agent has the pointer.
+func (s *Session) Pointer(ctx context.Context, kind string, x, y int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.opened || !s.held || s.driver == nil {
+		return
+	}
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	if x >= Width {
+		x = Width - 1
+	}
+	if y >= Height {
+		y = Height - 1
+	}
+	switch kind {
+	case "move", "down", "up":
+		_ = s.driver.Pointer(ctx, kind, x, y)
+	}
+}
+
+// Press is a key from the person who holds the computer.
+func (s *Session) Press(ctx context.Context, key string, down bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.opened || !s.held || s.driver == nil || !allowedKey(key) {
+		return
+	}
+	_ = s.driver.Press(ctx, key, down)
+}
+
+// Status is the small note the owner's view reads. It has no page address.
+func (s *Session) Status() (open, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opened, s.held
+}
+
+// Close stops the browser. It is safe to call more than once.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.driver != nil {
+		s.driver.Close()
+	}
+	s.opened = false
+	s.held = false
+}
+
+func (s *Session) open(ctx context.Context) (string, bool) {
+	if s.held {
+		return PersonHas, true
+	}
+	if s.mem == nil || s.mem() < MinMemoryMiB {
+		return TooSmall, true
+	}
+	if s.opened {
+		return Opened, false
+	}
+	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir()}
+	if err := os.MkdirAll(opt.Profile, 0o700); err != nil {
+		return CouldNot, true
+	}
+	if err := os.MkdirAll(opt.Downloads, 0o770); err != nil {
+		return CouldNot, true
+	}
+	if s.driver == nil {
+		d, err := launchChrome(ctx, opt)
+		if err != nil {
+			return speak(err)
+		}
+		s.driver = d
+		s.opened = true
+		return Opened, false
+	}
+	if err := s.driver.Open(ctx, opt); err != nil {
+		return speak(err)
+	}
+	s.opened = true
+	return Opened, false
+}
+
+func (s *Session) profileDir() string {
+	if s.profile != "" {
+		return s.profile
+	}
+	if p := strings.TrimSpace(os.Getenv("CASTBOT_DESKTOP_PROFILE")); p != "" {
+		return p
+	}
+	return "/app/.local/share/castbot-desktop"
+}
+
+func (s *Session) downloadDir() string {
+	if s.downloads != "" {
+		return s.downloads
+	}
+	if p := strings.TrimSpace(os.Getenv("CASTBOT_DOWNLOAD_DIR")); p != "" {
+		return p
+	}
+	base := strings.TrimSpace(os.Getenv("CAST_AGENT_DIR"))
+	if base == "" {
+		base = "/app/agent"
+	}
+	return filepath.Join(base, "workspace", "downloads")
+}
+
+func blocksWhileHeld(name string) bool {
+	switch name {
+	case ToolGoto, ToolClick, ToolType, ToolKey, ToolScroll:
+		return true
+	default:
+		return false
+	}
+}
+
+func cleanURL(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 2000 {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Hostname() == "" {
+		return "", false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", false
+	}
+	return u.String(), true
+}
+
+func allowedKey(key string) bool {
+	switch key {
+	case "Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete":
+		return true
+	default:
+		return false
+	}
+}
+
+func intArg(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+func speak(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	if errors.Is(err, errNotInstalled) {
+		return NotInstalled, true
+	}
+	if errors.Is(err, errMissingRef) {
+		return NotOnPage, true
+	}
+	return CouldNot, true
+}

@@ -69,7 +69,7 @@ type msgView struct {
 	Card                                                        cardView
 	HasCardGroup                                                bool
 	CardGroup                                                   []cardView
-	Prompt, Marker, Hide, Waiting, Sys, Pre                     bool
+	Prompt, Marker, Hide, Waiting, Sys, Pre, Desktop            bool
 	Wait                                                        string
 	Href, Pill, PillClass, Sub                                  string
 	Chips                                                       []chipView
@@ -280,6 +280,7 @@ type page struct {
 	Vault               vaultView
 	Connections         connPage
 	Panel               string
+	Desk                string
 	LowSpace            bool
 	Files               filesPanel
 	SearchQuery         string

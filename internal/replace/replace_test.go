@@ -54,6 +54,11 @@ type rig struct {
 
 func newRig(t *testing.T, state string) *rig {
 	t.Helper()
+	return newRigSize(t, state, "")
+}
+
+func newRigSize(t *testing.T, state, size string) *rig {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), store.Options{Argon: auth.Params{Time: 1, Memory: 8 * 1024, Threads: 1, KeyLen: 32}})
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +70,7 @@ func newRig(t *testing.T, state string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, _, err := st.CreateAgent(ctx, user.ID, store.AgentInput{SectionID: sec.ID, Name: "Atlas", Title: "Docs helper", Status: "ready", Model: "model-large"})
+	agent, _, err := st.CreateAgent(ctx, user.ID, store.AgentInput{SectionID: sec.ID, Name: "Atlas", Title: "Docs helper", Status: "ready", Model: "model-large", Size: size})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +169,9 @@ func TestReplaceCopiesMemoryAndDeletesOldAfterHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(r.fake.Creates) != 1 || r.fake.Creates[0].CPU != host.DefaultCPU || r.fake.Creates[0].MemoryMiB != host.DefaultMemoryMiB {
+		t.Fatalf("small create %+v", r.fake.Creates)
+	}
 	if res.Files != 2 || res.DeletePending || res.NoCopy {
 		t.Fatalf("%+v", res)
 	}
@@ -233,6 +241,24 @@ func TestReplaceCopiesMemoryAndDeletesOldAfterHealth(t *testing.T) {
 		t.Fatalf("audit %v", actions)
 	}
 	assertNoSecrets(t, r, r.token)
+}
+
+func TestReplaceKeepsMachineSize(t *testing.T) {
+	ctx := context.Background()
+	large := newRigSize(t, "running", "8:16384")
+	if _, err := Run(ctx, large.st, large.fake, large.opt(t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	if len(large.fake.Creates) != 1 || large.fake.Creates[0].CPU != 8 || large.fake.Creates[0].MemoryMiB != 16384 {
+		t.Fatalf("large create %+v", large.fake.Creates)
+	}
+	unknown := newRigSize(t, "running", "4:8192")
+	if _, err := Run(ctx, unknown.st, unknown.fake, unknown.opt(t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	if len(unknown.fake.Creates) != 1 || unknown.fake.Creates[0].CPU != host.DefaultCPU || unknown.fake.Creates[0].MemoryMiB != host.DefaultMemoryMiB {
+		t.Fatalf("unknown create %+v", unknown.fake.Creates)
+	}
 }
 
 func TestReplaceWakesPausedMachineOnce(t *testing.T) {

@@ -74,6 +74,7 @@ RUN ln -sf castbot-guest /usr/local/bin/git \
  && ln -sf castbot-guest /usr/local/bin/gh \
  && ln -sf castbot-guest /usr/local/bin/doctl \
  && ln -sf castbot-guest /usr/local/bin/castbot-mcp \
+ && ln -sf castbot-guest /usr/local/bin/castbot-desktop \
  && ln -sf castbot-guest /usr/local/bin/castbot-git-credential \
  && chown root:root /usr/local/bin/castbot-toolrun \
  && chmod 0755 /usr/local/bin/castbot-toolrun

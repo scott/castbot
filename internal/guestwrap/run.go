@@ -7,6 +7,8 @@ import (
 	"syscall"
 
 	"github.com/scott/castbot/internal/agentskill"
+	"github.com/scott/castbot/internal/desktop"
+	"github.com/scott/castbot/internal/desktoptool"
 	"github.com/scott/castbot/internal/egresscontract"
 )
 
@@ -44,7 +46,7 @@ func Plan(name string, args, env []string) Action {
 		if len(args) != 1 {
 			return Action{Stderr: "castbot: " + egresscontract.Rejected, Code: 1}
 		}
-		if args[0] == "request_secret" || args[0] == agentskill.ServerName || egresscontract.KnownProvider(args[0]) {
+		if args[0] == "request_secret" || args[0] == agentskill.ServerName || args[0] == desktoptool.ServerName || egresscontract.KnownProvider(args[0]) {
 			return Action{Serve: args[0]}
 		}
 		return Action{Stderr: "castbot: " + egresscontract.Rejected, Code: 1}
@@ -72,6 +74,13 @@ var execCommand = func(argv, env []string) int {
 // Run performs an action. It writes the fixed sentences and never prints
 // an environment value.
 func Run(name string, args, env []string, in io.Reader, out, errw io.Writer) int {
+	if name == "castbot-desktop" || (name == "castbot-guest" && len(args) > 0 && args[0] == "desktop") {
+		if err := desktop.Main(); err != nil {
+			writeLine(errw, "castbot: "+desktop.NotInstalled)
+			return 1
+		}
+		return 0
+	}
 	if name == "castbot-git-credential" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(in, 1<<16))
 	}
