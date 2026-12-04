@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -43,11 +43,15 @@ func launchChrome(ctx context.Context, opt OpenOpt) (Driver, error) {
 }
 
 type chromeDriver struct {
+	mu            sync.Mutex
 	allocCancel   context.CancelFunc
 	browserCancel context.CancelFunc
 	browser       context.Context
 	booted        bool
+	closed        bool
 	display       string
+	opt           OpenOpt
+	shell         *desk
 	cmd           *exec.Cmd
 	xvfb          *exec.Cmd
 	wm            *exec.Cmd
@@ -67,6 +71,7 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	}
 	c.display = display
 	c.xvfb = cmd
+	c.opt = opt
 	if wm, err := exec.LookPath("openbox"); err == nil {
 		w := exec.Command(wm)
 		w.Env = append(os.Environ(), "DISPLAY="+display)
@@ -75,6 +80,60 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 			c.wm = w
 		}
 	}
+	root := filepath.Dir(opt.Downloads)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sh, err := startDesk(display, root, c.showBrowser)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.shell = sh
+	c.mu.Unlock()
+	return nil
+}
+
+// showBrowser opens the browser window from the Browser icon.
+func (c *chromeDriver) showBrowser() {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if err := c.ensureChrome(ctx); err != nil {
+		return
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		sh := c.shell
+		closed := c.closed
+		c.mu.Unlock()
+		if closed || sh == nil {
+			return
+		}
+		if sh.raiseBrowser() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (c *chromeDriver) ensureChrome(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.display == "" {
+		return errors.New("closed")
+	}
+	if c.browser != nil {
+		return nil
+	}
+	return c.startChromeLocked(ctx)
+}
+
+func (c *chromeDriver) startChromeLocked(ctx context.Context) error {
+	bin := FindChrome()
+	if bin == "" {
+		return errNotInstalled
+	}
 	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
 	opts = append(opts,
 		chromedp.ExecPath(bin),
@@ -82,9 +141,10 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Flag("hide-scrollbars", false),
 		chromedp.NoSandbox,
 		chromedp.Flag("disable-gpu", true),
-		chromedp.Flag("window-size", fmt.Sprintf("%d,%d", Width, Height)),
-		chromedp.UserDataDir(opt.Profile),
-		chromedp.Env("DISPLAY="+display),
+		chromedp.Flag("window-position", "200,36"),
+		chromedp.Flag("window-size", "1000,700"),
+		chromedp.UserDataDir(c.opt.Profile),
+		chromedp.Env("DISPLAY="+c.display),
 		chromedp.WSURLReadTimeout(45*time.Second),
 		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
 			if cmd.SysProcAttr == nil {
@@ -104,18 +164,32 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	c.browserCancel = browserCancel
 	if err := c.run(ctx,
 		chromedp.Navigate("about:blank"),
-		browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(opt.Downloads).WithEventsEnabled(true),
+		browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(c.opt.Downloads).WithEventsEnabled(true),
 	); err != nil {
+		if c.cmd != nil && c.cmd.Process != nil {
+			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		}
+		c.cancelBrowser()
+		c.browser = nil
+		c.browserCancel = nil
+		c.allocCancel = nil
+		c.cmd = nil
 		return err
 	}
 	return nil
 }
 
 func (c *chromeDriver) Goto(ctx context.Context, rawURL string) error {
+	if err := c.ensureChrome(ctx); err != nil {
+		return err
+	}
 	return c.run(ctx, chromedp.Navigate(rawURL), chromedp.WaitReady("body", chromedp.ByQuery))
 }
 
 func (c *chromeDriver) Snapshot(ctx context.Context) (string, error) {
+	if err := c.ensureChrome(ctx); err != nil {
+		return "", err
+	}
 	var rows []control
 	if err := c.run(ctx, chromedp.Evaluate(snapshotJS, &rows)); err != nil {
 		return "", err
@@ -124,6 +198,9 @@ func (c *chromeDriver) Snapshot(ctx context.Context) (string, error) {
 }
 
 func (c *chromeDriver) Click(ctx context.Context, ref string) error {
+	if err := c.ensureChrome(ctx); err != nil {
+		return err
+	}
 	var ok bool
 	js := `(() => !!document.querySelector('[data-cast-ref="` + ref + `"]'))()`
 	if err := c.run(ctx, chromedp.Evaluate(js, &ok)); err != nil {
@@ -137,6 +214,9 @@ func (c *chromeDriver) Click(ctx context.Context, ref string) error {
 }
 
 func (c *chromeDriver) Type(ctx context.Context, ref, text string) error {
+	if err := c.ensureChrome(ctx); err != nil {
+		return err
+	}
 	var ok bool
 	js := `(() => { const el = document.querySelector('[data-cast-ref="` + ref + `"]'); if (!el) return false; el.focus(); if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.value = ''; return true; })()`
 	if err := c.run(ctx, chromedp.Evaluate(js, &ok)); err != nil {
@@ -150,6 +230,9 @@ func (c *chromeDriver) Type(ctx context.Context, ref, text string) error {
 }
 
 func (c *chromeDriver) Key(ctx context.Context, key string) error {
+	if err := c.ensureChrome(ctx); err != nil {
+		return err
+	}
 	k := kbNamed(key)
 	if k == "" {
 		return errMissingRef
@@ -158,54 +241,50 @@ func (c *chromeDriver) Key(ctx context.Context, key string) error {
 }
 
 func (c *chromeDriver) Scroll(ctx context.Context, dy int) error {
+	if err := c.ensureChrome(ctx); err != nil {
+		return err
+	}
 	js := fmt.Sprintf("window.scrollBy(0, %d)", dy)
 	return c.run(ctx, chromedp.Evaluate(js, nil))
 }
 
 func (c *chromeDriver) Frame(ctx context.Context) ([]byte, error) {
-	var buf []byte
-	err := c.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var err error
-		buf, err = page.CaptureScreenshot().WithFormat(page.CaptureScreenshotFormatJpeg).WithQuality(60).Do(ctx)
-		return err
-	}))
-	return buf, err
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	sh := c.shell
+	c.mu.Unlock()
+	if sh == nil {
+		return nil, errors.New("desktop")
+	}
+	return sh.jpeg()
 }
 
 func (c *chromeDriver) Pointer(ctx context.Context, kind string, x, y int) error {
-	var typ input.MouseType
-	switch kind {
-	case "move":
-		typ = input.MouseMoved
-	case "down":
-		typ = input.MousePressed
-	case "up":
-		typ = input.MouseReleased
-	default:
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	sh := c.shell
+	c.mu.Unlock()
+	if sh == nil {
 		return nil
 	}
-	return c.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		p := input.DispatchMouseEvent(typ, float64(x), float64(y))
-		if kind == "move" {
-			p = p.WithButton(input.None)
-		} else {
-			p = p.WithButton(input.Left)
-		}
-		if kind == "down" {
-			p = p.WithClickCount(1)
-		}
-		return p.Do(ctx)
-	}))
+	return sh.pointer(kind, x, y)
 }
 
 func (c *chromeDriver) Press(ctx context.Context, key string, down bool) error {
-	kind := input.KeyDown
-	if !down {
-		kind = input.KeyUp
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return c.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return input.DispatchKeyEvent(kind).WithKey(key).Do(ctx)
-	}))
+	c.mu.Lock()
+	sh := c.shell
+	c.mu.Unlock()
+	if sh == nil {
+		return nil
+	}
+	return sh.press(key, down)
 }
 
 func (c *chromeDriver) cancelBrowser() {
@@ -218,6 +297,9 @@ func (c *chromeDriver) cancelBrowser() {
 }
 
 func (c *chromeDriver) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 	}
@@ -229,11 +311,16 @@ func (c *chromeDriver) Close() {
 		c.allocCancel()
 		c.allocCancel = nil
 	}
+	if c.shell != nil {
+		c.shell.Close()
+		c.shell = nil
+	}
 	killGroup(c.wm)
 	killGroup(c.xvfb)
 	c.cmd = nil
 	c.wm = nil
 	c.xvfb = nil
+	c.browser = nil
 }
 
 func (c *chromeDriver) run(ctx context.Context, actions ...chromedp.Action) error {
