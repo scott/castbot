@@ -376,9 +376,13 @@ func (r *runner) create() error {
 		idle = host.DefaultIdle
 	}
 	name := machineReplaceName(r.agent.Name, r.opt.AgentID)
+	cpu, mem := host.DefaultCPU, host.DefaultMemoryMiB
+	if c, m, ok := host.ParseSize(r.agent.Size); ok {
+		cpu, mem = c, m
+	}
 	created, err := r.h.Create(r.ctx, host.CreateSpec{
 		Name: name, AgentID: r.opt.AgentID, Image: r.opt.Image,
-		Region: host.DefaultRegion, CPU: host.DefaultCPU, MemoryMiB: host.DefaultMemoryMiB,
+		Region: host.DefaultRegion, CPU: cpu, MemoryMiB: mem,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: r.opt.PublicURL, Bootstrap: boot,
 		Tags: []string{host.InstanceTag(inst), host.ReplaceTag(r.row.ID)},

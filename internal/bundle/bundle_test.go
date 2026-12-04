@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/scott/castbot/internal/agentskill"
+	"github.com/scott/castbot/internal/desktoptool"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
 	"github.com/scott/castbot/internal/pagetool"
@@ -98,6 +99,7 @@ func TestSkillFileRoundTrip(t *testing.T) {
 		grouptool.SkillFile:   "name: groups\n",
 		machinetool.SkillFile: "name: machine\n",
 		pagetool.SkillFile:    "name: pages\n",
+		desktoptool.SkillFile: "name: computer\n",
 	}
 	raw, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", extras)
 	if err != nil {
@@ -142,6 +144,10 @@ func TestSkillFileRoundTrip(t *testing.T) {
 	pages, err := os.ReadFile(filepath.Join(dir, pagetool.SkillFile))
 	if err != nil || string(pages) != extras[pagetool.SkillFile] {
 		t.Fatalf("pages skill %q %v", pages, err)
+	}
+	computer, err := os.ReadFile(filepath.Join(dir, desktoptool.SkillFile))
+	if err != nil || string(computer) != extras[desktoptool.SkillFile] {
+		t.Fatalf("computer skill %q %v", computer, err)
 	}
 	for _, name := range []string{
 		"skills/create-agent/../../secret.txt",

@@ -482,12 +482,8 @@ func (s *Server) holdingForGreet(ctx context.Context, userID, agentID string) bo
 }
 
 func sizePair(size string) (int, int) {
-	switch size {
-	case "2:4096":
-		return 2, 4096
-	case "8:16384":
-		return 8, 16384
-	default:
-		return host.DefaultCPU, host.DefaultMemoryMiB
+	if cpu, mem, ok := host.ParseSize(size); ok {
+		return cpu, mem
 	}
+	return host.DefaultCPU, host.DefaultMemoryMiB
 }

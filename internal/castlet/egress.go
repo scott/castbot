@@ -76,6 +76,8 @@ func (s *Supervisor) ServeEgress(w http.ResponseWriter, r *http.Request) {
 		s.egressSecret(w, r)
 	case r.URL.Path == "/agents" && r.Method == http.MethodPost:
 		s.egressAgents(w, r)
+	case r.URL.Path == "/desktop-handback" && r.Method == http.MethodPost:
+		s.egressDesktopHandback(w, r)
 	case strings.HasPrefix(r.URL.Path, "/git/"):
 		s.egressRaw(w, r, "/git/")
 	case strings.HasPrefix(r.URL.Path, "/upstream/"):
@@ -372,6 +374,20 @@ func (s *Supervisor) egressAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAgentReply(w, result.Text, result.Error)
+}
+
+// egressDesktopHandback tells the control plane the person has the computer.
+// The body is empty. A page address is not forwarded.
+func (s *Supervisor) egressDesktopHandback(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
+	code, _, err := s.postEgress(r.Context(), "/desktop/handback", map[string]any{}, 15*time.Second)
+	if err != nil || code != http.StatusOK {
+		writeFailure(w, http.StatusBadGateway, "not_connected")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
 func writeAgentReply(w http.ResponseWriter, text string, failed bool) {

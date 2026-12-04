@@ -626,3 +626,29 @@ func TestNamedSecretForwardsWhenProxyEnabled(t *testing.T) {
 		t.Fatalf("malformed %d forwards %d", rec.Code, hit.count("/egress/secret-request"))
 	}
 }
+
+func TestDesktopHandbackForwardsNoPage(t *testing.T) {
+	sup, hit := newEgress(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/castlet/agents/agent-1/desktop/handback" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	rec := httptest.NewRecorder()
+	sup.ServeEgress(rec, localReq(http.MethodPost, "/desktop-handback", `{"url":"https://secret.example/login"}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if hit.count("/desktop/handback") != 1 || strings.Contains(hit.blob(), "secret.example") {
+		t.Fatalf("forward %s", hit.blob())
+	}
+	off := localReq(http.MethodPost, "/desktop-handback", `{}`)
+	off.RemoteAddr = "192.0.2.1:9"
+	rec = httptest.NewRecorder()
+	sup.ServeEgress(rec, off)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("outside %d", rec.Code)
+	}
+}

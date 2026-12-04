@@ -16,7 +16,9 @@ import (
 const (
 	// DefaultIdle is the auto-pause idle time when an agent has none saved.
 	DefaultIdle = 5 * time.Minute
-	// DefaultCPU and DefaultMemoryMiB are the only size this slice provisions.
+	// DefaultCPU and DefaultMemoryMiB are the small machine. Medium is
+	// 2 vCPU and 4 GiB. Large is 8 vCPU and 16 GiB. A computer needs medium
+	// or large. A MicroVM cannot change size in place.
 	DefaultCPU       = 1
 	DefaultMemoryMiB = 2048
 	// DefaultDisk is the disk on that size. An archive copy stops there.

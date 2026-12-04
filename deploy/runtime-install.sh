@@ -1,6 +1,7 @@
 #!/bin/sh
 # Pins for the shared runtime image. URL artifacts are checked with SHA256.
 # Apt packages are pinned to the bookworm versions current on 12 November 2026.
+# The computer packages were pinned to the bookworm archive on 4 December 2026.
 # Their dependencies follow that snapshot of the Debian archive and are not
 # hashed one by one. The script fails closed if a checksum or a pin does not match.
 set -eu
@@ -11,7 +12,11 @@ apt-get install -y --no-install-recommends \
   curl='7.88.1-10+deb12u15' \
   git='1:2.39.5-0+deb12u3' \
   ripgrep='13.0.0-4+b2' \
-  build-essential='12.9'
+  build-essential='12.9' \
+  xvfb='2:21.1.7-3+deb12u12' \
+  openbox='3.6.1-10' \
+  chromium='150.0.7871.100-1~deb12u1' \
+  fonts-liberation='1:1.07.4-11'
 rm -rf /var/lib/apt/lists/*
 
 install_tarball() {

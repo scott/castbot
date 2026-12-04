@@ -13,6 +13,7 @@ import (
 
 	"github.com/scott/castbot/internal/agentskill"
 	"github.com/scott/castbot/internal/chattool"
+	"github.com/scott/castbot/internal/desktoptool"
 	"github.com/scott/castbot/internal/egresscontract"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
@@ -82,6 +83,12 @@ func ServeMCP(server, base string, in io.Reader, out io.Writer) error {
 				}
 				continue
 			}
+			if server == desktoptool.ServerName {
+				if err := writeJSON(out, rpcResult(msg.ID, map[string]any{"tools": desktoptool.MCPTools()})); err != nil {
+					return err
+				}
+				continue
+			}
 			reply, err := postJSON(base+"/mcp", egresscontract.MCPCall{Server: server, Message: json.RawMessage(line)}, 60*time.Second)
 			if err != nil {
 				if err := writeJSON(out, rpcError(msg.ID, egresscontract.NotConnected)); err != nil {
@@ -102,6 +109,13 @@ func ServeMCP(server, base string, in io.Reader, out io.Writer) error {
 			}
 			if server == agentskill.ServerName {
 				text, isErr := callAgents(base, msg.Params)
+				if err := writeJSON(out, rpcResult(msg.ID, toolResult(text, isErr))); err != nil {
+					return err
+				}
+				continue
+			}
+			if server == desktoptool.ServerName {
+				text, isErr := callDesktop(base, msg.Params)
 				if err := writeJSON(out, rpcResult(msg.ID, toolResult(text, isErr))); err != nil {
 					return err
 				}
@@ -131,7 +145,7 @@ func ServeMCP(server, base string, in io.Reader, out io.Writer) error {
 
 func allowedMCP(server string) bool {
 	switch server {
-	case "request_secret", agentskill.ServerName:
+	case "request_secret", agentskill.ServerName, desktoptool.ServerName:
 		return true
 	default:
 		return egresscontract.KnownProvider(server)
