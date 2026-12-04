@@ -48,6 +48,7 @@ type chromeDriver struct {
 	browser       context.Context
 	booted        bool
 	display       string
+	cmd           *exec.Cmd
 	xvfb          *exec.Cmd
 	wm            *exec.Cmd
 }
@@ -84,6 +85,16 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Flag("window-size", fmt.Sprintf("%d,%d", Width, Height)),
 		chromedp.UserDataDir(opt.Profile),
 		chromedp.Env("DISPLAY="+display),
+		chromedp.WSURLReadTimeout(45*time.Second),
+		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
+			if cmd.SysProcAttr == nil {
+				cmd.SysProcAttr = &syscall.SysProcAttr{}
+			}
+			// A death signal is delivered when the creating thread exits,
+			// which can happen while this process is still running.
+			cmd.SysProcAttr.Setpgid = true
+			c.cmd = cmd
+		}),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	c.allocCancel = allocCancel
@@ -95,7 +106,7 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 		chromedp.Navigate("about:blank"),
 		browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(opt.Downloads).WithEventsEnabled(true),
 	); err != nil {
-		return errNotInstalled
+		return err
 	}
 	return nil
 }
@@ -197,7 +208,19 @@ func (c *chromeDriver) Press(ctx context.Context, key string, down bool) error {
 	}))
 }
 
+func (c *chromeDriver) cancelBrowser() {
+	if c.browserCancel != nil {
+		c.browserCancel()
+	}
+	if c.allocCancel != nil {
+		c.allocCancel()
+	}
+}
+
 func (c *chromeDriver) Close() {
+	if c.cmd != nil && c.cmd.Process != nil {
+		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if c.browserCancel != nil {
 		c.browserCancel()
 		c.browserCancel = nil
@@ -208,6 +231,7 @@ func (c *chromeDriver) Close() {
 	}
 	killGroup(c.wm)
 	killGroup(c.xvfb)
+	c.cmd = nil
 	c.wm = nil
 	c.xvfb = nil
 }
@@ -221,15 +245,17 @@ func (c *chromeDriver) run(ctx context.Context, actions ...chromedp.Action) erro
 	}
 	// The first run owns the browser tab. Cancelling that context closes
 	// the tab, so later calls use a child context and this one does not.
+	// The caller's deadline bounds startup. Returning before that run
+	// finishes races with the process it is still creating.
 	if !c.booted {
 		c.booted = true
 		errc := make(chan error, 1)
 		go func() { errc <- chromedp.Run(c.browser, actions...) }()
 		select {
 		case <-ctx.Done():
+			c.cancelBrowser()
+			<-errc
 			return ctx.Err()
-		case <-time.After(20 * time.Second):
-			return errNotInstalled
 		case err := <-errc:
 			return err
 		}

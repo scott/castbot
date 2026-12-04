@@ -128,6 +128,9 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 	}()
 	d.writeStatus(ws)
+	if os.Getenv("CASTBOT_DESKTOP_ON_VIEW") == "1" {
+		go d.openForView(ws)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -182,9 +185,24 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
+func (d *Daemon) openForView(ws *wsConn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	_, _ = d.session.Call(ctx, ToolOpen, nil)
+	d.writeStatus(ws)
+}
+
 func (d *Daemon) writeStatus(ws *wsConn) {
 	open, held := d.session.Status()
-	raw, err := json.Marshal(map[string]any{"t": "status", "open": open, "held": held})
+	msg := map[string]any{"t": "status", "open": open, "held": held}
+	if !open {
+		note := d.session.Why()
+		if note == "" {
+			note = Opening
+		}
+		msg["note"] = note
+	}
+	raw, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
@@ -212,20 +230,24 @@ func Ping(ctx context.Context) error {
 }
 
 // Ensure starts the session process when this binary is the guest.
+// desktop_open runs inside castbot-mcp, which is the same binary, so that
+// name may launch it. The child is always castbot-guest desktop, because
+// castbot-mcp desktop is the tool server and would not open the browser.
 // A test binary does not spawn a browser.
 func Ensure(ctx context.Context) error {
 	if Ping(ctx) == nil {
 		return nil
 	}
-	base := filepath.Base(os.Args[0])
-	if base != "castbot-guest" && base != "castbot-desktop" {
-		return errNotInstalled
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return errNotInstalled
 	}
-	cmd := exec.Command(exe, "desktop")
+	path, argv, err := desktopCommand(os.Args[0], exe)
+	if err != nil {
+		return errNotInstalled
+	}
+	cmd := exec.Command(path, argv[1:]...)
+	cmd.Args = argv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return errNotInstalled
@@ -242,6 +264,23 @@ func Ensure(ctx context.Context) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return errNotInstalled
+}
+
+// desktopCommand is the process that owns the browser. castbot-mcp is
+// accepted because the tool server is a link to the guest binary.
+func desktopCommand(argv0, exe string) (string, []string, error) {
+	switch filepath.Base(argv0) {
+	case "castbot-guest", "castbot-desktop", "castbot-mcp":
+	default:
+		return "", nil, errNotInstalled
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+		exe = resolved
+	}
+	if exe == "" {
+		return "", nil, errNotInstalled
+	}
+	return exe, []string{"castbot-guest", "desktop"}, nil
 }
 
 // Main is the detached session. A second start exits when one is already up.

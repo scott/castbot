@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -27,13 +28,25 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 	}))
 	defer page.Close()
 
+	profile, err := os.MkdirTemp("", "castbot-desk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloads, err := os.MkdirTemp("", "castbot-dl-")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := NewSession()
 	s.SetMemory(func() int { return 4096 })
-	s.SetProfile(t.TempDir())
-	s.SetDownloads(t.TempDir())
+	s.SetProfile(profile)
+	s.SetDownloads(downloads)
+	t.Cleanup(func() {
+		s.Close()
+		removeTree(t, profile)
+		removeTree(t, downloads)
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	defer s.Close()
 	text, isErr := s.Call(ctx, ToolOpen, nil)
 	if isErr || text != Opened {
 		t.Fatalf("open %s %v", text, isErr)
@@ -74,6 +87,19 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 	if !ok || len(buf) < 4 || buf[0] != 0xff || buf[1] != 0xd8 {
 		t.Fatalf("frame %d %v", len(buf), ok)
 	}
+}
+
+func removeTree(t *testing.T, dir string) {
+	t.Helper()
+	var err error
+	for i := 0; i < 50; i++ {
+		err = os.RemoveAll(dir)
+		if err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("remove %s: %v", dir, err)
 }
 
 func refOf(line string) string {
