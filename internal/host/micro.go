@@ -419,9 +419,19 @@ func (m *MicroVM) poll(ctx context.Context, id string) (Machine, error) {
 	if budget <= 0 {
 		budget = 60 * time.Second
 	}
+	wait := m.interval
+	if wait <= 0 {
+		wait = time.Second
+	}
 	for {
 		vm, err := m.get(ctx, id)
 		if err != nil {
+			if apiTransient(err) && waitPoll(ctx, wait) {
+				if wait < 8*time.Second {
+					wait *= 2
+				}
+				continue
+			}
 			return Machine{}, err
 		}
 		switch vm.State {
@@ -447,6 +457,24 @@ func (m *MicroVM) poll(ctx context.Context, id string) (Machine, error) {
 			return Machine{}, ctx.Err()
 		case <-tick.C:
 		}
+		wait = m.interval
+		if wait <= 0 {
+			wait = time.Second
+		}
+	}
+}
+
+func waitPoll(ctx context.Context, wait time.Duration) bool {
+	if wait <= 0 {
+		wait = time.Second
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
@@ -555,6 +583,9 @@ func (m *MicroVM) do(ctx context.Context, method, path string, body []byte, secr
 	}
 	res, err := m.http.Do(req)
 	if err != nil {
+		if apiTransient(err) {
+			return nil, err
+		}
 		return nil, errors.New(redact(err.Error(), secret, m.token))
 	}
 	return res, nil
@@ -566,12 +597,7 @@ func (m *MicroVM) apiErr(res *http.Response, secret string) error {
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	msg = redact(msg, secret, m.token)
-	msg = strings.Join(strings.Fields(msg), " ")
-	if msg == "" {
-		return fmt.Errorf("machine api status %d", res.StatusCode)
-	}
-	return fmt.Errorf("machine api status %d: %s", res.StatusCode, msg)
+	return &APIError{Code: res.StatusCode, Text: redactedAPI(msg, secret, m.token)}
 }
 
 // WaitGone polls until the machine API returns 404.
@@ -586,8 +612,18 @@ func (m *MicroVM) WaitGone(ctx context.Context, id string) error {
 		m.forget(id)
 		got, err := m.Status(ctx, id)
 		if err != nil {
-			if strings.Contains(err.Error(), "status 404") {
+			if apiNotFound(err) {
 				return nil
+			}
+			if apiTransient(err) {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+					continue
+				}
 			}
 			return err
 		}
