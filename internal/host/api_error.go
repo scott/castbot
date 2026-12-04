@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // APIError is a non-success response from the machine API.
@@ -54,6 +55,37 @@ func apiTransient(err error) bool {
 func apiNotFound(err error) bool {
 	var api *APIError
 	return errors.As(err, &api) && api.Code == 404
+}
+
+// GuestTransient reports edge errors worth retrying during machine boot or replace.
+func GuestTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if apiTransient(err) || errors.Is(err, ErrGuestWait) {
+		return true
+	}
+	return false
+}
+
+// RetryGuest calls fn until it succeeds, the error is not transient, or ctx ends.
+func RetryGuest(ctx context.Context, interval time.Duration, fn func() error) error {
+	wait := interval
+	if wait <= 0 {
+		wait = time.Second
+	}
+	for {
+		err := fn()
+		if err == nil || !GuestTransient(err) {
+			return err
+		}
+		if !waitPoll(ctx, wait) {
+			return ctx.Err()
+		}
+		if wait < 8*time.Second {
+			wait *= 2
+		}
+	}
 }
 
 func redactedAPI(msg string, secret, token string) string {
