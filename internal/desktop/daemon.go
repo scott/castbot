@@ -230,20 +230,24 @@ func Ping(ctx context.Context) error {
 }
 
 // Ensure starts the session process when this binary is the guest.
+// desktop_open runs inside castbot-mcp, which is the same binary, so that
+// name may launch it. The child is always castbot-guest desktop, because
+// castbot-mcp desktop is the tool server and would not open the browser.
 // A test binary does not spawn a browser.
 func Ensure(ctx context.Context) error {
 	if Ping(ctx) == nil {
 		return nil
 	}
-	base := filepath.Base(os.Args[0])
-	if base != "castbot-guest" && base != "castbot-desktop" {
-		return errNotInstalled
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return errNotInstalled
 	}
-	cmd := exec.Command(exe, "desktop")
+	path, argv, err := desktopCommand(os.Args[0], exe)
+	if err != nil {
+		return errNotInstalled
+	}
+	cmd := exec.Command(path, argv[1:]...)
+	cmd.Args = argv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return errNotInstalled
@@ -260,6 +264,23 @@ func Ensure(ctx context.Context) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return errNotInstalled
+}
+
+// desktopCommand is the process that owns the browser. castbot-mcp is
+// accepted because the tool server is a link to the guest binary.
+func desktopCommand(argv0, exe string) (string, []string, error) {
+	switch filepath.Base(argv0) {
+	case "castbot-guest", "castbot-desktop", "castbot-mcp":
+	default:
+		return "", nil, errNotInstalled
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+		exe = resolved
+	}
+	if exe == "" {
+		return "", nil, errNotInstalled
+	}
+	return exe, []string{"castbot-guest", "desktop"}, nil
 }
 
 // Main is the detached session. A second start exits when one is already up.

@@ -177,6 +177,19 @@ func TestHeldRouteLocksWithoutReplacingTheViewer(t *testing.T) {
 	}
 }
 
+func TestDesktopCommandAcceptsTheToolServer(t *testing.T) {
+	path, argv, err := desktopCommand("/usr/local/bin/castbot-mcp", "/usr/local/bin/castbot-mcp")
+	if err != nil || path == "" || len(argv) != 2 || argv[0] != "castbot-guest" || argv[1] != "desktop" {
+		t.Fatalf("mcp %s %v %v", path, argv, err)
+	}
+	if _, _, err := desktopCommand("/tmp/desktop.test", "/tmp/desktop.test"); err == nil {
+		t.Fatal("test binary was allowed to launch")
+	}
+	if _, argv, err := desktopCommand("castbot-guest", "/usr/local/bin/castbot-guest"); err != nil || argv[0] != "castbot-guest" {
+		t.Fatalf("guest %v %v", argv, err)
+	}
+}
+
 func TestLiveViewOpensTheComputer(t *testing.T) {
 	t.Setenv("CASTBOT_DESKTOP_ON_VIEW", "1")
 	fake := &fakeDriver{}
