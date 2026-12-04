@@ -49,6 +49,12 @@ func (s *Server) bootBudget() time.Duration {
 	return d
 }
 
+// bootRecover is how long a running machine keeps the boot card polling
+// after the first failure line. Health can succeed after that line.
+func (s *Server) bootRecover() time.Duration {
+	return 2 * s.bootBudget()
+}
+
 func (s *Server) launchNewAgent(ctx context.Context, userID string, agent store.Agent) error {
 	h, image, publicURL := s.hostConfig()
 	if h == nil || image == "" || publicURL == "" {
@@ -242,6 +248,7 @@ func (s *Server) attachBoot(r *http.Request, user store.User, agent store.Agent,
 	if !s.hasCreatedLine(r.Context(), user.ID, agent.ID) {
 		return
 	}
+	s.nudgeBoot(r.Context(), user.ID, agent.ID)
 	s.maybeGreet(r.Context(), user.ID, agent.ID)
 	agent, err := s.store.GetAgent(r.Context(), user.ID, agent.ID)
 	if err != nil {
@@ -341,7 +348,7 @@ func (s *Server) bootCard(ctx context.Context, user store.User, agent store.Agen
 	}
 	if failed {
 		view.Failed = true
-		view.Poll = false
+		view.Poll = vmErr == nil && vm.State == "running" && elapsed < s.bootRecover()
 		view.Title = agent.Name + "'s machine did not start"
 		view.Body = "Nothing is lost. " + agent.Name + ", its setup and your message are saved. It did not answer within 4 minutes."
 		view.Foot = "Try again makes a fresh machine. " + agent.Name + " still says hello only once."
@@ -414,6 +421,7 @@ func (s *Server) bootFragment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.nudgeBoot(r.Context(), user.ID, agent.ID)
 	s.maybeGreet(r.Context(), user.ID, agent.ID)
 	agent, err = s.store.GetAgent(r.Context(), user.ID, agent.ID)
 	if err != nil {
