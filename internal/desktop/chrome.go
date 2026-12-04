@@ -206,6 +206,15 @@ func (c *chromeDriver) Press(ctx context.Context, key string, down bool) error {
 	}))
 }
 
+func (c *chromeDriver) cancelBrowser() {
+	if c.browserCancel != nil {
+		c.browserCancel()
+	}
+	if c.allocCancel != nil {
+		c.allocCancel()
+	}
+}
+
 func (c *chromeDriver) Close() {
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
@@ -234,15 +243,17 @@ func (c *chromeDriver) run(ctx context.Context, actions ...chromedp.Action) erro
 	}
 	// The first run owns the browser tab. Cancelling that context closes
 	// the tab, so later calls use a child context and this one does not.
+	// The caller's deadline bounds startup. Returning before that run
+	// finishes races with the process it is still creating.
 	if !c.booted {
 		c.booted = true
 		errc := make(chan error, 1)
 		go func() { errc <- chromedp.Run(c.browser, actions...) }()
 		select {
 		case <-ctx.Done():
+			c.cancelBrowser()
+			<-errc
 			return ctx.Err()
-		case <-time.After(20 * time.Second):
-			return errNotInstalled
 		case err := <-errc:
 			return err
 		}
