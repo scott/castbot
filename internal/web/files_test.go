@@ -557,6 +557,8 @@ func TestFileAuthzAndCSRF(t *testing.T) {
 		"/agents/" + agent.ID + "/files",
 		"/agents/" + agent.ID + "/files/" + id + "/download",
 		"/agents/" + agent.ID + "/files/" + id + "/preview",
+		"/agents/" + agent.ID + "/files/archive?view=uploads",
+		"/agents/" + agent.ID + "/files/archive?prefix=docs",
 	} {
 		code, body, _ := h.do(http.MethodGet, path, "", ip, nil)
 		if code != http.StatusNotFound || strings.Contains(body, "secret-file-body") {

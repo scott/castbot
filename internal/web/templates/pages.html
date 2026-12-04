@@ -621,6 +621,7 @@
 
 {{define "stage"}}
 {{template "chatCol" .}}
+<div id="pane-resizer" class="pane-resizer" hidden role="separator" aria-orientation="vertical" aria-label="Resize agent panel" tabindex="0"></div>
 {{template "paneCol" .}}
 <span id="stage-meta" hidden data-title="{{if gt .Approvals 0}}({{.Approvals}}) {{end}}{{.Title}} · castbot" data-body="{{.BodyClass}}"{{if .HasAgent}} data-agent="{{.Agent.ID}}"{{end}}{{if .Shared}} data-shared="1"{{end}}></span>
 {{end}}
@@ -634,6 +635,7 @@
 {{template "sidebar" .}}
 <div id="stage">
 {{template "chatCol" .}}
+<div id="pane-resizer" class="pane-resizer" hidden role="separator" aria-orientation="vertical" aria-label="Resize agent panel" tabindex="0"></div>
 {{template "paneCol" .}}
 </div>
 </div>
@@ -644,6 +646,14 @@
 {{if .Replace.RollbackConfirm}}{{template "rollbackModal" .}}{{end}}
 {{if .Routines.Delete.On}}{{template "routineDelete" .}}{{end}}
 <div id="copy-status" class="visually-hidden" role="status" aria-live="polite"></div>
+<div id="file-preview" class="fpmodal" hidden>
+<div class="scrim" data-fpreview-close tabindex="-1" aria-hidden="true"></div>
+<div class="fpmodal-box" role="dialog" aria-modal="true" aria-labelledby="fpreview-title">
+<div class="fpmodal-h"><div class="grow"><h2 id="fpreview-title" class="t1"></h2><div class="t2" id="fpreview-sub"></div></div><button class="ibtn" type="button" data-fpreview-close aria-label="Close preview"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<div class="fpmodal-b" id="fpreview-body" tabindex="0"></div>
+<div class="fpmodal-f"><a class="btn sm" id="fpreview-dl" href="#" download><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>Download</a></div>
+</div>
+</div>
 <template id="act-reconnect"><div class="act" role="status" aria-live="polite"><span class="actico slow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="lbl">Reconnecting</span></div></template>
 <script src="{{static "htmx.min.js"}}"></script>
 <script src="{{static "sse.js"}}"></script>

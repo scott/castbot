@@ -897,6 +897,12 @@ function closeSettings() {
 }
 
 function onEscape(ev) {
+  var fp = document.getElementById("file-preview");
+  if (fp && !fp.hidden && window.castbotFiles && window.castbotFiles.closePreview) {
+    window.castbotFiles.closePreview();
+    ev.preventDefault();
+    return;
+  }
   var dialog = document.querySelector(".rmodal:not([hidden]), .modal:not([hidden]), .smodal:not([hidden])");
   if (dialog) {
     var close = dialog.querySelector("[data-close]");
@@ -927,6 +933,154 @@ function onEscape(ev) {
   }
 }
 
+var paneKey = "castbot.paneWidth";
+var paneMin = 300;
+var paneMax = 760;
+var paneStep = 20;
+
+function defaultPaneWidth() {
+  var app = document.querySelector(".app");
+  if (app && app.classList.contains("wide-pane")) {
+    return 540;
+  }
+  if (window.matchMedia && window.matchMedia("(min-width: 1600px)").matches) {
+    return 480;
+  }
+  return 400;
+}
+
+function readPaneWidth() {
+  var stored = 0;
+  try {
+    stored = parseInt(localStorage.getItem(paneKey), 10);
+  } catch (e) {
+    stored = 0;
+  }
+  if (stored >= paneMin && stored <= paneMax) {
+    return stored;
+  }
+  return defaultPaneWidth();
+}
+
+function bucketPaneWidth(px) {
+  var bucket = Math.round(px / paneStep) * paneStep;
+  if (bucket < paneMin) {
+    bucket = paneMin;
+  }
+  if (bucket > paneMax) {
+    bucket = paneMax;
+  }
+  return bucket;
+}
+
+function clearPaneWidthClass() {
+  var app = document.querySelector(".app");
+  if (!app) {
+    return;
+  }
+  var list = app.classList;
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (/^pane-w-\d+$/.test(list[i])) {
+      list.remove(list[i]);
+    }
+  }
+}
+
+function applyPaneWidth(px) {
+  var app = document.querySelector(".app");
+  if (!app) {
+    return;
+  }
+  clearPaneWidthClass();
+  app.classList.add("pane-w-" + bucketPaneWidth(px));
+}
+
+function bindPaneResizer() {
+  var resizer = document.getElementById("pane-resizer");
+  var app = document.querySelector(".app");
+  if (!resizer || !app) {
+    return;
+  }
+  var phone = window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
+  var open = app.classList.contains("with-pane");
+  resizer.hidden = !open || phone;
+  if (resizer.__bound || phone) {
+    return;
+  }
+  resizer.__bound = true;
+  var dragging = false;
+  function stop() {
+    if (!dragging) {
+      return;
+    }
+    dragging = false;
+    document.body.classList.remove("pane-drag");
+    var val = readComputedPaneWidth();
+    applyPaneWidth(val);
+    try {
+      localStorage.setItem(paneKey, String(val));
+    } catch (e) {}
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", stop);
+  }
+  function move(ev) {
+    if (!dragging) {
+      return;
+    }
+    var w = Math.round(window.innerWidth - ev.clientX);
+    if (w < paneMin) {
+      w = paneMin;
+    }
+    if (w > paneMax) {
+      w = paneMax;
+    }
+    applyPaneWidth(w);
+  }
+  resizer.addEventListener("mousedown", function (ev) {
+    if (ev.button !== 0) {
+      return;
+    }
+    ev.preventDefault();
+    dragging = true;
+    document.body.classList.add("pane-drag");
+    move(ev);
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", stop);
+  });
+  resizer.addEventListener("keydown", function (ev) {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") {
+      return;
+    }
+    ev.preventDefault();
+    var step = ev.shiftKey ? 40 : 16;
+    var next = readPaneWidth() + (ev.key === "ArrowLeft" ? step : -step);
+    if (next < paneMin) {
+      next = paneMin;
+    }
+    if (next > paneMax) {
+      next = paneMax;
+    }
+    applyPaneWidth(next);
+    try {
+      localStorage.setItem(paneKey, String(next));
+    } catch (e) {}
+  });
+}
+
+function readComputedPaneWidth() {
+  var app = document.querySelector(".app");
+  if (app) {
+    var list = app.classList;
+    for (var i = 0; i < list.length; i++) {
+      var m = /^pane-w-(\d+)$/.exec(list[i]);
+      if (m) {
+        return parseInt(m[1], 10);
+      }
+    }
+  }
+  return defaultPaneWidth();
+}
+
 function syncPanelChrome(panel) {
   var app = document.querySelector(".app");
   var open = panel && !panel.hidden && panel.classList.contains("s19pane");
@@ -934,6 +1088,8 @@ function syncPanelChrome(panel) {
     app.classList.toggle("with-pane", !!open);
     app.classList.toggle("wide-pane", !!(open && panel.classList.contains("wide")));
   }
+  applyPaneWidth(readPaneWidth());
+  bindPaneResizer();
   if (open) {
     document.body.classList.add("p-slide");
   }

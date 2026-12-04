@@ -1,6 +1,7 @@
 package web
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/md"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -23,6 +26,8 @@ const (
 	fileCap = 32 << 20
 	// previewCap is the largest text preview. Larger files are not inlined.
 	previewCap = 256 << 10
+	// archiveCap is the most bytes packed into one folder archive.
+	archiveCap = 64 << 20
 	// uploadQuota is 2 GB of uploads per workspace.
 	uploadQuota = 2 * 1024 * 1024 * 1024
 	// lowDiskFree refuses every upload while the data volume is under 2 GB free.
@@ -405,68 +410,264 @@ func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
+	renderMD := r.URL.Query().Get("format") == "html"
+	name, buf, readErr := s.readFileBody(r, user.ID, agent, r.PathValue("fileID"))
+	if readErr != nil {
+		switch {
+		case errors.Is(readErr, errPreviewUnsupported):
+			writeText(w, http.StatusUnsupportedMediaType, previewNote+"\n")
+		case errors.Is(readErr, errPreviewPaused):
+			writeText(w, http.StatusConflict, "The machine is paused.\n")
+		case errors.Is(readErr, store.ErrNotFound):
+			writeText(w, http.StatusNotFound, "Not found\n")
+		default:
+			writeText(w, http.StatusBadGateway, "The machine is paused.\n")
+		}
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("Cache-Control", "no-store")
-	if row, err := s.store.GetFile(r.Context(), user.ID, r.PathValue("fileID")); err == nil {
-		if row.AgentID != agent.ID {
-			writeText(w, http.StatusNotFound, "Not found\n")
-			return
-		}
-		if !previewKind(row.Name) || row.Size > previewCap {
+	if renderMD {
+		if !strings.EqualFold(filepath.Ext(name), ".md") {
 			writeText(w, http.StatusUnsupportedMediaType, previewNote+"\n")
 			return
 		}
-		blob, ok := s.blobPath(row.SHA256)
-		if !ok {
-			writeText(w, http.StatusNotFound, "Not found\n")
-			return
-		}
-		f, err := os.Open(blob)
-		if err != nil {
-			writeText(w, http.StatusNotFound, "Not found\n")
-			return
-		}
-		defer f.Close()
-		buf, err := io.ReadAll(io.LimitReader(f, previewCap+1))
-		if err != nil || int64(len(buf)) > previewCap {
-			writeText(w, http.StatusUnsupportedMediaType, previewNote+"\n")
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(buf)
-		return
-	} else if !errors.Is(err, store.ErrNotFound) {
-		writeText(w, http.StatusInternalServerError, "Error\n")
-		return
-	}
-	cached, err := s.store.GetCached(r.Context(), user.ID, r.PathValue("fileID"))
-	if s.missing(w, err) {
-		return
-	}
-	if cached.AgentID != agent.ID || !previewKind(cached.Name) || cached.Size > previewCap {
-		writeText(w, http.StatusUnsupportedMediaType, previewNote+"\n")
-		return
-	}
-	if s.workspacePaused(r, user.ID, agent.ID) || s.replacing(r.Context(), user.ID, agent.ID) {
-		writeText(w, http.StatusConflict, "The machine is paused.\n")
-		return
-	}
-	rc, err := s.openWorkspace(r, user.ID, agent.ID, cached.Name)
-	if err != nil {
-		writeText(w, http.StatusBadGateway, "The machine is paused.\n")
-		return
-	}
-	defer rc.Close()
-	buf, err := io.ReadAll(io.LimitReader(rc, previewCap+1))
-	if err != nil || int64(len(buf)) > previewCap {
-		writeText(w, http.StatusUnsupportedMediaType, previewNote+"\n")
+		_, _ = w.Write([]byte(`<div class="md">` + md.Render(string(buf)) + `</div>`))
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf)
+}
+
+var (
+	errPreviewUnsupported = errors.New("preview unsupported")
+	errPreviewPaused      = errors.New("preview paused")
+)
+
+func (s *Server) readFileBody(r *http.Request, userID string, agent store.Agent, fileID string) (string, []byte, error) {
+	if row, err := s.store.GetFile(r.Context(), userID, fileID); err == nil {
+		if row.AgentID != agent.ID {
+			return "", nil, store.ErrNotFound
+		}
+		if !previewKind(row.Name) || row.Size > previewCap {
+			return "", nil, errPreviewUnsupported
+		}
+		blob, ok := s.blobPath(row.SHA256)
+		if !ok {
+			return "", nil, store.ErrNotFound
+		}
+		f, err := os.Open(blob)
+		if err != nil {
+			return "", nil, store.ErrNotFound
+		}
+		defer f.Close()
+		buf, err := io.ReadAll(io.LimitReader(f, previewCap+1))
+		if err != nil || int64(len(buf)) > previewCap || !textBytes(buf) {
+			return "", nil, errPreviewUnsupported
+		}
+		return row.Name, buf, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return "", nil, err
+	}
+	cached, err := s.store.GetCached(r.Context(), userID, fileID)
+	if err != nil {
+		return "", nil, err
+	}
+	if cached.AgentID != agent.ID || !previewKind(cached.Name) || cached.Size > previewCap {
+		return "", nil, errPreviewUnsupported
+	}
+	if s.workspacePaused(r, userID, agent.ID) || s.replacing(r.Context(), userID, agent.ID) {
+		return "", nil, errPreviewPaused
+	}
+	rc, err := s.openWorkspace(r, userID, agent.ID, cached.Name)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rc.Close()
+	buf, err := io.ReadAll(io.LimitReader(rc, previewCap+1))
+	if err != nil || int64(len(buf)) > previewCap || !textBytes(buf) {
+		return "", nil, errPreviewUnsupported
+	}
+	return cached.Name, buf, nil
+}
+
+func (s *Server) downloadArchive(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	if r.URL.Query().Get("view") == "uploads" {
+		s.streamUploadsArchive(w, r, user.ID, agent)
+		return
+	}
+	prefix := strings.Trim(strings.TrimSpace(r.URL.Query().Get("prefix")), "/")
+	if prefix != "" && !archivePrefixOK(prefix) {
+		writeText(w, http.StatusBadRequest, "Bad request\n")
+		return
+	}
+	if s.replacing(r.Context(), user.ID, agent.ID) {
+		writeText(w, http.StatusConflict, replaceSentence+"\n")
+		return
+	}
+	cached, err := s.store.ListCached(r.Context(), user.ID, agent.ID)
+	if err != nil {
+		writeText(w, http.StatusInternalServerError, "Error\n")
+		return
+	}
+	var names []archiveEntry
+	for _, row := range cached {
+		if strings.HasPrefix(row.Name, "uploads/") {
+			continue
+		}
+		zipPath := ""
+		if prefix == "" {
+			zipPath = row.Name
+		} else if strings.HasPrefix(row.Name, prefix+"/") {
+			zipPath = strings.TrimPrefix(row.Name, prefix+"/")
+		} else {
+			continue
+		}
+		if zipPath == "" {
+			continue
+		}
+		names = append(names, archiveEntry{name: row.Name, zipPath: zipPath, id: row.ID})
+	}
+	sortArchiveNames(names)
+	if len(names) == 0 {
+		writeText(w, http.StatusNotFound, "Not found\n")
+		return
+	}
+	label := "workspace"
+	if prefix != "" {
+		label = strings.ReplaceAll(prefix, "/", "-")
+	}
+	s.streamWorkspaceArchive(w, r, user.ID, agent.ID, label, names)
+}
+
+type archiveEntry struct {
+	name    string
+	zipPath string
+	id      string
+}
+
+func sortArchiveNames(rows []archiveEntry) {
+	for i := 0; i < len(rows); i++ {
+		for j := i + 1; j < len(rows); j++ {
+			if rows[j].name < rows[i].name {
+				rows[i], rows[j] = rows[j], rows[i]
+			}
+		}
+	}
+}
+
+func archivePrefixOK(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	return safeGuestPath(prefix) && !strings.Contains(prefix, "..")
+}
+
+func (s *Server) streamUploadsArchive(w http.ResponseWriter, r *http.Request, userID string, agent store.Agent) {
+	rows, err := s.store.ListUploads(r.Context(), userID, agent.ID)
+	if err != nil {
+		writeText(w, http.StatusInternalServerError, "Error\n")
+		return
+	}
+	var items []archiveEntry
+	for _, row := range rows {
+		if row.Status == "held" {
+			continue
+		}
+		items = append(items, archiveEntry{name: row.Name, zipPath: row.Name, id: row.ID})
+	}
+	if len(items) == 0 {
+		writeText(w, http.StatusNotFound, "Not found\n")
+		return
+	}
+	sortArchiveNames(items)
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", attachmentDisposition("uploads.zip"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+	var total int64
+	for _, item := range items {
+		row, err := s.store.GetFile(r.Context(), userID, item.id)
+		if err != nil || row.AgentID != agent.ID || row.Source != "upload" {
+			continue
+		}
+		blob, ok := s.blobPath(row.SHA256)
+		if !ok {
+			continue
+		}
+		f, err := os.Open(blob)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, fileCap+1))
+		f.Close()
+		if err != nil || int64(len(data)) > fileCap {
+			continue
+		}
+		if total+int64(len(data)) > archiveCap {
+			break
+		}
+		wr, err := zw.Create(item.zipPath)
+		if err != nil {
+			continue
+		}
+		if _, err := wr.Write(data); err != nil {
+			continue
+		}
+		total += int64(len(data))
+	}
+}
+
+func (s *Server) streamWorkspaceArchive(w http.ResponseWriter, r *http.Request, userID, agentID, label string, items []archiveEntry) {
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", attachmentDisposition(label+".zip"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+	var total int64
+	for _, item := range items {
+		zipName := item.zipPath
+		if zipName == "" {
+			zipName = path.Base(item.name)
+		}
+		rc, err := s.openWorkspace(r, userID, agentID, item.name)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, fileCap+1))
+		rc.Close()
+		if err != nil || int64(len(data)) > fileCap {
+			continue
+		}
+		if total+int64(len(data)) > archiveCap {
+			break
+		}
+		wr, err := zw.Create(zipName)
+		if err != nil {
+			continue
+		}
+		if _, err := wr.Write(data); err != nil {
+			continue
+		}
+		total += int64(len(data))
+	}
 }
 
 func (s *Server) streamBlob(w http.ResponseWriter, name, sum string) {
