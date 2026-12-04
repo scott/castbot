@@ -280,8 +280,135 @@
     for (var i = 0; i < list.length; i++) enqueueFile(list[i], where);
   }
 
+  var previewOpen = false;
+  var previewBtn = null;
+
+  function closePreview() {
+    var wrap = document.getElementById("file-preview");
+    if (!wrap) {
+      return;
+    }
+    wrap.hidden = true;
+    document.body.classList.remove("p-fpreview");
+    var body = document.getElementById("fpreview-body");
+    if (body) {
+      body.innerHTML = "";
+    }
+    previewOpen = false;
+    if (previewBtn) {
+      previewBtn.focus();
+      previewBtn = null;
+    }
+  }
+
+  function openPreview(btn) {
+    var url = btn.getAttribute("data-file-preview");
+    if (!url) {
+      return;
+    }
+    var wrap = document.getElementById("file-preview");
+    var title = document.getElementById("fpreview-title");
+    var sub = document.getElementById("fpreview-sub");
+    var body = document.getElementById("fpreview-body");
+    var dl = document.getElementById("fpreview-dl");
+    if (!wrap || !body) {
+      return;
+    }
+    previewBtn = btn;
+    previewOpen = true;
+    var name = btn.getAttribute("data-file-name") || "File";
+    if (title) {
+      title.textContent = name;
+    }
+    if (sub) {
+      sub.textContent = btn.getAttribute("data-file-md") === "1" ? "Markdown preview" : "Source";
+    }
+    if (dl) {
+      dl.href = btn.getAttribute("data-file-download") || "#";
+    }
+    body.innerHTML = '<p class="fpmodal-wait">Loading preview</p>';
+    wrap.hidden = false;
+    document.body.classList.add("p-fpreview");
+    var fetchURL = url;
+    if (btn.getAttribute("data-file-md") === "1") {
+      fetchURL = url + (url.indexOf("?") >= 0 ? "&" : "?") + "format=html";
+    }
+    fetch(fetchURL, { credentials: "same-origin", headers: { Accept: "text/html" } })
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error("preview failed");
+        }
+        return res.text();
+      })
+      .then(function (text) {
+        if (btn.getAttribute("data-file-md") === "1") {
+          body.innerHTML = text;
+          return;
+        }
+        var pre = document.createElement("div");
+        pre.className = "fpre";
+        var lines = text.replace(/\r\n/g, "\n").split("\n");
+        for (var i = 0; i < lines.length; i++) {
+          var line = document.createElement("div");
+          line.className = "l";
+          var n = document.createElement("span");
+          n.className = "n";
+          n.textContent = String(i + 1);
+          line.appendChild(n);
+          line.appendChild(document.createTextNode(lines[i]));
+          pre.appendChild(line);
+        }
+        body.innerHTML = "";
+        body.appendChild(pre);
+      })
+      .catch(function () {
+        body.innerHTML = '<p class="fpmodal-wait">This file could not be previewed. Try download instead.</p>';
+      });
+  }
+
+  function toggleFolder(btn) {
+    var dir = btn.closest(".ftdir");
+    if (!dir) {
+      return;
+    }
+    var list = dir.querySelector(":scope > .ftkids");
+    if (!list) {
+      return;
+    }
+    var open = btn.getAttribute("aria-expanded") === "true";
+    btn.setAttribute("aria-expanded", open ? "false" : "true");
+    list.hidden = open;
+  }
+
+  if (!document.__castbotFilesClick) {
+    document.__castbotFilesClick = true;
+    document.addEventListener("click", function (ev) {
+      var t = ev.target;
+      if (!t || !t.closest) {
+        return;
+      }
+      if (t.closest("[data-fpreview-close]")) {
+        ev.preventDefault();
+        closePreview();
+        return;
+      }
+      var prev = t.closest("[data-file-preview]");
+      if (prev) {
+        ev.preventDefault();
+        openPreview(prev);
+        return;
+      }
+      var fold = t.closest(".ftog");
+      if (fold) {
+        ev.preventDefault();
+        toggleFolder(fold);
+      }
+    });
+  }
+
   window.castbotFiles = {
     enqueue: takeFiles,
+    closePreview: closePreview,
     render: function (rows) {
       var box = document.getElementById("fqueue");
       if (!box) return;
@@ -354,15 +481,51 @@
       });
     }
 
+    function filterFilesTree(q) {
+      var rows = document.querySelectorAll(".flist .frow");
+      for (var i = 0; i < rows.length; i++) {
+        var name = rows[i].getAttribute("data-file-name") || (rows[i].querySelector(".t1") || {}).textContent || "";
+        var hit = q === "" || name.toLowerCase().indexOf(q) !== -1;
+        rows[i].hidden = !hit;
+        var li = rows[i].closest(".ftfile");
+        if (li) {
+          li.hidden = !hit;
+        }
+      }
+      var dirs = document.querySelectorAll(".ftree .ftdir");
+      for (var d = 0; d < dirs.length; d++) {
+        var kids = dirs[d].querySelectorAll(".ftkids .frow");
+        var visible = 0;
+        for (var k = 0; k < kids.length; k++) {
+          if (!kids[k].hidden) {
+            visible++;
+          }
+        }
+        var subdirs = dirs[d].querySelectorAll(":scope > .ftkids > .ftdir");
+        for (var s = 0; s < subdirs.length; s++) {
+          if (!subdirs[s].classList.contains("ft-hide")) {
+            visible++;
+          }
+        }
+        if (q !== "" && visible > 0) {
+          dirs[d].classList.remove("ft-hide");
+          var btn = dirs[d].querySelector(".ftog");
+          var list = dirs[d].querySelector(".ftkids");
+          if (btn) {
+            btn.setAttribute("aria-expanded", "true");
+          }
+          if (list) {
+            list.hidden = false;
+          }
+        }
+        dirs[d].classList.toggle("ft-hide", q !== "" && visible === 0);
+      }
+    }
+
     document.addEventListener("input", function (ev) {
       var filter = ev.target;
       if (!filter || filter.id !== "file-filter") return;
-      var q = (filter.value || "").trim().toLowerCase();
-      var rows = document.querySelectorAll(".frow");
-      for (var i = 0; i < rows.length; i++) {
-        var name = (rows[i].querySelector(".t1") || {}).textContent || "";
-        rows[i].hidden = q !== "" && name.toLowerCase().indexOf(q) === -1;
-      }
+      filterFilesTree((filter.value || "").trim().toLowerCase());
     });
 
     var mention = document.getElementById("mention-file");

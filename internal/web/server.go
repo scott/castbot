@@ -478,6 +478,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agents/{id}/uploads", s.postUpload)
 	mux.HandleFunc("GET /agents/{id}/files/{fileID}/download", s.downloadFile)
 	mux.HandleFunc("GET /agents/{id}/files/{fileID}/preview", s.previewFile)
+	mux.HandleFunc("GET /agents/{id}/files/archive", s.downloadArchive)
 	mux.HandleFunc("GET /search", s.search)
 	mux.HandleFunc("POST /agents/{id}", s.updateAgent)
 	mux.HandleFunc("POST /agents/{id}/machine", s.provisionMachine)

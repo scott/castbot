@@ -18,25 +18,29 @@ import (
 var mentionedPath = regexp.MustCompile(`(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*`)
 
 type filesPanel struct {
-	View           string
-	Paused         bool
-	Side           string
-	NoteLead       string
-	NoteRest       string
-	Wake           bool
-	WorkspaceCount int
-	UploadCount    int
-	Groups         []fileGroup
-	Uploads        []fileRow
-	Held           []fileRow
-	Detail         *fileDetail
-	Empty          bool
-	QuotaWarn      bool
-	Foot           string
-	UploadHref     string
-	WorkspaceHref  string
-	UploadsHref    string
-	BackHref       string
+	View             string
+	Paused           bool
+	Side             string
+	NoteLead         string
+	NoteRest         string
+	Wake             bool
+	WorkspaceCount   int
+	UploadCount      int
+	Groups           []fileGroup
+	Tree             []fileTreeNode
+	RootFiles        []fileRow
+	WorkspaceArchive string
+	Uploads          []fileRow
+	UploadsArchive   string
+	Held             []fileRow
+	Detail           *fileDetail
+	Empty            bool
+	QuotaWarn        bool
+	Foot             string
+	UploadHref       string
+	WorkspaceHref    string
+	UploadsHref      string
+	BackHref         string
 }
 
 type fileGroup struct {
@@ -44,12 +48,24 @@ type fileGroup struct {
 	Rows  []fileRow
 }
 
-type fileRow struct {
+type fileTreeNode struct {
 	Name     string
-	Meta     string
-	Href     string
-	Download string
-	Wake     bool
+	Path     string
+	Archive  string
+	Files    []fileRow
+	Children []fileTreeNode
+}
+
+type fileRow struct {
+	ID          string
+	Name        string
+	Meta        string
+	Href        string
+	Download    string
+	Preview     string
+	Previewable bool
+	Markdown    bool
+	Wake        bool
 }
 
 type fileDetail struct {
@@ -100,10 +116,11 @@ func (s *Server) loadFiles(r *http.Request, user store.User, agent store.Agent) 
 	}
 	panel := filesPanel{
 		View: view, Paused: paused,
-		Side:          agent.Name + " only",
-		WorkspaceHref: base + "?panel=files",
-		UploadsHref:   base + "?panel=files&view=uploads",
-		BackHref:      base + "?panel=files",
+		Side:           agent.Name + " only",
+		WorkspaceHref:  base + "?panel=files",
+		UploadsHref:    base + "?panel=files&view=uploads",
+		UploadsArchive: base + "/files/archive?view=uploads",
+		BackHref:       base + "?panel=files",
 	}
 	if view == "uploads" {
 		panel.BackHref = base + "?panel=files&view=uploads"
@@ -129,14 +146,23 @@ func (s *Server) loadFiles(r *http.Request, user store.User, agent store.Agent) 
 		listed = append(listed, row)
 	}
 	panel.UploadCount = len(listed)
+	panel.RootFiles, panel.Tree = buildFileTree(base, workspace, paused, loc, now)
+	panel.WorkspaceArchive = archiveHref(base, "")
 	panel.Groups = groupWorkspace(base, workspace, paused, loc, now)
 	for _, row := range listed {
-		panel.Uploads = append(panel.Uploads, fileRow{
+		item := fileRow{
+			ID:       row.ID,
 			Name:     row.Name,
 			Meta:     "uploads · " + formatSize(row.Size) + " · " + uploadedLabel(row.CreatedAt, now, loc),
 			Href:     base + "?panel=files&file=" + url.QueryEscape(row.ID) + "&view=uploads",
 			Download: base + "/files/" + url.PathEscape(row.ID) + "/download",
-		})
+		}
+		if previewKind(row.Name) && row.Size <= previewCap {
+			item.Previewable = true
+			item.Preview = base + "/files/" + url.PathEscape(row.ID) + "/preview"
+			item.Markdown = strings.EqualFold(path.Ext(row.Name), ".md")
+		}
+		panel.Uploads = append(panel.Uploads, item)
 	}
 	if usage, err := s.store.UploadUsage(r.Context(), user.ID, agent.WorkspaceID); err == nil && usage*10 >= uploadQuota*8 && usage < uploadQuota {
 		panel.QuotaWarn = true
@@ -246,24 +272,113 @@ func textBytes(buf []byte) bool {
 	return true
 }
 
+type treeBuilder struct {
+	name     string
+	path     string
+	files    []fileRow
+	children map[string]*treeBuilder
+}
+
+func (n *treeBuilder) node() *treeBuilder {
+	if n.children == nil {
+		n.children = map[string]*treeBuilder{}
+	}
+	return n
+}
+
+func buildFileTree(base string, rows []store.CachedFile, paused bool, loc *time.Location, now time.Time) ([]fileRow, []fileTreeNode) {
+	root := &treeBuilder{}
+	for _, row := range rows {
+		parts := strings.Split(row.Name, "/")
+		cur := root.node()
+		sofar := ""
+		for i := 0; i < len(parts)-1; i++ {
+			sofar = path.Join(sofar, parts[i])
+			if cur.children[parts[i]] == nil {
+				cur.children[parts[i]] = &treeBuilder{name: parts[i], path: sofar}
+			}
+			cur = cur.children[parts[i]].node()
+		}
+		cur.files = append(cur.files, workspaceRow(base, row, paused, loc, now))
+	}
+	return materializeTree(base, root)
+}
+
+func materializeTree(base string, root *treeBuilder) ([]fileRow, []fileTreeNode) {
+	if root == nil {
+		return nil, nil
+	}
+	sort.Slice(root.files, func(i, j int) bool { return root.files[i].Name < root.files[j].Name })
+	var folders []fileTreeNode
+	names := make([]string, 0, len(root.children))
+	for name := range root.children {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		folders = append(folders, treeFromBuilder(base, root.children[name]))
+	}
+	return root.files, folders
+}
+
+func treeFromBuilder(base string, b *treeBuilder) fileTreeNode {
+	node := fileTreeNode{
+		Name:    b.name,
+		Path:    b.path,
+		Archive: archiveHref(base, b.path),
+		Files:   b.files,
+	}
+	sort.Slice(node.Files, func(i, j int) bool { return node.Files[i].Name < node.Files[j].Name })
+	names := make([]string, 0, len(b.children))
+	for name := range b.children {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		node.Children = append(node.Children, treeFromBuilder(base, b.children[name]))
+	}
+	return node
+}
+
+func archiveHref(base, prefix string) string {
+	q := url.Values{}
+	q.Set("prefix", prefix)
+	return base + "/files/archive?" + q.Encode()
+}
+
+func workspaceRow(base string, row store.CachedFile, paused bool, loc *time.Location, now time.Time) fileRow {
+	dir := path.Dir(row.Name)
+	place := "workspace"
+	if dir != "." && dir != "" {
+		place = "workspace/" + dir
+	}
+	previewable := previewKind(row.Name) && row.Size <= previewCap
+	item := fileRow{
+		ID:       row.ID,
+		Name:     path.Base(row.Name),
+		Meta:     place + " · " + formatSize(row.Size) + " · seen " + seenLabel(row.SeenAt, now, loc),
+		Href:     base + "?panel=files&file=" + url.QueryEscape(row.ID),
+		Download: base + "/files/" + url.PathEscape(row.ID) + "/download",
+		Wake:     paused,
+	}
+	if previewable {
+		item.Previewable = true
+		item.Preview = base + "/files/" + url.PathEscape(row.ID) + "/preview"
+		item.Markdown = strings.EqualFold(path.Ext(row.Name), ".md")
+	}
+	return item
+}
+
 func groupWorkspace(base string, rows []store.CachedFile, paused bool, loc *time.Location, now time.Time) []fileGroup {
 	by := map[string][]fileRow{}
 	var keys []string
 	for _, row := range rows {
 		dir := path.Dir(row.Name)
 		label := ""
-		place := "workspace"
 		if dir != "." && dir != "" {
 			label = dir + "/"
-			place = "workspace/" + dir
 		}
-		item := fileRow{
-			Name:     path.Base(row.Name),
-			Meta:     place + " · " + formatSize(row.Size) + " · seen " + seenLabel(row.SeenAt, now, loc),
-			Href:     base + "?panel=files&file=" + url.QueryEscape(row.ID),
-			Download: base + "/files/" + url.PathEscape(row.ID) + "/download",
-			Wake:     paused,
-		}
+		item := workspaceRow(base, row, paused, loc, now)
 		if _, ok := by[label]; !ok {
 			keys = append(keys, label)
 		}
