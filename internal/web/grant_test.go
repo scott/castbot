@@ -209,6 +209,11 @@ func TestAlwaysApproveSweepDenyAndScope(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, store.GrantLine) || strings.Contains(body, "When Nova needs") || !strings.Contains(body, "Waiting on you") {
 		t.Fatalf("always %d %s", code, body)
 	}
+	for _, id := range []string{clicked.ID, waiting.ID, special.ID, mine.ID} {
+		if !strings.Contains(body, grantCardGone(id)) {
+			t.Fatalf("card %s stayed in the thread %s", id, body)
+		}
+	}
 	assertApprovedVia(t, h, user.ID, clicked.ID)
 	assertApprovedVia(t, h, user.ID, waiting.ID)
 	assertApprovedVia(t, h, user.ID, special.ID)
@@ -297,6 +302,158 @@ func TestAlwaysApproveSweepDenyAndScope(t *testing.T) {
 	h.srv.grantPermission(run.Job{UserID: user.ID, AgentID: chief.ID, RunID: retryRun.ID}, retry)
 	if row, err := h.st.GetApproval(ctx, user.ID, retry.ID); err != nil || row.Status != "pending" {
 		t.Fatalf("retry %#v %v", row, err)
+	}
+}
+
+func TestChatOmitsGrantCards(t *testing.T) {
+	h := newPermitHarness(t)
+	h.srv.pauseSweeps()
+	ctx := context.Background()
+	ip := "203.0.113.37:9"
+	secret := "SECRETTKN-237"
+	user, pass := h.account("omit-grant@example.com", "Demo User", "correct-horse-1")
+	h.login("omit-grant@example.com", "correct-horse-1", pass, ip, false)
+	agent := makeAgent(t, h.st, user.ID, "Atlas")
+	threads, err := h.st.ListThreadsByAgent(ctx, user.ID, agent.ID)
+	if err != nil || len(threads) == 0 {
+		t.Fatal(err)
+	}
+	thread := threads[0]
+	msg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Draft the notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRow, err := h.st.CreateRun(ctx, user.ID, thread.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SetMessageRun(ctx, user.ID, msg.ID, runRow.ID); err != nil {
+		t.Fatal(err)
+	}
+	clicked := mustPermission(t, h.st, user.ID, runRow.ID, "req-click", "grantbash", secret)
+	swept := mustPermission(t, h.st, user.ID, runRow.ID, "req-sweep", "grantsweep", secret)
+	yes := mustPermission(t, h.st, user.ID, runRow.ID, "req-yes", "keepedit", secret)
+	no := mustPermission(t, h.st, user.ID, runRow.ID, "req-no", "keepdeny", secret)
+	if _, ok, err := h.st.ClaimDecision(ctx, user.ID, yes.ID, runRow.ID, "approved", user.ID); err != nil || !ok {
+		t.Fatalf("approve %v %v", ok, err)
+	}
+	if _, ok, err := h.st.ClaimDecision(ctx, user.ID, no.ID, runRow.ID, "denied", user.ID); err != nil || !ok {
+		t.Fatalf("deny %v %v", ok, err)
+	}
+	sweptConn, err := h.st.CreateConnectApproval(ctx, user.ID, agent.ID, thread.ID, runRow.ID, connect.GitHub, "POST /repos/octo/grant", "POST", "/repos/octo/grant", strings.Repeat("ab", 32), h.st.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptConn, err := h.st.CreateConnectApproval(ctx, user.ID, agent.ID, thread.ID, runRow.ID, connect.GitHub, "POST /repos/octo/kept", "POST", "/repos/octo/kept", strings.Repeat("cd", 32), h.st.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.st.DecideConnectApproval(ctx, user.ID, keptConn.ID, "denied"); err != nil || !ok {
+		t.Fatalf("connect deny %v %v", ok, err)
+	}
+
+	code, body := postAlways(h, clicked, ip)
+	if code != http.StatusOK || !strings.Contains(body, store.GrantLine) {
+		t.Fatalf("always %d", code)
+	}
+	for _, id := range []string{clicked.ID, swept.ID, sweptConn.ID} {
+		if !strings.Contains(body, grantCardGone(id)) {
+			t.Fatalf("click left %s in the thread", id)
+		}
+	}
+	for _, id := range []string{yes.ID, no.ID, keptConn.ID} {
+		if strings.Contains(body, grantCardGone(id)) {
+			t.Fatalf("click removed a real decision %s", id)
+		}
+	}
+	assertApprovedVia(t, h, user.ID, clicked.ID)
+	assertApprovedVia(t, h, user.ID, swept.ID)
+	if row, err := h.st.GetConnectApproval(ctx, user.ID, sweptConn.ID); err != nil || row.Status != "approved" || row.Via != store.GrantVia {
+		t.Fatalf("swept connect %#v %v", row, err)
+	}
+	if row, err := h.st.GetApproval(ctx, user.ID, no.ID); err != nil || row.Status != "denied" || row.Via == store.GrantVia {
+		t.Fatalf("deny stayed %#v %v", row, err)
+	}
+
+	later := mustPermission(t, h.st, user.ID, runRow.ID, "req-later", "grantlater", secret)
+	h.srv.grantPermission(run.Job{UserID: user.ID, AgentID: agent.ID, RunID: runRow.ID}, later)
+	assertApprovedVia(t, h, user.ID, later.ID)
+	laterConn, err := h.st.CreateConnectApproval(ctx, user.ID, agent.ID, thread.ID, runRow.ID, connect.GitHub, "POST /repos/octo/later", "POST", "/repos/octo/later", strings.Repeat("ef", 32), h.st.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.st.GrantConnectApproval(ctx, user.ID, laterConn.ID); err != nil || !ok {
+		t.Fatalf("later connect %v %v", ok, err)
+	}
+	assertGrantAudits(t, h, user.ID, 5, secret)
+
+	runRow, err = h.st.GetRun(ctx, user.ID, runRow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.srv.cardsHTML(ctx, user, runRow.ID, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := h.srv.pendingStopHTML(ctx, user, user, false, runRow, "tok", "Stopped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := h.srv.stoppedTurnHTML(ctx, user, user, false, runRow, "partial reply", "tok")
+	shared, err := h.srv.sharedCardsHTML(ctx, user, user, runRow.ID, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []string{clicked.ID, swept.ID, later.ID, sweptConn.ID, laterConn.ID, "grantbash", "grantsweep", "grantlater", "POST /repos/octo/grant", "POST /repos/octo/later", store.GrantLine}
+	reals := []string{yes.ID, no.ID, keptConn.ID, "keepedit", "keepdeny", "POST /repos/octo/kept"}
+	for name, html := range map[string]string{"cards": live, "pending": pending, "stopped": stopped, "shared": shared} {
+		assertChatHidesGrants(t, name, html, grants, reals)
+	}
+	if !strings.Contains(stopped, ">2 approvals<") || strings.Contains(stopped, ">3 approvals<") {
+		t.Fatal("stopped stack count")
+	}
+
+	code, page, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?thread="+url.QueryEscape(thread.ID), "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("live page %d", code)
+	}
+	assertChatHidesGrants(t, "live page", page, grants, reals)
+	if strings.Contains(page, ">2 approvals<") {
+		t.Fatal("live turn stacked cards that are still on the run")
+	}
+
+	if _, _, err := h.st.FinishRun(ctx, user.ID, runRow.ID, "Chief done", 2); err != nil {
+		t.Fatal(err)
+	}
+	code, page, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?thread="+url.QueryEscape(thread.ID), "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("reload %d", code)
+	}
+	assertChatHidesGrants(t, "reload", page, grants, reals)
+	if !strings.Contains(page, ">2 approvals<") || strings.Contains(page, ">3 approvals<") {
+		t.Fatal("reload stack count")
+	}
+
+	other, _ := h.account("omit-other@example.com", "Bea", "correct-horse-1")
+	if _, err := h.st.GetApproval(ctx, other.ID, clicked.ID); err == nil {
+		t.Fatal("other user read the approval")
+	}
+	if _, err := h.st.GetConnectApproval(ctx, other.ID, sweptConn.ID); err == nil {
+		t.Fatal("other user read the connection card")
+	}
+}
+
+func assertChatHidesGrants(t *testing.T, name, html string, grants, reals []string) {
+	t.Helper()
+	for _, needle := range grants {
+		if strings.Contains(html, needle) {
+			t.Fatalf("%s still shows %q", name, needle)
+		}
+	}
+	for _, needle := range reals {
+		if !strings.Contains(html, needle) {
+			t.Fatalf("%s missing %q", name, needle)
+		}
 	}
 }
 

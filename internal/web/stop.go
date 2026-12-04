@@ -210,6 +210,7 @@ func (s *Server) pendingStopHTML(ctx context.Context, account, viewer store.User
 	}
 	view.Cards = append(view.Cards, s.connectCardViews(ctx, account, row.AgentID, csrf)...)
 	view.Cards = append(view.Cards, s.secretDeleteViews(ctx, account, row.AgentID, csrf)...)
+	view.Cards = chatApprovals(view.Cards)
 	view.SecretCards = s.secretCardViews(ctx, account, row.AgentID, csrf)
 	if shared {
 		view = stripLive(view)

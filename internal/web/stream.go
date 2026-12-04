@@ -546,6 +546,7 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 	secrets := s.secretCardViews(ctx, account, runRow.AgentID, csrf)
 	cards = append(cards, s.connectCardViews(ctx, account, runRow.AgentID, csrf)...)
 	cards = append(cards, s.secretDeleteViews(ctx, account, runRow.AgentID, csrf)...)
+	cards = chatApprovals(cards)
 	if shared {
 		cards = stripCardViews(cards)
 		secrets = stripCardViews(secrets)
@@ -774,6 +775,7 @@ func (s *Server) loadLives(r *http.Request, user store.User, threadID string, ag
 			cards = append(cards, connects...)
 			cards = append(cards, deletes...)
 		}
+		cards = chatApprovals(cards)
 		switch row.Status {
 		case "queued", "streaming", "waiting_approval":
 			view := s.paintLive(r.Context(), user, row, agent, from(r).CSRF)

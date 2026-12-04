@@ -950,10 +950,32 @@ func presentMessages(msgs []store.Message, agent agentView, now time.Time, loc *
 	return out
 }
 
+// chatApprovals drops cards Always approve settled on its own.
+// The thread keeps a card only when a person had to decide that call.
+func chatApprovals(cards []cardView) []cardView {
+	n := 0
+	for _, card := range cards {
+		if !card.Grant {
+			n++
+		}
+	}
+	if n == len(cards) {
+		return cards
+	}
+	out := make([]cardView, 0, n)
+	for _, card := range cards {
+		if card.Grant {
+			continue
+		}
+		out = append(out, card)
+	}
+	return out
+}
+
 func weaveCards(msgs []msgView, cards []cardView, live map[string]bool) []msgView {
 	var kept []cardView
 	for _, card := range cards {
-		if live[card.RunID] {
+		if card.Grant || live[card.RunID] {
 			continue
 		}
 		kept = append(kept, card)
@@ -1209,7 +1231,7 @@ found:
 					cards = append(cards, card)
 				}
 			}
-			p.Lives[i].Cards = cards
+			p.Lives[i].Cards = chatApprovals(cards)
 		}
 		p.Lives[i] = stripLive(p.Lives[i])
 	}
