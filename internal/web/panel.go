@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -161,7 +162,11 @@ func mostRecentAgent(agents []store.Agent) store.Agent {
 
 func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.User, agent store.Agent, p *page) bool {
 	panel := requestedPanel(r)
-	if wantsConfirm(r) || wantsRollback(r) {
+	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
+		panel = "machine"
+	}
+	p.Computer = agent.Size == host.LargeSize
+	if panel == "computer" && !p.Computer {
 		panel = "machine"
 	}
 	if p.Panel == "files" {
@@ -314,7 +319,9 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	rows = append(rows, glanceRow{Title: routineTitle, Sub: routineSub, Href: base + "?panel=routines"})
 	fileTitle, fileSub := s.fileGlance(r, user, agent, loc)
 	rows = append(rows, glanceRow{Title: fileTitle, Sub: fileSub, Href: base + "?panel=files"})
-	rows = append(rows, glanceRow{Title: "Computer", Sub: "Open the screen", Href: base + "?panel=computer"})
+	if p.Computer {
+		rows = append(rows, glanceRow{Title: "Computer", Sub: "Open the screen", Href: base + "?panel=computer"})
+	}
 	p.Glance = rows
 }
 

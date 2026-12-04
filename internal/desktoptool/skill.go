@@ -34,9 +34,9 @@ const (
 	shimCommand = "/usr/local/bin/castbot-mcp"
 )
 
-const skillBody = `The screen is a desktop with Browser, Terminal, and Files. Use this computer when the person asks you to open a site, read a page, or fill a form.
+const skillBody = `The screen is a Linux desktop with a browser, a terminal, and a file manager. Use this computer when the person asks you to open a site, read a page, or fill a form.
 
-Call desktop_open first. If it says the machine is too small, tell the person a computer needs a medium machine or a larger one. Do not keep trying.
+Call desktop_open first. If it says the machine is too small, tell the person a computer needs a large machine, 8 vCPU and 16 GiB. Do not keep trying.
 
 Call desktop_goto with the address. That call asks the person before the page opens. Use only http and https addresses.
 

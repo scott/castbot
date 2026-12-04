@@ -10,7 +10,7 @@ func TestSmallMachineDoesNotOpen(t *testing.T) {
 	s := NewSession()
 	d := &fakeDriver{}
 	s.UseDriver(d)
-	s.SetMemory(func() int { return 2048 })
+	s.SetMemory(func() int { return 4096 })
 	text, isErr := s.Call(context.Background(), ToolOpen, nil)
 	if !isErr || text != TooSmall || d.opens != 0 {
 		t.Fatalf("%s %v opens=%d", text, isErr, d.opens)
@@ -25,7 +25,7 @@ func TestToolProtocolAndLock(t *testing.T) {
 	s := NewSession()
 	d := &fakeDriver{}
 	s.UseDriver(d)
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	text, isErr := s.Call(context.Background(), ToolOpen, nil)
@@ -116,7 +116,7 @@ func TestOpenReopensWhenCaptureFails(t *testing.T) {
 		return d, nil
 	}
 	s := NewSession()
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	if text, isErr := s.Call(context.Background(), ToolOpen, nil); isErr || text != Opened || len(drivers) != 1 {

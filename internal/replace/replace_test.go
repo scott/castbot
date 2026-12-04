@@ -261,6 +261,36 @@ func TestReplaceKeepsMachineSize(t *testing.T) {
 	}
 }
 
+func TestReplaceUpgradeGrowsTheMachine(t *testing.T) {
+	ctx := context.Background()
+	small := newRigSize(t, "running", "1:2048")
+	opt := small.opt(t.TempDir())
+	opt.UpgradeSize = "8:16384"
+	if _, err := Run(ctx, small.st, small.fake, opt); err != nil {
+		t.Fatal(err)
+	}
+	if len(small.fake.Creates) != 1 || small.fake.Creates[0].CPU != 8 || small.fake.Creates[0].MemoryMiB != 16384 {
+		t.Fatalf("create %+v", small.fake.Creates)
+	}
+	agent, err := small.st.GetAgent(ctx, small.user.ID, small.agent.ID)
+	if err != nil || agent.Size != "8:16384" {
+		t.Fatalf("size %s %v", agent.Size, err)
+	}
+	large := newRigSize(t, "running", "8:16384")
+	down := large.opt(t.TempDir())
+	down.UpgradeSize = "2:4096"
+	if _, err := Run(ctx, large.st, large.fake, down); err != nil {
+		t.Fatal(err)
+	}
+	if len(large.fake.Creates) != 1 || large.fake.Creates[0].CPU != 8 || large.fake.Creates[0].MemoryMiB != 16384 {
+		t.Fatalf("shrink create %+v", large.fake.Creates)
+	}
+	agent, err = large.st.GetAgent(ctx, large.user.ID, large.agent.ID)
+	if err != nil || agent.Size != "8:16384" {
+		t.Fatalf("shrink size %s %v", agent.Size, err)
+	}
+}
+
 func TestReplaceWakesPausedMachineOnce(t *testing.T) {
 	r := newRig(t, "paused")
 	if _, err := Run(context.Background(), r.st, r.fake, r.opt(t.TempDir())); err != nil {

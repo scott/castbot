@@ -258,7 +258,7 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		}
 	}
 	panelAsk := requestedPanel(r)
-	if wantsConfirm(r) || wantsRollback(r) {
+	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
 		panelAsk = "machine"
 	}
 	if tab == "machine" || tab == "" || panelAsk == "machine" || strings.HasSuffix(r.URL.Path, "/machine/card") {

@@ -412,6 +412,24 @@ func (s *Store) SetAgentModel(ctx context.Context, userID, agentID, model string
 	return rowsAffected(res)
 }
 
+// SetAgentSize changes the saved machine size for one of the caller's agents.
+// The live machine stays the size it was created at until a replace.
+func (s *Store) SetAgentSize(ctx context.Context, userID, id, size string) error {
+	switch size {
+	case "1:2048", "2:4096", "8:16384":
+	default:
+		return ErrInvalid
+	}
+	if _, err := s.GetAgent(ctx, userID, id); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET size = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, size, id, userID)
+	if err != nil {
+		return err
+	}
+	return rowsAffected(res)
+}
+
 // UpdateAgent changes the title of one of the caller's agents.
 func (s *Store) UpdateAgent(ctx context.Context, userID, id, title string) error {
 	if len(title) > 80 {

@@ -380,6 +380,53 @@ func TestReplaceCleanupDoesNotLockTheAgent(t *testing.T) {
 	}
 }
 
+func TestUpgradeOffersOnlyALargerSize(t *testing.T) {
+	ip := "203.0.113.90:9"
+	h := newHarness(t)
+	h.srv.SetHost(host.NewFake(), "example.invalid/castbot-runtime:ff6d7ea", "https://castbot.example")
+	user, secret := h.account("ada-size@example.com", "Ada", "correct-horse-1")
+	h.login("ada-size@example.com", "correct-horse-1", secret, ip, false)
+	other, _ := h.account("bea-size@example.com", "Bea", "correct-horse-1")
+	sec, err := h.st.SystemSection(context.Background(), user.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := h.st.CreateAgent(context.Background(), user.ID, store.AgentInput{
+		SectionID: sec.ID, Name: "Atlas", Title: "Docs helper", Status: "ready", Model: "model-large", Size: "2:4096",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, "castbot-old", "example.invalid/castbot-runtime:7b5e414"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-old", "https://old.example", "running", ""); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)
+	if code != 200 || !strings.Contains(body, "Upgrade to Large") || strings.Contains(body, "Upgrade to Medium") || strings.Contains(body, ">Computer<") {
+		t.Fatalf("medium machine %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/machine/resize?size=8:16384", "", ip, nil)
+	if code != 200 || !strings.Contains(body, "Upgrade to 8 vCPU / 16 GiB?") || !strings.Contains(body, `name="size" value="8:16384"`) {
+		t.Fatalf("confirm %d", code)
+	}
+	code, _, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/machine/resize?size=1:2048", "", ip, nil)
+	if code != http.StatusBadRequest {
+		t.Fatalf("shrink %d", code)
+	}
+	useSession(t, h, other.ID, ip)
+	code, body, _ = h.do(http.MethodPost, "/agents/"+agent.ID+"/machine/resize", h.form(url.Values{"size": {"8:16384"}}), ip, nil)
+	if code != http.StatusNotFound || strings.Contains(body, "8 vCPU") {
+		t.Fatalf("other user %d", code)
+	}
+	useSession(t, h, user.ID, ip)
+	code, _, hdr := h.do(http.MethodPost, "/agents/"+agent.ID+"/machine/resize", h.form(url.Values{"size": {"8:16384"}}), ip, nil)
+	if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "/machine") {
+		t.Fatalf("upgrade %d %s", code, hdr.Get("Location"))
+	}
+}
+
 func httptestReq(t *testing.T, method, path, token string) *http.Request {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(`{"entries":[]}`))

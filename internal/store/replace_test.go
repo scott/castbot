@@ -142,7 +142,7 @@ func TestReplaceLockAndTokenBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeGen := beforeLive.StateGen
-	if err := st.SwitchReplacement(ctx, owner.ID, row.ID, next, ""); err != nil {
+	if err := st.SwitchReplacement(ctx, owner.ID, row.ID, next, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.UserForAgentToken(ctx, agent.ID, liveToken); err != ErrNotFound {

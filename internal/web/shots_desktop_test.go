@@ -46,6 +46,9 @@ func shootDesktop(t *testing.T, browser context.Context, dir string, width, heig
 		t.Fatal(err)
 	}
 	agent := seedAgent(t, h.st, user.ID, "Atlas")
+	if err := h.st.SetAgentSize(context.Background(), user.ID, agent.ID, "8:16384"); err != nil {
+		t.Fatal(err)
+	}
 	token := readyMachine(t, h, fake, agent, "vm-desk", "running")
 	page := "/agents/" + agent.ID + "?panel=computer"
 	needle := `(function(){var t=document.body.innerText||'';return t.indexOf('Take control')>=0&&t.indexOf('Give back')>=0&&t.indexOf('The screen stays on this agent.')>=0&&t.indexOf('\u2014')<0;})()`

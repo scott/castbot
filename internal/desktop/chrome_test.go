@@ -37,7 +37,7 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewSession()
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(profile)
 	s.SetDownloads(downloads)
 	t.Cleanup(func() {
