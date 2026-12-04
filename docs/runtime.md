@@ -21,7 +21,7 @@ The image is Debian bookworm with Python 3.11, castlet, and the Cast runtime fro
 | doctl | `2.4.0` official linux-amd64 tarball |
 | Xvfb | Debian bookworm `2:21.1.7-3+deb12u12` |
 | openbox | Debian bookworm `3.6.1-10` |
-| Chromium | Debian bookworm `150.0.7871.100-1~deb12u1` |
+| Chromium | Debian bookworm security `156.0.8078.114-1~deb12u1`, with `chromium-common` at the same version |
 | fonts-liberation | Debian bookworm `1:1.07.4-11` |
 
 The four downloaded archives are checked with SHA256 during the image build. The apt packages are pinned to those versions. Their dependencies come from the Debian archive and are not hashed one by one. castlet starts as root. A separate process stays root and only starts the Cast runtime as `nobody` and runs commands as `agent`. The rest of castlet continues as `nobody`. The image has no agent and no provider key.

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Pins for the shared runtime image. URL artifacts are checked with SHA256.
 # Apt packages are pinned to the bookworm versions current on 12 November 2026.
-# The computer packages were pinned to the bookworm archive on 4 December 2026.
+# The computer packages were pinned to bookworm on 4 December 2026.
+# Chromium follows the security pocket, which replaces the copy in main.
 # Their dependencies follow that snapshot of the Debian archive and are not
 # hashed one by one. The script fails closed if a checksum or a pin does not match.
 set -eu
@@ -15,7 +16,8 @@ apt-get install -y --no-install-recommends \
   build-essential='12.9' \
   xvfb='2:21.1.7-3+deb12u12' \
   openbox='3.6.1-10' \
-  chromium='150.0.7871.100-1~deb12u1' \
+  chromium='156.0.8078.114-1~deb12u1' \
+  chromium-common='156.0.8078.114-1~deb12u1' \
   fonts-liberation='1:1.07.4-11'
 rm -rf /var/lib/apt/lists/*
 
