@@ -24,6 +24,8 @@ type Invite struct {
 	DisplayName string
 	ExpiresAt   string
 	CreatedAt   string
+	// Kind is "join" for a new account and "reset" for a new password.
+	Kind string
 }
 
 // migrateV29 adds workspace invites and the humans on a group thread.
@@ -160,7 +162,7 @@ func (s *Store) ListInvites(ctx context.Context, userID string) ([]Invite, error
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND accepted_user_id = '' ORDER BY created_at`, userID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND accepted_user_id = '' AND kind = 'join' ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +178,20 @@ func (s *Store) ListInvites(ctx context.Context, userID string) ([]Invite, error
 	return out, rows.Err()
 }
 
-// RevokeInvite deletes one of the caller's pending invites.
+// RevokeInvite deletes one pending invite.
+// An owner can revoke any pending invite in the workspace.
+// Anyone else can revoke only a row they created.
 func (s *Store) RevokeInvite(ctx context.Context, userID, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM invites WHERE id = ? AND user_id = ? AND accepted_user_id = ''`, id, userID)
+	user, err := s.GetUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	var res sql.Result
+	if user.Role == "owner" && !user.Disabled {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM invites WHERE id = ? AND workspace_id = ? AND accepted_user_id = ''`, id, user.WorkspaceID)
+	} else {
+		res, err = s.db.ExecContext(ctx, `DELETE FROM invites WHERE id = ? AND user_id = ? AND accepted_user_id = ''`, id, userID)
+	}
 	if err != nil {
 		return err
 	}
@@ -193,8 +206,8 @@ func (s *Store) PeekInvite(ctx context.Context, token string) (Invite, error) {
 		return Invite{}, ErrNotFound
 	}
 	var row Invite
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE token_hash = ? AND accepted_user_id = '' AND expires_at > ?`,
-		tokenHash(token), s.stamp(s.Now())).Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Email, &row.DisplayName, &row.ExpiresAt, &row.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at, kind FROM invites WHERE token_hash = ? AND accepted_user_id = '' AND expires_at > ?`,
+		tokenHash(token), s.stamp(s.Now())).Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Email, &row.DisplayName, &row.ExpiresAt, &row.CreatedAt, &row.Kind)
 	if err != nil {
 		return Invite{}, scanErr(err)
 	}
@@ -212,6 +225,9 @@ func (s *Store) AcceptInvite(ctx context.Context, token, passwordHash, totp stri
 	row, err := s.PeekInvite(ctx, token)
 	if err != nil {
 		return User{}, err
+	}
+	if row.Kind == "reset" {
+		return s.acceptReset(ctx, row, passwordHash)
 	}
 	owner, err := s.GetUser(ctx, row.UserID)
 	if err != nil {

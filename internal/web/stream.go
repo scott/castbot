@@ -127,6 +127,11 @@ func (s *Server) loadRunParty(r *http.Request, viewer store.User) (runParty, err
 	if !errors.Is(err, store.ErrNotFound) {
 		return runParty{}, err
 	}
+	if owner, runRow, err := s.store.StewardRun(r.Context(), viewer.ID, r.PathValue("id")); err == nil {
+		return runParty{owner: owner, run: runRow}, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return runParty{}, err
+	}
 	owner, _, runRow, err := s.store.TeamRun(r.Context(), viewer.ID, r.PathValue("id"))
 	if err != nil {
 		return runParty{}, err

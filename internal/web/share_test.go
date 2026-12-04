@@ -91,7 +91,7 @@ func TestShareChatRead(t *testing.T) {
 		t.Fatal("poll mounted before anyone was shared")
 	}
 	code, settings, _ := h.do(http.MethodGet, "/settings", "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(settings, "People here can be added to a group chat, or to one bot and its chat.") || strings.Contains(settings, "People here share group chats you add them to.") {
+	if code != http.StatusOK || !strings.Contains(settings, "An owner can change a person's role, choose which bots they can open, send a new sign-in link, or remove a member.") || strings.Contains(settings, "People here share group chats you add them to.") {
 		t.Fatal("settings people copy")
 	}
 
@@ -222,7 +222,7 @@ func TestShareChatRead(t *testing.T) {
 		t.Fatalf("third avatar %d", code)
 	}
 	code, settings, _ = h.do(http.MethodGet, "/settings", "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(settings, "People here can be added to a group chat, or to one bot and its chat.") || !strings.Contains(settings, "The owner invites people to this workspace.") || strings.Contains(settings, "Create invite") {
+	if code != http.StatusOK || !strings.Contains(settings, "An owner can change a person's role, choose which bots they can open, send a new sign-in link, or remove a member.") || !strings.Contains(settings, "The owner invites people to this workspace.") || strings.Contains(settings, "Create invite") {
 		t.Fatal("member settings")
 	}
 

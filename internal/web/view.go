@@ -91,6 +91,14 @@ type memberView struct {
 	You, Checked          bool
 }
 
+// personPage is one workspace person an owner can manage.
+type personPage struct {
+	ID, Name, Email, Role, RoleValue, Section string
+	Confirm                                   bool
+	Own, Access                               []agentView
+	PendingID                                 string
+}
+
 type inviteView struct {
 	ID, Email, Name, When string
 }
@@ -254,6 +262,9 @@ type page struct {
 	CanInvite           bool
 	InviteLink          string
 	InviteEmail         string
+	ResetInvite         bool
+	StewardOf           string
+	Person              personPage
 	InviteSecret        string
 	InviteURL           string
 	PathToken           string
@@ -340,7 +351,7 @@ func finish(p page) page {
 		if p.Replace.Confirm || p.Replace.RollbackConfirm {
 			p.BodyClass += " p-confirm"
 		}
-	case "settings", "password", "stub", "new", "edit", "connections", "group-new", "pages":
+	case "settings", "password", "stub", "new", "edit", "connections", "group-new", "pages", "person":
 		p.BodyClass = "p-main no-bnav"
 	case "group":
 		p.BodyClass = "p-chat"

@@ -1,14 +1,16 @@
 {{define "invite"}}
 {{template "docOpen" .}}
 <div class="auth-card">
-<h1>Join {{.StubTitle}}</h1>
-<p class="muted">{{.Text}} invited {{.StubBody}} ({{.Email}}). Choose a password of 12 or more characters. You can turn on two-factor later in Settings.</p>
+{{if .ResetInvite}}<h1>Set a new password</h1>
+<p class="muted">Choose a new password for {{.Email}}. This replaces the old password and turns off the authenticator.</p>
+{{else}}<h1>Join {{.StubTitle}}</h1>
+<p class="muted">{{.Text}} invited {{.StubBody}} ({{.Email}}). Choose a password of 12 or more characters. You can turn on two-factor later in Settings.</p>{{end}}
 {{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
 <form method="post" action="/invite/{{.PathToken}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><span class="lab">Password</span><div class="inp"><input type="password" name="password" minlength="12" autocomplete="new-password" aria-label="Password" required></div></div>
 <div class="field"><span class="lab">Password again</span><div class="inp"><input type="password" name="again" minlength="12" autocomplete="new-password" aria-label="Password again" required></div></div>
-<button class="btn pri lg wide" type="submit">Create account</button>
+<button class="btn pri lg wide" type="submit">{{if .ResetInvite}}Save password{{else}}Create account{{end}}</button>
 </form>
 </div>
 {{template "docClose" .}}

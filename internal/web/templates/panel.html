@@ -62,6 +62,7 @@
 <aside class="pane s19pane{{if and (eq .Panel "routines") .Routines.Wide}} wide{{end}}" id="agent-panel" role="complementary" aria-label="{{.Agent.Name}} panel">
 <div class="pane-h s19ph"><a class="btn ghost pclose-ph ph-only" href="/agents/{{.Agent.ID}}" data-close-panel aria-label="Back to chat">{{template "backsvg" .}}Chat</a><span class="av {{.Agent.Color}} lg dt-only" aria-hidden="true">{{.Agent.Letter}}</span><div class="grow"><div class="nm">{{.Agent.Name}}</div><div class="sub">{{.Agent.Title}}</div></div><a class="btn ghost sm pclose dt-only" href="/agents/{{.Agent.ID}}" data-close-panel aria-label="Close agent panel (Esc)">{{template "xsvg" .}}Close</a></div>
 {{template "panelTabs" .}}
+{{if .StewardOf}}<p class="fineprint">Created by {{.StewardOf}}.</p>{{end}}
 {{end}}
 
 {{define "agentPane"}}
