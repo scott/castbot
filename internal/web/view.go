@@ -280,6 +280,7 @@ type page struct {
 	Vault               vaultView
 	Connections         connPage
 	Panel               string
+	Computer            bool
 	Desk                string
 	LowSpace            bool
 	Files               filesPanel

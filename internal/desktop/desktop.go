@@ -15,9 +15,9 @@ import (
 const (
 	Width  = 1280
 	Height = 800
-	// MinMemoryMiB is the smallest machine that can run the browser beside
-	// the runtime. A 2 GiB machine is refused and the browser is not started.
-	MinMemoryMiB = 3072
+	// MinMemoryMiB is the smallest machine that can run the desktop beside
+	// the runtime. A 2 GiB or 4 GiB machine is refused and the desktop is not started.
+	MinMemoryMiB = 8192
 	// DefaultAddr is the loopback session. Castlet reaches it on the guest.
 	DefaultAddr = "127.0.0.1:8091"
 
@@ -30,7 +30,7 @@ const (
 	ToolScroll   = "desktop_scroll"
 	ToolHandback = "desktop_handback"
 
-	TooSmall     = "This machine is too small for a computer. A computer needs a medium machine, 2 vCPU and 4 GiB, or a larger one."
+	TooSmall     = "This machine is too small for a computer. A computer needs a large machine, 8 vCPU and 16 GiB."
 	Opening      = "Opening the computer."
 	NotOpen      = "The computer is not open."
 	NotInstalled = "The computer browser is not installed."

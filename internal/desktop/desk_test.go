@@ -6,6 +6,7 @@ import (
 	"image/jpeg"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestDeskShowsBrowserTerminalAndFiles(t *testing.T) {
 	}
 	defer os.RemoveAll(root)
 	opened := make(chan struct{}, 1)
-	sh, err := startDesk(display, root, func() { opened <- struct{}{} })
+	sh, err := startDesk(display, root, func() { opened <- struct{}{} }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +104,63 @@ func TestDeskShowsBrowserTerminalAndFiles(t *testing.T) {
 			t.Fatalf("files window %d %d %d", r, g, b)
 		}
 		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+func TestXfceDesktopPaints(t *testing.T) {
+	if _, err := exec.LookPath("xfce4-session"); err != nil {
+		t.Skip("no xfce")
+	}
+	if _, err := exec.LookPath("dbus-run-session"); err != nil {
+		t.Skip("no dbus")
+	}
+	if _, err := exec.LookPath("Xvfb"); err != nil {
+		t.Skip("no xvfb")
+	}
+	display, xvfb, err := startXvfb()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	wm, home := startDesktopWM(display, root)
+	if wm == nil {
+		killGroup(xvfb)
+		t.Fatal("session")
+	}
+	t.Cleanup(func() {
+		killGroup(wm)
+		killGroup(xvfb)
+		_ = os.RemoveAll(home)
+	})
+	browser, err := os.ReadFile(filepath.Join(home, "Desktop", "browser.desktop"))
+	if err != nil || !bytes.Contains(browser, []byte("/launch?name=browser")) {
+		t.Fatalf("browser launcher %v", err)
+	}
+	for _, name := range []string{"terminal.desktop", "files.desktop"} {
+		if _, err := os.Stat(filepath.Join(home, "Desktop", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh, err := startDesk(display, root, func() {}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sh.Close)
+	deadline := time.Now().Add(12 * time.Second)
+	for {
+		buf, err := sh.jpeg()
+		if err != nil {
+			t.Fatal(err)
+		}
+		img := mustJPEG(t, buf)
+		r, g, b := at(img, 640, 400)
+		if r+g+b > 30 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("desktop stayed black %d %d %d", r, g, b)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 

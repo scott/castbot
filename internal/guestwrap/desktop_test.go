@@ -16,7 +16,7 @@ import (
 func TestDesktopMCPUsesTheLocalSession(t *testing.T) {
 	s := desktop.NewSession()
 	s.UseDriver(&recordingDriver{})
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

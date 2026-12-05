@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/replace"
 	"github.com/scott/castbot/internal/store"
 )
@@ -49,6 +50,13 @@ type replaceView struct {
 	NoMachine                                   bool
 	LogNote                                     string
 	Poll                                        bool
+	Upgrades                                    []sizeOffer
+	UpgradeConfirm                              bool
+	UpgradeSize, UpgradeLabel                   string
+}
+
+type sizeOffer struct {
+	Value, Title, Detail string
 }
 
 func (s *Server) attachReplace(ctx context.Context, user store.User, agent store.Agent, vm machineView, p *page) {
@@ -152,6 +160,15 @@ func (s *Server) replaceView(ctx context.Context, user store.User, agent store.A
 	}
 	if confirm && out.CanReplace {
 		out.Confirm = true
+		out.PausedNote = has && live.State == "paused"
+	}
+	if out.CanReplace {
+		out.Upgrades = upgradeOffers(agent.Size)
+	}
+	if size, _ := ctx.Value(resizeKey{}).(string); size != "" && out.CanReplace && host.Larger(agent.Size, size) {
+		out.UpgradeConfirm = true
+		out.UpgradeSize = size
+		out.UpgradeLabel = sizeLabel(size)
 		out.PausedNote = has && live.State == "paused"
 	}
 	if !out.Lock && out.HasImage {
@@ -430,12 +447,42 @@ func (s *Server) machineCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postReplace(w http.ResponseWriter, r *http.Request) {
+	s.launchReplace(w, r, "")
+}
+
+func (s *Server) confirmResize(w http.ResponseWriter, r *http.Request) {
 	user, _, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
 	if s.missing(w, err) {
+		return
+	}
+	size := r.URL.Query().Get("size")
+	if !host.Larger(agent.Size, size) {
+		writeText(w, http.StatusBadRequest, "Bad request\n")
+		return
+	}
+	ctx := context.WithValue(r.Context(), resizeKey{}, size)
+	s.renderChat(w, r.WithContext(ctx), user, agent.ID, false, "machine", http.StatusOK, "")
+}
+
+func (s *Server) postResize(w http.ResponseWriter, r *http.Request) {
+	s.launchReplace(w, r, r.FormValue("size"))
+}
+
+func (s *Server) launchReplace(w http.ResponseWriter, r *http.Request, upgrade string) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	if upgrade != "" && !host.Larger(agent.Size, upgrade) {
+		writeText(w, http.StatusBadRequest, "Bad request\n")
 		return
 	}
 	if s.replacing(r.Context(), user.ID, agent.ID) {
@@ -469,6 +516,7 @@ func (s *Server) postReplace(w http.ResponseWriter, r *http.Request) {
 			UserID: user.ID, AgentID: agent.ID,
 			ActorKind: "user", ActorID: user.ID, Actor: "web:" + user.Email,
 			Image: image, PublicURL: publicURL, DataDir: s.dataDir,
+			UpgradeSize: upgrade,
 		})
 		if err != nil {
 			log.Printf("replace finished agent %s class %s", agent.ID, replaceClass(err))
@@ -560,4 +608,30 @@ type confirmKey struct{}
 func wantsConfirm(r *http.Request) bool {
 	v, _ := r.Context().Value(confirmKey{}).(bool)
 	return v
+}
+
+type resizeKey struct{}
+
+func resizeTarget(r *http.Request) string {
+	size, _ := r.Context().Value(resizeKey{}).(string)
+	return size
+}
+
+func upgradeOffers(current string) []sizeOffer {
+	var out []sizeOffer
+	if host.Larger(current, "2:4096") {
+		out = append(out, sizeOffer{
+			Value:  "2:4096",
+			Title:  "Upgrade to Medium",
+			Detail: "2 vCPU / 4 GiB. Starts a new machine at this size and copies memory and workspace files.",
+		})
+	}
+	if host.Larger(current, host.LargeSize) {
+		out = append(out, sizeOffer{
+			Value:  host.LargeSize,
+			Title:  "Upgrade to Large",
+			Detail: "8 vCPU / 16 GiB. Starts a new machine at this size and copies memory and workspace files. The computer is on a large machine.",
+		})
+	}
+	return out
 }

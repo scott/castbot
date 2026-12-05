@@ -616,7 +616,7 @@ func (s *Store) CleanupPending(ctx context.Context, userID, agentID string) (boo
 
 // SwitchReplacement inserts the new live row, retires the old one, and revokes the old token.
 // The plaintext token is copied onto agent_vms and removed from the staging table.
-func (s *Store) SwitchReplacement(ctx context.Context, userID, id, token, healthVersion string) error {
+func (s *Store) SwitchReplacement(ctx context.Context, userID, id, token, healthVersion, upgradeSize string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return ErrInvalid
@@ -688,6 +688,12 @@ VALUES (?, ?, ?, ?, ?, ?, 0)`,
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(size, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, row.AgentID, userID).Scan(&size); err != nil {
 		return err
 	}
+	if next := strings.TrimSpace(upgradeSize); upgradeRank(next) > upgradeRank(size) {
+		if _, err := tx.ExecContext(ctx, `UPDATE agents SET size = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, next, row.AgentID, userID); err != nil {
+			return err
+		}
+		size = next
+	}
 	if err := s.noteUsageTx(ctx, tx, row.WorkspaceID, userID, row.AgentID, row.OldVMID, size, ""); err != nil {
 		return err
 	}
@@ -695,6 +701,19 @@ VALUES (?, ?, ?, ?, ?, ?, 0)`,
 		return err
 	}
 	return tx.Commit()
+}
+
+func upgradeRank(size string) int {
+	switch size {
+	case "1:2048":
+		return 1
+	case "2:4096":
+		return 2
+	case "8:16384":
+		return 3
+	default:
+		return 0
+	}
 }
 
 // FinishReplacement marks the replace succeeded. deletePending stays set when the old machine is still up.

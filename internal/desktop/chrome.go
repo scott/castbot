@@ -58,6 +58,7 @@ type chromeDriver struct {
 	cmd           *exec.Cmd
 	xvfb          *exec.Cmd
 	wm            *exec.Cmd
+	home          string
 }
 
 func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
@@ -75,19 +76,24 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	c.display = display
 	c.xvfb = cmd
 	c.opt = opt
-	if wm, err := exec.LookPath("openbox"); err == nil {
-		w := exec.Command(wm)
+	root := filepath.Dir(opt.Downloads)
+	session := false
+	if wm, home := startDesktopWM(display, root); wm != nil {
+		c.wm = wm
+		c.home = home
+		session = true
+	} else if bin, err := exec.LookPath("openbox"); err == nil {
+		w := exec.Command(bin)
 		w.Env = append(os.Environ(), "DISPLAY="+display)
 		w.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := w.Start(); err == nil {
 			c.wm = w
 		}
 	}
-	root := filepath.Dir(opt.Downloads)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sh, err := startDesk(display, root, c.showBrowser)
+	sh, err := startDesk(display, root, c.showBrowser, session)
 	if err != nil {
 		return err
 	}
@@ -96,6 +102,9 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	c.mu.Unlock()
 	return nil
 }
+
+// ShowBrowser opens the browser window from the desktop Browser icon.
+func (c *chromeDriver) ShowBrowser() { c.showBrowser() }
 
 // showBrowser opens the browser window from the Browser icon.
 func (c *chromeDriver) showBrowser() {
@@ -320,6 +329,10 @@ func (c *chromeDriver) Close() {
 	}
 	killGroup(c.wm)
 	killGroup(c.xvfb)
+	if c.home != "" {
+		_ = os.RemoveAll(c.home)
+		c.home = ""
+	}
 	c.cmd = nil
 	c.wm = nil
 	c.xvfb = nil

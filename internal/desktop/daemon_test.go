@@ -14,7 +14,7 @@ import (
 func TestDaemonLockOverSocket(t *testing.T) {
 	s := NewSession()
 	s.UseDriver(&fakeDriver{})
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -113,7 +113,7 @@ func TestDaemonLockOverSocket(t *testing.T) {
 func TestHeldRouteLocksWithoutReplacingTheViewer(t *testing.T) {
 	s := NewSession()
 	s.UseDriver(&fakeDriver{})
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -195,7 +195,7 @@ func TestLiveViewOpensTheComputer(t *testing.T) {
 	fake := &fakeDriver{}
 	s := NewSession()
 	s.UseDriver(fake)
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -232,7 +232,7 @@ func TestLiveViewRefusesASmallMachine(t *testing.T) {
 	fake := &fakeDriver{}
 	s := NewSession()
 	s.UseDriver(fake)
-	s.SetMemory(func() int { return 2048 })
+	s.SetMemory(func() int { return 4096 })
 	s.SetProfile(t.TempDir())
 	s.SetDownloads(t.TempDir())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

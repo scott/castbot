@@ -47,36 +47,38 @@ var deskIcons = []iconSpec{
 	{label: "Files", tile: [3]uint8{196, 161, 90}, glyph: [3]uint8{247, 244, 238}},
 }
 
-// desk is the desktop drawn on the agent display: three icons, a file
-// window, and a terminal. Frames are the whole screen, so the owner sees
-// the desktop rather than only the browser page.
+// desk captures the display and injects pointer and keyboard events.
+// When no desktop session is running it also draws the launcher. Frames are
+// the whole screen, so the owner sees the desktop rather than only the browser.
 type desk struct {
-	mu        sync.Mutex
-	X         *xgb.Conn
-	display   string
-	root      xproto.Window
-	win       xproto.Window
-	files     xproto.Window
-	gc        xproto.Gcontext
-	wmClass   xproto.Atom
-	red       uint
-	green     uint
-	blue      uint
-	lsb       bool
-	bpp       int
-	fontOK    bool
-	closed    bool
-	filesOn   bool
-	showUp    bool
-	rootDir   string
-	cwd       string
-	entries   []string
-	terms     []*exec.Cmd
-	keys      map[string]byte
-	onBrowser func()
+	mu         sync.Mutex
+	X          *xgb.Conn
+	display    string
+	root       xproto.Window
+	win        xproto.Window
+	files      xproto.Window
+	gc         xproto.Gcontext
+	wmClass    xproto.Atom
+	red        uint
+	green      uint
+	blue       uint
+	lsb        bool
+	bpp        int
+	fontOK     bool
+	closed     bool
+	filesOn    bool
+	showUp     bool
+	rootDir    string
+	cwd        string
+	entries    []string
+	terms      []*exec.Cmd
+	keys       map[string]byte
+	shiftDown  bool
+	shiftExtra bool
+	onBrowser  func()
 }
 
-func startDesk(display, rootDir string, onBrowser func()) (*desk, error) {
+func startDesk(display, rootDir string, onBrowser func(), session bool) (*desk, error) {
 	waitForWM(display)
 	conn, err := xgb.NewConnDisplay(display)
 	if err != nil {
@@ -112,6 +114,11 @@ func startDesk(display, rootDir string, onBrowser func()) (*desk, error) {
 	if d.bpp != 3 && d.bpp != 4 {
 		d.bpp = 4
 	}
+	d.loadKeys()
+	if session {
+		go d.loop()
+		return d, nil
+	}
 	classAtom, err := intern(conn, "WM_CLASS")
 	if err != nil {
 		conn.Close()
@@ -144,7 +151,6 @@ func startDesk(display, rootDir string, onBrowser func()) (*desk, error) {
 		conn.Close()
 		return nil, err
 	}
-	d.loadKeys()
 	d.paintDeskLocked()
 	d.syncLocked()
 	go d.loop()
@@ -285,6 +291,25 @@ func (d *desk) loadKeys() {
 		0xff55: "PageUp",
 		0xff56: "PageDown",
 		0xffff: "Delete",
+		0xffe1: "Shift",
+		0x20:   "space",
+		0x2d:   "minus",
+		0x3d:   "equal",
+		0x2e:   "period",
+		0x2c:   "comma",
+		0x2f:   "slash",
+		0x3b:   "semicolon",
+		0x27:   "apostrophe",
+		0x5c:   "backslash",
+		0x60:   "grave",
+		0x5b:   "bracketleft",
+		0x5d:   "bracketright",
+	}
+	for c := byte('a'); c <= 'z'; c++ {
+		want[uint32(c)] = string(c)
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		want[uint32(c)] = string(c)
 	}
 	n := int(reply.KeysymsPerKeycode)
 	for i := 0; i < count; i++ {
@@ -619,15 +644,47 @@ func (d *desk) press(key string, down bool) error {
 	if d.closed {
 		return errors.New("closed")
 	}
-	code := d.keys[key]
-	if code == 0 {
+	name, shift, ok := ownerChord(key)
+	if !ok {
 		return nil
 	}
 	kind := byte(xproto.KeyPress)
 	if !down {
 		kind = byte(xproto.KeyRelease)
 	}
-	return d.fake(kind, code, 0, 0)
+	tap := func(code byte) error {
+		if code == 0 {
+			return nil
+		}
+		return d.fake(kind, code, 0, 0)
+	}
+	if name == "Shift" {
+		if down == d.shiftDown {
+			return nil
+		}
+		if err := tap(d.keys["Shift"]); err != nil {
+			return err
+		}
+		d.shiftDown = down
+		return nil
+	}
+	if down {
+		if shift && !d.shiftDown {
+			if err := tap(d.keys["Shift"]); err != nil {
+				return err
+			}
+			d.shiftExtra = true
+		}
+		return tap(d.keys[name])
+	}
+	if err := tap(d.keys[name]); err != nil {
+		return err
+	}
+	if d.shiftExtra {
+		d.shiftExtra = false
+		return tap(d.keys["Shift"])
+	}
+	return nil
 }
 
 func (d *desk) fake(typ, detail byte, x, y int16) error {

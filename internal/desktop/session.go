@@ -65,7 +65,7 @@ func (s *Session) UseDriver(d Driver) {
 	s.mu.Unlock()
 }
 
-// SetMemory replaces the size check. Tests pass 2048 to prove the refusal.
+// SetMemory replaces the size check. Tests pass 4096 to prove the refusal.
 func (s *Session) SetMemory(fn func() int) {
 	s.mu.Lock()
 	if fn == nil {
@@ -248,7 +248,10 @@ func (s *Session) Pointer(ctx context.Context, kind string, x, y int) {
 func (s *Session) Press(ctx context.Context, key string, down bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.opened || !s.held || s.driver == nil || !allowedKey(key) {
+	if !s.opened || !s.held || s.driver == nil {
+		return
+	}
+	if _, _, ok := ownerChord(key); !ok {
 		return
 	}
 	_ = s.driver.Press(ctx, key, down)
@@ -259,6 +262,20 @@ func (s *Session) Status() (open, held bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.opened, s.held
+}
+
+// ShowBrowser opens the browser window from the desktop Browser icon.
+func (s *Session) ShowBrowser() {
+	s.mu.Lock()
+	d := s.driver
+	opened := s.opened
+	s.mu.Unlock()
+	if !opened || d == nil {
+		return
+	}
+	if sh, ok := d.(interface{ ShowBrowser() }); ok {
+		sh.ShowBrowser()
+	}
 }
 
 // Close stops the browser. It is safe to call more than once.
@@ -400,6 +417,70 @@ func allowedKey(key string) bool {
 	default:
 		return false
 	}
+}
+
+// ownerChord is a key the person can type while they hold the computer.
+// The name is the unshifted key. shift is true when the character needs Shift.
+func ownerChord(key string) (name string, shift bool, ok bool) {
+	if key == "Shift" {
+		return "Shift", false, true
+	}
+	if allowedKey(key) {
+		return key, false, true
+	}
+	if len(key) != 1 {
+		return "", false, false
+	}
+	r := rune(key[0])
+	if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+		return key, false, true
+	}
+	if r >= 'A' && r <= 'Z' {
+		return string(r - 'A' + 'a'), true, true
+	}
+	if row, found := ownerPunct[key]; found {
+		return row.name, row.shift, true
+	}
+	return "", false, false
+}
+
+var ownerPunct = map[string]struct {
+	name  string
+	shift bool
+}{
+	" ":  {"space", false},
+	"-":  {"minus", false},
+	"=":  {"equal", false},
+	".":  {"period", false},
+	",":  {"comma", false},
+	"/":  {"slash", false},
+	";":  {"semicolon", false},
+	"'":  {"apostrophe", false},
+	"\\": {"backslash", false},
+	"`":  {"grave", false},
+	"[":  {"bracketleft", false},
+	"]":  {"bracketright", false},
+	"!":  {"1", true},
+	"@":  {"2", true},
+	"#":  {"3", true},
+	"$":  {"4", true},
+	"%":  {"5", true},
+	"^":  {"6", true},
+	"&":  {"7", true},
+	"*":  {"8", true},
+	"(":  {"9", true},
+	")":  {"0", true},
+	"_":  {"minus", true},
+	"+":  {"equal", true},
+	":":  {"semicolon", true},
+	"\"": {"apostrophe", true},
+	"?":  {"slash", true},
+	"<":  {"comma", true},
+	">":  {"period", true},
+	"{":  {"bracketleft", true},
+	"}":  {"bracketright", true},
+	"|":  {"backslash", true},
+	"~":  {"grave", true},
 }
 
 func intArg(v any) int {

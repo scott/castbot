@@ -17,6 +17,14 @@ apt-get install -y --no-install-recommends \
   xvfb='2:21.1.7-3+deb12u12' \
   openbox='3.6.1-10' \
   xterm='379-1' \
+  dbus-x11='1.14.10-1~deb12u1' \
+  xfce4-session='4.18.1-1' \
+  xfce4-settings='4.18.2-1' \
+  xfce4-panel='4.18.2-1' \
+  xfdesktop4='4.18.1-1' \
+  xfwm4='4.18.0-1' \
+  thunar='4.18.4-1' \
+  xfce4-terminal='1.0.4-1' \
   chromium='156.0.8078.129-1~deb12u1' \
   chromium-common='156.0.8078.129-1~deb12u1' \
   fonts-liberation='1:1.07.4-11'

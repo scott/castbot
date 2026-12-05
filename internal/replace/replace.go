@@ -92,8 +92,11 @@ type Options struct {
 	HaltAt string
 	// ArchiveLimit is the largest archive, in bytes. Zero uses the small machine disk.
 	ArchiveLimit int64
-	Progress     func(title string)
-	Logger       *slog.Logger
+	// UpgradeSize is a larger machine size applied when the switch commits.
+	// A size that is not larger is ignored, and the old machine is unchanged until then.
+	UpgradeSize string
+	Progress    func(title string)
+	Logger      *slog.Logger
 }
 
 // Result is the outcome the UI and the admin command print.
@@ -377,7 +380,11 @@ func (r *runner) create() error {
 	}
 	name := machineReplaceName(r.agent.Name, r.opt.AgentID)
 	cpu, mem := host.DefaultCPU, host.DefaultMemoryMiB
-	if c, m, ok := host.ParseSize(r.agent.Size); ok {
+	size := r.agent.Size
+	if host.Larger(size, r.opt.UpgradeSize) {
+		size = r.opt.UpgradeSize
+	}
+	if c, m, ok := host.ParseSize(size); ok {
 		cpu, mem = c, m
 	}
 	created, err := r.h.Create(r.ctx, host.CreateSpec{
@@ -579,7 +586,11 @@ func (r *runner) switchTo(version string) error {
 	if err := r.step("switch"); err != nil {
 		return err
 	}
-	if err := r.st.SwitchReplacement(r.ctx, r.opt.UserID, r.row.ID, r.token, version); err != nil {
+	upgrade := ""
+	if host.Larger(r.agent.Size, r.opt.UpgradeSize) {
+		upgrade = r.opt.UpgradeSize
+	}
+	if err := r.st.SwitchReplacement(r.ctx, r.opt.UserID, r.row.ID, r.token, version, upgrade); err != nil {
 		return &classError{step: "switch", class: "verify"}
 	}
 	r.row.Step = "switched"

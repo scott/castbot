@@ -21,6 +21,9 @@ func TestDesktopIsOwnerOnly(t *testing.T) {
 	fake := host.NewFake()
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:desk", "https://castbot.example")
 	agent := makeAgent(t, h.st, user.ID, "Atlas")
+	if err := h.st.SetAgentSize(context.Background(), user.ID, agent.ID, "8:16384"); err != nil {
+		t.Fatal(err)
+	}
 	bare := makeAgent(t, h.st, user.ID, "Bare")
 	token := readyMachine(t, h, fake, agent, "vm-desk", "running")
 
@@ -32,8 +35,8 @@ func TestDesktopIsOwnerOnly(t *testing.T) {
 		t.Fatal("panel tabs dropped Computer")
 	}
 	code, barePage, _ := h.do(http.MethodGet, "/agents/"+bare.ID+"?panel=computer", "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(barePage, "This agent has no machine yet.") || strings.Contains(barePage, `id="desktop-screen"`) {
-		t.Fatalf("no machine %d", code)
+	if code != http.StatusOK || strings.Contains(barePage, ">Computer<") || strings.Contains(barePage, `id="desktop-screen"`) || strings.Contains(barePage, "Take control") {
+		t.Fatalf("small machine showed the computer %d", code)
 	}
 	code, _, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/desktop/live", "", ip, nil)
 	if code != http.StatusBadRequest {

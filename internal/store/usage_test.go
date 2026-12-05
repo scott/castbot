@@ -160,7 +160,7 @@ func TestVMUsageReplaceSplitsAndRelease(t *testing.T) {
 	}
 	switched := start.Add(2 * time.Hour)
 	st.SetNow(func() time.Time { return switched })
-	if err := st.SwitchReplacement(ctx, user.ID, row.ID, next, ""); err != nil {
+	if err := st.SwitchReplacement(ctx, user.ID, row.ID, next, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	st.SetNow(func() time.Time { return switched.Add(time.Hour) })

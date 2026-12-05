@@ -46,6 +46,7 @@ func Serve(ctx context.Context, ln net.Listener, s *Session) error {
 	mux.HandleFunc("GET /health", d.health)
 	mux.HandleFunc("POST /call", d.call)
 	mux.HandleFunc("POST /held", d.held)
+	mux.HandleFunc("POST /launch", d.launch)
 	mux.HandleFunc("GET /live", d.live)
 	srv := &http.Server{
 		Handler:           mux,
@@ -84,6 +85,17 @@ func (d *Daemon) call(w http.ResponseWriter, r *http.Request) {
 	}
 	text, isErr := d.session.Call(r.Context(), body.Name, body.Arguments)
 	_ = json.NewEncoder(w).Encode(map[string]any{"text": text, "error": isErr})
+}
+
+func (d *Daemon) launch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("name") != "browser" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	d.session.ShowBrowser()
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
 func (d *Daemon) held(w http.ResponseWriter, r *http.Request) {

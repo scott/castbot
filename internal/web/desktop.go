@@ -23,7 +23,12 @@ func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id")); s.missing(w, err) {
+	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	if agent.Size != host.LargeSize {
+		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
 	if !desksock.UpgradeRequested(r) {
@@ -58,7 +63,12 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if _, err := s.store.GetAgent(r.Context(), user.ID, id); s.missing(w, err) {
+	agent, err := s.store.GetAgent(r.Context(), user.ID, id)
+	if s.missing(w, err) {
+		return
+	}
+	if agent.Size != host.LargeSize {
+		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
 	action := r.FormValue("action")
@@ -128,6 +138,10 @@ func writeDeskNote(w http.ResponseWriter, held bool, text string) {
 // desktopGuest wakes a paused machine the same way a chat reply does, then
 // returns the address and token for the computer socket.
 func (s *Server) desktopGuest(r *http.Request, userID, agentID string) (host.AgentHost, string, string, error) {
+	agent, err := s.store.GetAgent(r.Context(), userID, agentID)
+	if err != nil || agent.Size != host.LargeSize {
+		return nil, "", "", host.ErrGuest
+	}
 	if s.replacing(r.Context(), userID, agentID) {
 		return nil, "", "", errReplace
 	}

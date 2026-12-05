@@ -119,13 +119,19 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
   }
 
+  function deskKey(ev) {
+    if (!held || !screen() || typing(ev)) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    if (ev.key === "Shift" || keys[ev.key] || ev.key.length === 1) return true;
+    return false;
+  }
   document.addEventListener("keydown", function (ev) {
-    if (!held || !screen() || typing(ev) || !keys[ev.key]) return;
+    if (!deskKey(ev) || ev.repeat) return;
     ev.preventDefault();
     send({ t: "key", key: ev.key, down: true });
   });
   document.addEventListener("keyup", function (ev) {
-    if (!held || !screen() || typing(ev) || !keys[ev.key]) return;
+    if (!deskKey(ev)) return;
     send({ t: "key", key: ev.key, down: false });
   });
 
