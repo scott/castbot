@@ -89,13 +89,22 @@
 {{template "panelChrome" .}}
 <div class="pbody">
 {{if or (eq .Machine.State "running") (eq .Machine.State "paused")}}
+<div id="desk-home">
 <div class="desk" id="desktop-screen" data-live="/agents/{{.Agent.ID}}/desktop/live">
-<div class="stage"><canvas width="1280" height="800" aria-label="Computer"></canvas><p class="wait" id="desk-wait">Opening the computer.</p></div>
-<div class="acts">
+<div class="stage">
+<button class="desk-zoom" type="button" data-desk-expand aria-label="Expand computer"><svg class="i expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><svg class="i shrink" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M14 4h6v6M14 10l7-7M10 14l-7 7"/></svg></button>
+<canvas width="1280" height="800" aria-label="Computer"></canvas>
+<p class="wait" id="desk-wait">Opening the computer.</p>
+</div>
+<div class="acts acts-panel">
 <form method="post" action="/agents/{{.Agent.ID}}/desktop/control" hx-post="/agents/{{.Agent.ID}}/desktop/control" hx-target="#desk-note" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="take"><button class="btn sm pri" type="submit">Take control</button></form>
 <form method="post" action="/agents/{{.Agent.ID}}/desktop/control" hx-post="/agents/{{.Agent.ID}}/desktop/control" hx-target="#desk-note" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="release"><button class="btn sm" type="submit">Give back</button></form>
 </div>
+<div class="acts acts-modal">
+<form method="post" action="/agents/{{.Agent.ID}}/desktop/control" hx-post="/agents/{{.Agent.ID}}/desktop/control" hx-target="#desk-note" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="{{if eq .Desk "yours"}}release{{else}}take{{end}}" data-desk-action><button class="btn sm{{if ne .Desk "yours"}} pri{{end}}" type="submit" data-desk-switch>{{if eq .Desk "yours"}}Give back{{else}}Take control{{end}}</button></form>
+</div>
 {{if eq .Desk "yours"}}<p class="note" id="desk-note" data-held="1">You have the computer.</p>{{else if eq .Desk "back"}}<p class="note" id="desk-note" data-held="0">You gave the computer back.</p>{{else if eq .Desk "closed"}}<p class="note" id="desk-note" data-held="0">The computer is not open.</p>{{else}}<p class="note" id="desk-note" data-held="0">The screen stays on this agent. A password stays out of the chat.</p>{{end}}
+</div>
 </div>
 {{else}}
 <p class="note">{{if .Machine.Lead}}{{.Machine.Lead}}{{else}}This agent has no machine yet.{{end}}</p>

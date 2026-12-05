@@ -34,6 +34,9 @@ func TestDesktopIsOwnerOnly(t *testing.T) {
 	if !strings.Contains(page, ">Computer<") {
 		t.Fatal("panel tabs dropped Computer")
 	}
+	if !strings.Contains(page, `aria-label="Expand computer"`) || !strings.Contains(page, `id="desk-modal"`) || !strings.Contains(page, `id="desk-home"`) || !strings.Contains(page, `data-desk-switch`) {
+		t.Fatal("computer modal hooks missing")
+	}
 	code, barePage, _ := h.do(http.MethodGet, "/agents/"+bare.ID+"?panel=computer", "", ip, nil)
 	if code != http.StatusOK || strings.Contains(barePage, ">Computer<") || strings.Contains(barePage, `id="desktop-screen"`) || strings.Contains(barePage, "Take control") {
 		t.Fatalf("small machine showed the computer %d", code)
