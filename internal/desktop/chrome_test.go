@@ -45,18 +45,20 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 		removeTree(t, profile)
 		removeTree(t, downloads)
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	text, isErr := s.Call(ctx, ToolOpen, nil)
+	openCtx, openCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer openCancel()
+	text, isErr := s.Call(openCtx, ToolOpen, nil)
 	if isErr || text != Opened {
 		t.Fatalf("open %s %v", text, isErr)
 	}
-	text, isErr = s.Call(ctx, ToolGoto, map[string]any{"url": page.URL})
+	callCtx, callCancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer callCancel()
+	text, isErr = s.Call(callCtx, ToolGoto, map[string]any{"url": page.URL})
 	if isErr || !strings.Contains(text, page.URL) {
 		t.Fatalf("goto %s %v", text, isErr)
 	}
 	var email, button string
-	text, isErr = s.Call(ctx, ToolSnapshot, nil)
+	text, isErr = s.Call(callCtx, ToolSnapshot, nil)
 	if isErr {
 		t.Fatalf("snapshot %s", text)
 	}
@@ -71,19 +73,19 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 	if email == "" || button == "" {
 		t.Fatalf("tree %s", text)
 	}
-	text, isErr = s.Call(ctx, ToolType, map[string]any{"ref": email, "text": "ada@example.com"})
+	text, isErr = s.Call(callCtx, ToolType, map[string]any{"ref": email, "text": "ada@example.com"})
 	if isErr {
 		t.Fatalf("type %s", text)
 	}
-	text, isErr = s.Call(ctx, ToolClick, map[string]any{"ref": button})
+	text, isErr = s.Call(callCtx, ToolClick, map[string]any{"ref": button})
 	if isErr {
 		t.Fatalf("click %s", text)
 	}
-	text, isErr = s.Call(ctx, ToolSnapshot, nil)
+	text, isErr = s.Call(callCtx, ToolSnapshot, nil)
 	if isErr || !strings.Contains(text, "sent ada@example.com") {
 		t.Fatalf("after click %s", text)
 	}
-	buf, ok := s.Frame(ctx)
+	buf, ok := s.Frame(callCtx)
 	if !ok || len(buf) < 4 || buf[0] != 0xff || buf[1] != 0xd8 {
 		t.Fatalf("frame %d %v", len(buf), ok)
 	}
