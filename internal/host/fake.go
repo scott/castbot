@@ -4,10 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/scott/castbot/internal/runtime"
 )
@@ -51,6 +53,12 @@ type Fake struct {
 	// StatusBlock makes Status wait until it is closed or the context ends.
 	// A page render must not hit this. It does not call the guest.
 	StatusBlock <-chan struct{}
+	// PollCreate waits for Status to report running, like the machine API client.
+	PollCreate bool
+	// StatusTransient is how many Status calls time out before the fake answers.
+	StatusTransient int
+	// StatusAlwaysTimeout makes every Status call time out.
+	StatusAlwaysTimeout bool
 	// Warm is a Status result already in memory. CachedStatus returns it and
 	// does not record a status call.
 	Warm map[string]Machine
@@ -209,8 +217,12 @@ func (f *Fake) Create(ctx context.Context, spec CreateSpec) (Machine, error) {
 		seen[tag] = true
 		tags = append(tags, tag)
 	}
+	state := "running"
+	if f.PollCreate && f.ForceState == "" {
+		state = "creating"
+	}
 	m := Machine{
-		ID: id, Name: spec.Name, State: "running",
+		ID: id, Name: spec.Name, State: state,
 		Endpoint: endpoint, AddressRejected: f.RejectAddress, Image: spec.Image, Region: spec.Region,
 		CPU: spec.CPU, Memory: spec.MemoryMiB, Tags: tags,
 	}
@@ -230,6 +242,19 @@ func (f *Fake) Create(ctx context.Context, spec CreateSpec) (Machine, error) {
 	f.mu.Unlock()
 	if accepted != nil {
 		accepted(Machine{ID: m.ID, Name: m.Name, State: "new"})
+	}
+	if f.PollCreate && f.ForceState == "" {
+		ready, err := f.pollCreate(ctx, id)
+		if err != nil {
+			f.mu.Lock()
+			delete(f.Machines, id)
+			f.mu.Unlock()
+			return Machine{}, err
+		}
+		if onCreate != nil {
+			onCreate(spec)
+		}
+		return ready, nil
 	}
 	if onCreate != nil {
 		onCreate(spec)
@@ -253,6 +278,13 @@ func (f *Fake) Status(ctx context.Context, id string) (Machine, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.StatusAlwaysTimeout {
+		return Machine{}, fakeTimeout{}
+	}
+	if f.StatusTransient > 0 {
+		f.StatusTransient--
+		return Machine{}, fakeTimeout{}
+	}
 	m, ok := f.Machines[id]
 	if !ok {
 		return Machine{}, ErrNotSupported
@@ -260,7 +292,48 @@ func (f *Fake) Status(ctx context.Context, id string) (Machine, error) {
 	if f.ForceState != "" {
 		m.State = f.ForceState
 	}
+	if f.PollCreate && m.State == "creating" {
+		m.State = "running"
+		f.Machines[id] = m
+	}
 	return m, nil
+}
+
+type fakeTimeout struct{}
+
+func (fakeTimeout) Error() string   { return "i/o timeout" }
+func (fakeTimeout) Timeout() bool   { return true }
+func (fakeTimeout) Temporary() bool { return true }
+
+func (f *Fake) pollCreate(ctx context.Context, id string) (Machine, error) {
+	wait := 20 * time.Millisecond
+	for {
+		vm, err := f.Status(ctx, id)
+		if err != nil {
+			var timeout fakeTimeout
+			if errors.As(err, &timeout) && waitPoll(ctx, wait) {
+				if wait < time.Second {
+					wait *= 2
+				}
+				continue
+			}
+			return Machine{}, err
+		}
+		switch vm.State {
+		case "failed", "terminated":
+			return vm, nil
+		case "running":
+			if vm.Endpoint != "" || vm.AddressRejected {
+				return vm, nil
+			}
+		}
+		if !waitPoll(ctx, wait) {
+			return Machine{}, ctx.Err()
+		}
+		if wait < time.Second {
+			wait *= 2
+		}
+	}
 }
 
 // CachedStatus returns a warm Status result without calling Status.

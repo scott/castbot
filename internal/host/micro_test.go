@@ -746,6 +746,95 @@ func TestUnpublishedHostnameIsNotRejected(t *testing.T) {
 	}
 }
 
+func TestFlakyTransportErrorIsTransient(t *testing.T) {
+	tr := &flakyStatusTransport{left: 1, base: http.DefaultTransport}
+	_, err := (&http.Client{Transport: tr}).Get("http://example.test/v2/microvms/vm-1")
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if !apiTransient(err) {
+		t.Fatalf("not transient: %T %v", err, err)
+	}
+}
+
+func TestPollRetriesTransientGET(t *testing.T) {
+	const secret = "cbt_bootstrap_secret_value"
+	api := newScriptAPI(t, secret)
+	api.gets = []string{"running"}
+	transport := &flakyStatusTransport{left: 1, base: http.DefaultTransport}
+	m, err := New(Options{
+		Token:        "machine-token-for-tests",
+		BaseURL:      api.srv.URL,
+		Interval:     5 * time.Millisecond,
+		InsecureEdge: true,
+		HTTP:         &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := m.postCreate(ctx, testSpec(secret)); err != nil {
+		t.Fatal(err)
+	}
+	vm, err := m.poll(ctx, "vm-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.State != "running" || vm.Endpoint == "" {
+		t.Fatalf("vm %+v", vm)
+	}
+	if api.getN != 1 || transport.left != 0 {
+		t.Fatalf("gets %d left %d", api.getN, transport.left)
+	}
+}
+
+func TestCreatePollRetriesTransientGET(t *testing.T) {
+	const secret = "cbt_bootstrap_secret_value"
+	api := newScriptAPI(t, secret)
+	api.gets = []string{"creating", "running"}
+	transport := &flakyStatusTransport{left: 1, base: http.DefaultTransport}
+	m, err := New(Options{
+		Token:        "machine-token-for-tests",
+		BaseURL:      api.srv.URL,
+		Interval:     5 * time.Millisecond,
+		InsecureEdge: true,
+		HTTP: &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := m.Create(context.Background(), testSpec(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.State != "running" || vm.Endpoint == "" {
+		t.Fatalf("vm %+v", vm)
+	}
+	if api.getN < 2 {
+		t.Fatalf("get calls %d", api.getN)
+	}
+	if transport.left != 0 {
+		t.Fatalf("left %d", transport.left)
+	}
+}
+
+type flakyStatusTransport struct {
+	base http.RoundTripper
+	left int
+}
+
+func (f *flakyStatusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if f.left > 0 && req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/v2/microvms/") {
+		f.left--
+		return nil, context.DeadlineExceeded
+	}
+	base := f.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
 func TestCachedStatusSkipsTheAPI(t *testing.T) {
 	api := newScriptAPI(t, "")
 	m := newTestClient(t, api, "machine-token-for-tests")
