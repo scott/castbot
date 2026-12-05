@@ -722,6 +722,9 @@ function restoreFocus() {
 
 function closeAgentPanel() {
   window.__castbotPanelPending = false;
+  if (window.castbotDesk && window.castbotDesk.close) {
+    window.castbotDesk.close();
+  }
   storeSet("castbot.panel", "closed");
   history.replaceState(null, "", chatURL());
   hidePanel();
@@ -900,6 +903,11 @@ function onEscape(ev) {
   var fp = document.getElementById("file-preview");
   if (fp && !fp.hidden && window.castbotFiles && window.castbotFiles.closePreview) {
     window.castbotFiles.closePreview();
+    ev.preventDefault();
+    return;
+  }
+  if (window.castbotDesk && window.castbotDesk.isOpen && window.castbotDesk.isOpen()) {
+    window.castbotDesk.shrink();
     ev.preventDefault();
     return;
   }

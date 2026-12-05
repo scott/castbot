@@ -4,6 +4,7 @@
   var canvas = null;
   var generation = 0;
   var tries = 0;
+  var expanded = false;
   var keys = {
     Enter: 1, Tab: 1, Escape: 1, Backspace: 1,
     ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1,
@@ -19,6 +20,22 @@
     return !!(note && note.getAttribute("data-held") === "1");
   }
 
+  function syncSwitch() {
+    held = noteHeld();
+    var action = document.querySelector("[data-desk-action]");
+    var btn = document.querySelector("[data-desk-switch]");
+    if (!action || !btn) return;
+    if (held) {
+      action.value = "release";
+      btn.textContent = "Give back";
+      btn.className = "btn sm";
+    } else {
+      action.value = "take";
+      btn.textContent = "Take control";
+      btn.className = "btn sm pri";
+    }
+  }
+
   function showWait(text) {
     var wait = document.getElementById("desk-wait");
     if (wait && text) wait.textContent = text;
@@ -26,18 +43,69 @@
     if (root) root.classList.remove("live");
   }
 
+  function zoomBtn() {
+    var root = screen();
+    return root ? root.querySelector("[data-desk-expand]") : null;
+  }
+
+  function setZoomLabel() {
+    var btn = zoomBtn();
+    if (!btn) return;
+    btn.setAttribute("aria-label", expanded ? "Shrink computer" : "Expand computer");
+  }
+
+  function expand() {
+    var root = screen();
+    var modal = document.getElementById("desk-modal");
+    var body = document.getElementById("desk-modal-body");
+    if (!root || !modal || !body || expanded) return;
+    body.appendChild(root);
+    modal.hidden = false;
+    document.body.classList.add("p-desk");
+    expanded = true;
+    setZoomLabel();
+    var btn = zoomBtn();
+    if (btn) btn.focus();
+  }
+
+  function shrink() {
+    var root = screen();
+    var home = document.getElementById("desk-home");
+    var modal = document.getElementById("desk-modal");
+    if (!expanded) return;
+    if (root && home) home.appendChild(root);
+    if (modal) modal.hidden = true;
+    document.body.classList.remove("p-desk");
+    expanded = false;
+    setZoomLabel();
+    var btn = zoomBtn();
+    if (btn) btn.focus();
+  }
+
+  function teardown() {
+    shrink();
+    generation += 1;
+    tries = 0;
+    if (sock) {
+      sock.close();
+      sock = null;
+    }
+    canvas = null;
+    held = false;
+  }
+
   function connect() {
     var root = screen();
     if (!root) return;
     if (root.getAttribute("data-on") === "1" && sock && sock.readyState <= 1) {
-      held = noteHeld();
+      syncSwitch();
       return;
     }
     canvas = root.querySelector("canvas");
     var path = root.getAttribute("data-live");
     if (!canvas || !path) return;
     root.setAttribute("data-on", "1");
-    held = noteHeld();
+    syncSwitch();
     var gen = ++generation;
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     var ctx = canvas.getContext("2d");
@@ -51,6 +119,9 @@
           var msg = JSON.parse(ev.data);
           if (msg && msg.t === "status") {
             held = !!msg.held;
+            var note = document.getElementById("desk-note");
+            if (note) note.setAttribute("data-held", held ? "1" : "0");
+            syncSwitch();
             if (msg.note) showWait(msg.note);
           }
         } catch (err) {}
@@ -132,23 +203,46 @@
   });
   document.addEventListener("keyup", function (ev) {
     if (!deskKey(ev)) return;
+    ev.preventDefault();
     send({ t: "key", key: ev.key, down: false });
+  });
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest("[data-desk-shrink]")) {
+      ev.preventDefault();
+      shrink();
+      return;
+    }
+    var zoom = t.closest("[data-desk-expand]");
+    if (zoom) {
+      ev.preventDefault();
+      if (expanded) shrink();
+      else expand();
+    }
   });
 
   document.body.addEventListener("htmx:beforeSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
     if (!target || target.id !== "agent-panel") return;
-    generation += 1;
-    tries = 0;
-    if (sock) {
-      sock.close();
-      sock = null;
-    }
-    canvas = null;
-    held = false;
+    teardown();
   });
-  document.body.addEventListener("htmx:afterSwap", function () {
+  document.body.addEventListener("htmx:afterSwap", function (ev) {
+    var target = ev.detail && ev.detail.target;
+    if (target && target.id === "desk-note") {
+      syncSwitch();
+      return;
+    }
     connect();
   });
+
+  window.castbotDesk = {
+    expand: expand,
+    shrink: shrink,
+    close: teardown,
+    isOpen: function () { return expanded; }
+  };
+
   connect();
 })();

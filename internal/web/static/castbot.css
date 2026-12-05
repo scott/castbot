@@ -1656,11 +1656,35 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 
 .desk { min-width: 0; display: grid; gap: 8px; }
 .desk .stage { position: relative; min-width: 0; }
-.desk canvas { width: 100%; max-width: 100%; height: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+.desk canvas { width: 100%; max-width: 100%; height: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; touch-action: none; display: block; }
 .desk .wait { position: absolute; left: 16px; right: 16px; top: 16px; margin: 0; }
 .desk.live .wait { display: none; }
 .desk .acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .desk .acts form { margin: 0; }
+.desk .acts-modal { display: none; }
 .desk .note { margin: 0; overflow-wrap: anywhere; }
+.desk .desk-zoom { position: absolute; top: 8px; right: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--bg2) 78%, transparent); color: var(--tx2); display: inline-flex; align-items: center; justify-content: center; opacity: .55; padding: 0; }
+.desk .desk-zoom:hover, .desk .desk-zoom:focus-visible { opacity: 1; color: var(--tx); background: var(--bg2); }
+.desk .desk-zoom .i { width: 14px; height: 14px; }
+.desk .desk-zoom .shrink { display: none; }
 .deskcard { min-width: 0; }
 .deskcard p { margin: 0; overflow-wrap: anywhere; }
+.deskmodal { position: fixed; inset: 0; z-index: 46; display: grid; place-items: center; padding: 16px; }
+.deskmodal[hidden] { display: none !important; }
+.deskmodal .scrim { z-index: 0; }
+.deskmodal-box { position: relative; z-index: 1; width: min(1280px, 100%); max-height: calc(100vh - 32px); display: grid; background: var(--bg2); border: 1px solid var(--line2); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; padding: 12px; }
+.deskmodal-body { min-width: 0; min-height: 0; }
+.deskmodal .desk { grid-template-rows: minmax(0, 1fr) auto auto; max-height: calc(100vh - 56px); }
+.deskmodal .desk .stage { min-height: 0; }
+.deskmodal .desk canvas { max-height: calc(100vh - 180px); width: auto; max-width: 100%; margin: 0 auto; }
+.deskmodal .desk .acts-panel { display: none; }
+.deskmodal .desk .acts-modal { display: flex; justify-content: center; }
+.deskmodal .desk .desk-zoom .expand { display: none; }
+.deskmodal .desk .desk-zoom .shrink { display: block; }
+@media (max-width: 760px) {
+  .deskmodal { padding: 0; }
+  .deskmodal-box { width: 100%; max-height: 100vh; border-radius: 0; border: 0; padding: 10px; }
+  .deskmodal .desk { max-height: 100vh; }
+  .deskmodal .desk canvas { max-height: calc(100vh - 150px); }
+  .desk .desk-zoom { width: 36px; height: 36px; }
+}
