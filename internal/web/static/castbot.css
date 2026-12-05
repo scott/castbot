@@ -1663,7 +1663,7 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 .desk .acts form { margin: 0; }
 .desk .acts-modal { display: none; }
 .desk .note { margin: 0; overflow-wrap: anywhere; }
-.desk .desk-zoom { position: absolute; top: 8px; right: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--bg2) 78%, transparent); color: var(--tx2); display: inline-flex; align-items: center; justify-content: center; opacity: .55; padding: 0; }
+.desk .desk-zoom { position: absolute; top: 8px; right: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); color: var(--tx2); display: inline-flex; align-items: center; justify-content: center; opacity: .55; padding: 0; }
 .desk .desk-zoom:hover, .desk .desk-zoom:focus-visible { opacity: 1; color: var(--tx); background: var(--bg2); }
 .desk .desk-zoom .i { width: 14px; height: 14px; }
 .desk .desk-zoom .shrink { display: none; }
