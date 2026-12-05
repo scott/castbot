@@ -50,7 +50,8 @@ type archiveDir struct {
 func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-tar")
 	w.Header().Set("Cache-Control", "no-store")
-	tw := tar.NewWriter(w)
+	out := &exportWriter{ResponseWriter: w}
+	tw := tar.NewWriter(out)
 	for _, root := range s.archiveDirs() {
 		if _, err := os.Lstat(root.dir); err != nil {
 			continue
@@ -94,10 +95,23 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			_ = tw.Close()
+			if !out.started {
+				http.Error(w, "export failed", http.StatusBadGateway)
+			}
 			return
 		}
 	}
 	_ = tw.Close()
+}
+
+type exportWriter struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (e *exportWriter) Write(p []byte) (int, error) {
+	e.started = true
+	return e.ResponseWriter.Write(p)
 }
 
 func archiveHeader(name string, info os.FileInfo, path string) (*tar.Header, error) {
