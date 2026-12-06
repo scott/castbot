@@ -189,6 +189,7 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 		s.settleGroupLook(job, status)
 	})
 	s.runs.SetOnPermission(s.denyRoutinePermission)
+	s.runs.SetOnPermission(s.autoPermission)
 	s.runs.SetOnPermission(s.grantPermission)
 	go s.expireLoop()
 	go s.schedulerLoop()

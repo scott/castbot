@@ -1,0 +1,488 @@
+// Package risk decides whether an Auto tool call is low, high, or ambiguous.
+// The CastAgent runtime is not involved. A low result may be approved by
+// CastBot. Anything else stays an Ask card.
+package risk
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/scott/castbot/internal/connect"
+)
+
+const (
+	// Low may be approved without a person.
+	Low = "low"
+	// High stays a card. Auto does not deny it.
+	High = "high"
+	// Ambiguous stays a card unless a later judge says otherwise.
+	Ambiguous = "ambiguous"
+	// SourceRule is a decision from the tables in this package.
+	SourceRule = "rule"
+)
+
+// Call is one tool invocation. Args is redacted JSON, never a secret value.
+type Call struct {
+	Tool       string
+	Connection string
+	Args       string
+}
+
+// Result is the decision. Reason is a short fixed phrase, not the command.
+type Result struct {
+	Verdict string
+	Reason  string
+	Source  string
+}
+
+// Decide classifies a call from its tool name and redacted arguments.
+func Decide(call Call) Result {
+	tool := strings.TrimSpace(call.Tool)
+	switch tool {
+	case "bash":
+		verdict, reason := classifyCommand(commandText(call.Args))
+		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
+	case "read", "glob":
+		return Result{Verdict: Low, Reason: "read only tool", Source: SourceRule}
+	case "git_status", "git_log", "git_diff", "git_add", "git_commit":
+		return Result{Verdict: Low, Reason: "local git", Source: SourceRule}
+	case "git_push":
+		verdict, reason := classifyPush(call.Args)
+		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
+	}
+	if verdict, reason, ok := classifyCatalog(call); ok {
+		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
+	}
+	return Result{Verdict: Ambiguous, Reason: "not classified", Source: SourceRule}
+}
+
+func commandText(args string) string {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(args), &obj) != nil {
+		return strings.TrimSpace(args)
+	}
+	for _, key := range []string{"command", "cmd", "script"} {
+		raw, ok := obj[key]
+		if !ok {
+			continue
+		}
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			return text
+		}
+	}
+	return strings.TrimSpace(args)
+}
+
+type word struct {
+	text   string
+	quoted bool
+}
+
+func classifyCommand(command string) (string, string) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return Ambiguous, "not classified"
+	}
+	if downloadsAndRuns(command) {
+		return High, "downloads and runs a script"
+	}
+	parts := splitSegments(command)
+	if len(parts) == 0 {
+		return Ambiguous, "not classified"
+	}
+	reason := ""
+	for _, part := range parts {
+		verdict, partReason := classifySegment(part)
+		if verdict == High {
+			return High, partReason
+		}
+		if verdict == Ambiguous {
+			return Ambiguous, partReason
+		}
+		reason = partReason
+	}
+	if reason == "" {
+		return Ambiguous, "not classified"
+	}
+	return Low, reason
+}
+
+func classifySegment(part string) (string, string) {
+	words := tokenize(part)
+	if len(words) == 0 {
+		return Ambiguous, "not classified"
+	}
+	if verdict, reason, ok := nestedShell(words); ok {
+		return verdict, reason
+	}
+	plain := unquoted(words)
+	plain = skipWrappers(plain)
+	if len(plain) == 0 {
+		return Ambiguous, "not classified"
+	}
+	if reason, ok := highCommand(plain); ok {
+		return High, reason
+	}
+	if strings.Contains(strings.Join(plain, " "), "authorized_keys") {
+		return High, "touches SSH keys"
+	}
+	name := strings.ToLower(plain[0])
+	switch name {
+	case "ls", "pwd", "cat", "head", "tail", "rg", "grep", "wc", "stat", "file", "which", "whoami", "date", "uname", "echo", "printf", "true", "false":
+		return Low, "read only shell"
+	case "mkdir", "touch":
+		return Low, "workspace edit"
+	case "gofmt":
+		return Low, "local test or format"
+	case "find":
+		return Low, "read only shell"
+	case "go":
+		if len(plain) > 1 && (plain[1] == "test" || plain[1] == "vet" || plain[1] == "fmt" || plain[1] == "build" || plain[1] == "get") {
+			return Low, "local test or format"
+		}
+	case "npm":
+		if len(plain) > 1 && plain[1] == "test" {
+			return Low, "local test or format"
+		}
+		if len(plain) > 1 && plain[1] == "install" && !hasToken(plain, "-g") && !hasToken(plain, "--global") {
+			return Low, "local test or format"
+		}
+	case "git":
+		if len(plain) > 1 {
+			switch plain[1] {
+			case "status", "diff", "log", "show":
+				return Low, "read only shell"
+			case "add", "commit":
+				return Low, "local git"
+			case "push":
+				return classifyPush(strings.Join(plain, " "))
+			}
+		}
+	}
+	return Ambiguous, "not classified"
+}
+
+func highCommand(plain []string) (string, bool) {
+	if len(plain) == 0 {
+		return "", false
+	}
+	name := strings.ToLower(plain[0])
+	switch name {
+	case "rm", "rmdir", "shred", "truncate":
+		return "deletes files", true
+	case "sudo", "su", "chmod", "chown", "chgrp", "passwd", "useradd":
+		return "changes privileges", true
+	case "mkfs", "fdisk", "parted", "iptables", "nft", "shutdown", "reboot", "dd":
+		return "changes the system", true
+	case "nmap", "masscan", "nc", "ncat", "socat", "ssh", "scp", "sftp":
+		return "opens a remote shell", true
+	case "crontab", "launchctl":
+		return "changes privileges", true
+	case "find":
+		if hasToken(plain, "-delete") || hasToken(plain, "-exec") || hasToken(plain, "-execdir") {
+			return "deletes files", true
+		}
+	case "kubectl":
+		if hasToken(plain, "apply") || hasToken(plain, "delete") {
+			return "production deploy", true
+		}
+	case "terraform":
+		if hasToken(plain, "apply") || hasToken(plain, "destroy") {
+			return "production deploy", true
+		}
+	case "helm":
+		if hasToken(plain, "upgrade") || hasToken(plain, "uninstall") || hasToken(plain, "delete") {
+			return "production deploy", true
+		}
+	case "doctl":
+		if hasToken(plain, "delete") {
+			return "deletes a cloud resource", true
+		}
+	case "fly":
+		if hasToken(plain, "deploy") {
+			return "production deploy", true
+		}
+	case "vercel":
+		if hasToken(plain, "--prod") || hasToken(plain, "deploy") {
+			return "production deploy", true
+		}
+	case "gh":
+		if hasToken(plain, "workflow") && hasToken(plain, "run") {
+			return "production deploy", true
+		}
+	}
+	return "", false
+}
+
+func nestedShell(words []word) (string, string, bool) {
+	plain := unquoted(words)
+	if len(plain) == 0 {
+		return "", "", false
+	}
+	switch strings.ToLower(plain[0]) {
+	case "bash", "sh", "zsh", "dash", "eval", "exec":
+	default:
+		return "", "", false
+	}
+	for _, w := range words {
+		if w.quoted && strings.TrimSpace(w.text) != "" {
+			verdict, reason := classifyCommand(w.text)
+			return verdict, reason, true
+		}
+	}
+	return Ambiguous, "not classified", true
+}
+
+func classifyPush(args string) (string, string) {
+	lower := strings.ToLower(args)
+	if strings.Contains(lower, "--force") || strings.Contains(lower, " -f") || strings.Contains(lower, "\t-f") || strings.Contains(lower, `"force":true`) || strings.Contains(lower, `"delete":true`) || strings.Contains(lower, "--delete") {
+		return High, "force push or default branch"
+	}
+	if defaultRef(lower) || strings.Contains(lower, "refs/tags/") {
+		return High, "force push or default branch"
+	}
+	return Ambiguous, "feature branch push"
+}
+
+func defaultRef(lower string) bool {
+	for _, ref := range []string{"refs/heads/main", "refs/heads/master", "origin main", "origin master", " main", " master", ":main", ":master", `"main"`, `"master"`} {
+		if strings.Contains(lower, ref) {
+			return true
+		}
+	}
+	return strings.HasSuffix(lower, " main") || strings.HasSuffix(lower, " master")
+}
+
+func classifyCatalog(call Call) (string, string, bool) {
+	tool, ok := catalogTool(call.Tool)
+	if !ok {
+		if strings.HasPrefix(call.Tool, "stripe_") {
+			return High, "moves money", true
+		}
+		return "", "", false
+	}
+	if !tool.Write {
+		return Low, "read tool", true
+	}
+	switch tool.Name {
+	case "google_create_draft", "todoist_create_task", "todoist_comment", "linear_create_issue", "linear_comment", "create_issue", "add_issue_comment":
+		return Low, "draft or comment", true
+	case "slack_reply":
+		return Low, "reply in a thread", true
+	case "cloudflare_upsert_dns", "cloudflare_purge_cache":
+		return High, "changes public DNS", true
+	case "google_send":
+		return High, "sends mail", true
+	case "slack_post", "telegram_send":
+		return Ambiguous, "sends a message", true
+	case "invoke_tool":
+		return classifyDigitalOcean(call.Args)
+	case "create_or_update_file":
+		if defaultRef(strings.ToLower(call.Args)) {
+			return High, "writes the default branch", true
+		}
+		return Ambiguous, "writes a file", true
+	}
+	if strings.HasPrefix(tool.Name, "stripe_") {
+		return High, "moves money", true
+	}
+	return Ambiguous, "not classified", true
+}
+
+func classifyDigitalOcean(args string) (string, string, bool) {
+	name := strings.ToLower(jsonString(args, "qualified_name", "qualifiedName", "tool_name", "tool"))
+	if name == "" || name == "invoke_tool" {
+		return Ambiguous, "not classified", true
+	}
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return r == '/' || r == '-' || r == '_' || r == '.'
+	})
+	high := map[string]bool{"delete": true, "destroy": true, "remove": true, "deploy": true, "update": true, "create": true}
+	low := map[string]bool{"list": true, "get": true, "retrieve": true, "find": true}
+	for _, part := range parts {
+		if high[part] {
+			return High, "deletes or changes a cloud resource", true
+		}
+	}
+	for _, part := range parts {
+		if low[part] {
+			return Low, "read only cloud tool", true
+		}
+	}
+	return Ambiguous, "not classified", true
+}
+
+func catalogTool(name string) (connect.Tool, bool) {
+	name = strings.TrimSpace(name)
+	for _, entry := range connect.Catalog() {
+		for _, tool := range entry.Tools {
+			if tool.Name == name {
+				return tool, true
+			}
+		}
+	}
+	return connect.Tool{}, false
+}
+
+func jsonString(raw string, keys ...string) string {
+	var obj map[string]any
+	if json.Unmarshal([]byte(raw), &obj) != nil {
+		return ""
+	}
+	for _, key := range keys {
+		if text, ok := obj[key].(string); ok && strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	if nested, ok := obj["arguments"].(map[string]any); ok {
+		for _, key := range keys {
+			if text, ok := nested[key].(string); ok && strings.TrimSpace(text) != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func downloadsAndRuns(command string) bool {
+	parts := splitSegments(command)
+	sawFetch := false
+	for _, part := range parts {
+		plain := skipWrappers(unquoted(tokenize(part)))
+		if len(plain) == 0 {
+			continue
+		}
+		switch strings.ToLower(plain[0]) {
+		case "curl", "wget":
+			sawFetch = true
+		case "sh", "bash", "zsh", "dash":
+			if sawFetch {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func splitSegments(command string) []string {
+	var out []string
+	var b strings.Builder
+	quote := rune(0)
+	flush := func() {
+		text := strings.TrimSpace(b.String())
+		b.Reset()
+		if text != "" {
+			out = append(out, text)
+		}
+	}
+	runes := []rune(command)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if quote != 0 {
+			b.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		if r == '\'' || r == '"' {
+			quote = r
+			b.WriteRune(r)
+			continue
+		}
+		if r == '\n' || r == ';' {
+			flush()
+			continue
+		}
+		if r == '|' {
+			if i+1 < len(runes) && runes[i+1] == '|' {
+				i++
+			}
+			flush()
+			continue
+		}
+		if r == '&' && i+1 < len(runes) && runes[i+1] == '&' {
+			i++
+			flush()
+			continue
+		}
+		b.WriteRune(r)
+	}
+	flush()
+	return out
+}
+
+func tokenize(part string) []word {
+	var out []word
+	var b strings.Builder
+	quote := rune(0)
+	flush := func(quoted bool) {
+		if b.Len() == 0 {
+			return
+		}
+		out = append(out, word{text: b.String(), quoted: quoted})
+		b.Reset()
+	}
+	for _, r := range part {
+		switch {
+		case quote != 0:
+			if r == quote {
+				flush(true)
+				quote = 0
+			} else {
+				b.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			flush(false)
+			quote = r
+		case r == ' ' || r == '\t':
+			flush(false)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	flush(false)
+	return out
+}
+
+func unquoted(words []word) []string {
+	var out []string
+	for _, w := range words {
+		if !w.quoted {
+			out = append(out, w.text)
+		}
+	}
+	return out
+}
+
+func skipWrappers(tokens []string) []string {
+	for len(tokens) > 0 {
+		switch strings.ToLower(tokens[0]) {
+		case "command", "nice", "nohup", "time", "stdbuf":
+			tokens = tokens[1:]
+		case "env":
+			tokens = tokens[1:]
+			for len(tokens) > 0 && strings.Contains(tokens[0], "=") && !strings.HasPrefix(tokens[0], "-") {
+				tokens = tokens[1:]
+			}
+		default:
+			if strings.Contains(tokens[0], "=") && !strings.HasPrefix(tokens[0], "-") {
+				tokens = tokens[1:]
+				continue
+			}
+			return tokens
+		}
+	}
+	return tokens
+}
+
+func hasToken(tokens []string, want string) bool {
+	want = strings.ToLower(want)
+	for _, token := range tokens {
+		if strings.ToLower(token) == want {
+			return true
+		}
+	}
+	return false
+}

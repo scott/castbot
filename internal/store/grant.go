@@ -11,9 +11,15 @@ import (
 const (
 	// GrantVia marks a card decided by Always approve for one prompt.
 	GrantVia = "prompt"
+	// AutoVia marks a card Auto approved without a person.
+	// The chat does not show that card.
+	AutoVia = "auto"
 	// GrantLine is the history line on a card Always approve settled.
 	// The chat does not show that card.
 	GrantLine = "Approved for this prompt"
+	// AutoLine is the history line on a card Auto settled.
+	// The chat does not show that card.
+	AutoLine = "Approved automatically"
 	// GrantNote is the audit detail for that decision. It has no secret values.
 	GrantNote = "Always approve for this prompt"
 )
@@ -251,7 +257,7 @@ func inClause(prefix, userID string, ids []string) (string, []any) {
 
 // MarkApprovalVia records how a decided approval was granted.
 func (s *Store) MarkApprovalVia(ctx context.Context, userID, id, via string) error {
-	if via != GrantVia && via != "" {
+	if via != GrantVia && via != AutoVia && via != "" {
 		return ErrInvalid
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET via = ? WHERE id = ? AND user_id = ?`, via, id, userID)
@@ -265,6 +271,19 @@ func (s *Store) MarkApprovalVia(ctx context.Context, userID, id, via string) err
 // The detail names the prompt grant and does not include argument values.
 // A second call for the same approval does not add a row.
 func (s *Store) WriteGrantAudit(ctx context.Context, userID, id, actorKind, actorID string) error {
+	return s.writeViaAudit(ctx, userID, id, actorKind, actorID, GrantVia, GrantNote)
+}
+
+// WriteAutoAudit records one approval.approved row for an Auto decision.
+// The detail has the short reason and does not include argument values.
+func (s *Store) WriteAutoAudit(ctx context.Context, userID, id, reason string) error {
+	return s.writeViaAudit(ctx, userID, id, "system", "auto", AutoVia, reason)
+}
+
+func (s *Store) writeViaAudit(ctx context.Context, userID, id, actorKind, actorID, via, note string) error {
+	if via != GrantVia && via != AutoVia {
+		return ErrInvalid
+	}
 	row, err := s.GetApproval(ctx, userID, id)
 	if err != nil {
 		return err
@@ -279,22 +298,26 @@ func (s *Store) WriteGrantAudit(ctx context.Context, userID, id, actorKind, acto
 		return err
 	}
 	if n == 0 {
-		if err := s.insertAudit(ctx, tx, row.WorkspaceID, userID, actorKind, actorID, "approval.approved", "approval:"+id, grantAuditDetail(row.Tool, row.RequestID)); err != nil {
+		if err := s.insertAudit(ctx, tx, row.WorkspaceID, userID, actorKind, actorID, "approval.approved", "approval:"+id, viaAuditDetail(row.Tool, row.RequestID, via, note)); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func grantAuditDetail(tool, requestID string) string {
+func viaAuditDetail(tool, requestID, via, note string) string {
+	note = strings.Join(strings.Fields(note), " ")
+	if len(note) > 160 {
+		note = note[:160]
+	}
 	raw, err := json.Marshal(map[string]string{
 		"tool":       tool,
 		"request_id": requestID,
-		"via":        GrantVia,
-		"note":       GrantNote,
+		"via":        via,
+		"note":       note,
 	})
 	if err != nil {
-		return `{"via":"prompt","note":"Always approve for this prompt"}`
+		return `{"via":"` + via + `"}`
 	}
 	return string(raw)
 }

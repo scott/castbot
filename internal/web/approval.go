@@ -715,9 +715,12 @@ func (s *Server) presentApproval(ctx context.Context, row store.Approval, user s
 		view.Fold = "Approved"
 		view.AlwaysURL = ""
 		when := clockLabel(row.DecidedAt, loc)
-		if row.Via == store.GrantVia {
+		if row.Via == store.GrantVia || row.Via == store.AutoVia {
 			view.Grant = true
 			view.Line = store.GrantLine
+			if row.Via == store.AutoVia {
+				view.Line = store.AutoLine
+			}
 			if when != "" {
 				view.When = when
 			}
