@@ -37,6 +37,12 @@ func TestDecideShell(t *testing.T) {
 		{"python build.py", Ambiguous},
 		{"npm install -g typescript", Ambiguous},
 		{"cat ~/.ssh/authorized_keys", High},
+		{"head README.md", Low},
+		{"helm upgrade prod chart", High},
+		{"doctl compute droplet delete 1", High},
+		{"fly deploy", High},
+		{"vercel --prod", High},
+		{"gh workflow run deploy.yml", High},
 	}
 	for _, tc := range cases {
 		got := Decide(Call{Tool: "bash", Args: `{"command":"` + escape(tc.command) + `"}`})
@@ -79,6 +85,27 @@ func TestDecideGitAndConnections(t *testing.T) {
 	}
 	if got := Decide(Call{Tool: "slack_post"}); got.Verdict != Ambiguous {
 		t.Fatalf("slack %#v", got)
+	}
+	if got := Decide(Call{Tool: "slack_reply"}); got.Verdict != Low {
+		t.Fatalf("reply %#v", got)
+	}
+	if got := Decide(Call{Tool: "telegram_send"}); got.Verdict != Ambiguous {
+		t.Fatalf("telegram %#v", got)
+	}
+	if got := Decide(Call{Tool: "google_create_draft"}); got.Verdict != Low {
+		t.Fatalf("draft %#v", got)
+	}
+	if got := Decide(Call{Tool: "todoist_create_task"}); got.Verdict != Low {
+		t.Fatalf("task %#v", got)
+	}
+	if got := Decide(Call{Tool: "linear_comment"}); got.Verdict != Low {
+		t.Fatalf("linear %#v", got)
+	}
+	if got := Decide(Call{Tool: "cloudflare_upsert_dns"}); got.Verdict != High {
+		t.Fatalf("upsert %#v", got)
+	}
+	if got := Decide(Call{Tool: "find_tools"}); got.Verdict != Low {
+		t.Fatalf("find %#v", got)
 	}
 	if got := Decide(Call{Tool: "stripe_create_refund", Connection: "stripe"}); got.Verdict != High {
 		t.Fatalf("stripe %#v", got)

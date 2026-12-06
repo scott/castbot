@@ -83,15 +83,17 @@ type Server struct {
 	// An empty value uses the manifest URL.
 	modelProxyUpstream string
 	modelMu            sync.Mutex
-	modelHits          map[string][]time.Time
-	modelInflight      map[string]int
-	modelRate          int
-	modelWindow        time.Duration
-	modelConc          int
-	recMu              sync.Mutex
-	recKind            string
-	recDelay           time.Duration
-	recEvery           time.Duration
+	// autoFinished counts completed autoPermission calls. Tests wait on it.
+	autoFinished  atomic.Uint32
+	modelHits     map[string][]time.Time
+	modelInflight map[string]int
+	modelRate     int
+	modelWindow   time.Duration
+	modelConc     int
+	recMu         sync.Mutex
+	recKind       string
+	recDelay      time.Duration
+	recEvery      time.Duration
 
 	approvalFor time.Duration
 	expireMu    sync.Mutex

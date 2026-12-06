@@ -131,7 +131,7 @@ Enabling the connection updates the bundle (shim file and permissions) and reloa
 
 `request_secret` is `always-allow`. The card is the consent. Tool levels come from Settings, Connections. When a connection is on and a tool has no saved level, `mcp` is `ask`, read tools are `always-allow`, and write tools are `ask`.
 
-Auto is a fourth level, stored as `auto`. The guest `agent.yaml` maps it to `ask`, so the runtime still pauses. A write tool set to Auto still enters the host check, the same way Ask does. Ask, Always allow, and Deny are unchanged.
+Auto is a fourth level, stored as `auto`. The guest `agent.yaml` maps it to `ask`, so the runtime still pauses. CastBot then decides on the host. A low-risk call is approved with no card. A high-risk call stays a card. An ambiguous call may use the owner's model key for a few seconds, and a missing key, timeout, or bad reply stays a card. Auto does not deny a call. Ask, Always allow, and Deny are unchanged. A raw HTTP or git write still asks, even when a named tool is set to Auto.
 
 ## Limits
 

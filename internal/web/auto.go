@@ -17,6 +17,7 @@ import (
 // first. An ambiguous call may use the owner's model. A high result,
 // or a judge that fails, stays pending for the owner.
 func (s *Server) autoPermission(job run.Job, appr store.Approval) {
+	defer s.autoFinished.Add(1)
 	if appr.Origin != "web" || appr.Status != "pending" {
 		return
 	}
@@ -142,7 +143,7 @@ func (s *Server) autoJudge(ctx context.Context, userID, agentID string) (risk.Ju
 	if !ok {
 		return nil, false
 	}
-	if up := strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/"); up != "" {
+	if up := s.modelUpstream(); up != "" {
 		endpoint = up + "/chat/completions"
 	}
 	if value != "" && strings.Contains(endpoint, value) {
