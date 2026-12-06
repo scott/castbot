@@ -38,7 +38,7 @@ func TestAnthropicForwarderReachesTheHost(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	h := newHarness(t)
-	h.srv.modelProxyUpstream = up.URL + "/v1"
+	h.srv.setModelUpstream(up.URL + "/v1")
 	t.Setenv("CASTBOT_PROVIDER_KEY_ANTHROPIC_API", key)
 	ctx := context.Background()
 	user, _ := h.account("ada-forward@example.com", "Ada", "correct-horse-1")

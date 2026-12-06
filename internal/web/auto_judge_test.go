@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
@@ -58,8 +60,10 @@ func TestAutoJudgeHighLeavesTheCard(t *testing.T) {
 	}
 	addProviderKey(t, h, user.ID, "JUDGE_OWNER_KEY", judgeOwnerKey)
 	hits := startJudge(t, h, judgeReply("high", "changes production"))
+	before := h.srv.autoFinished.Load()
 	sendPrompt(t, h, agent, ip, "Run the helper")
-	row := waitPending(t, h, user.ID)
+	waitAutoSettled(t, h, before)
+	row := onePending(t, h, user.ID)
 	if row.Status != "pending" || row.Via != "" || len(ask.Calls()) != 0 || hits.Load() != 1 {
 		t.Fatalf("card %#v hits %d calls %#v", row, hits.Load(), ask.Calls())
 	}
@@ -76,8 +80,10 @@ func TestAutoDoesNotJudgeAHighRiskCommand(t *testing.T) {
 	}
 	addProviderKey(t, h, user.ID, "JUDGE_OWNER_KEY", judgeOwnerKey)
 	hits := startJudge(t, h, judgeReply("low", "local script"))
+	before := h.srv.autoFinished.Load()
 	sendPrompt(t, h, agent, ip, "Remove the demo folder")
-	row := waitPending(t, h, user.ID)
+	waitAutoSettled(t, h, before)
+	row := onePending(t, h, user.ID)
 	if row.Status != "pending" || len(ask.Calls()) != 0 || hits.Load() != 0 {
 		t.Fatalf("card %#v hits %d", row, hits.Load())
 	}
@@ -95,8 +101,10 @@ func TestAutoJudgeIgnoresAnotherUsersKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits := startJudge(t, h, judgeReply("low", "local script"))
+	before := h.srv.autoFinished.Load()
 	sendPrompt(t, h, agent, ip, "Run the helper")
-	row := waitPending(t, h, user.ID)
+	waitAutoSettled(t, h, before)
+	row := onePending(t, h, user.ID)
 	if row.Status != "pending" || row.Via != "" || len(ask.Calls()) != 0 || hits.Load() != 0 {
 		t.Fatalf("card %#v hits %d", row, hits.Load())
 	}
@@ -112,8 +120,10 @@ func TestAutoJudgeFailClosed(t *testing.T) {
 	}
 	addProviderKey(t, h, user.ID, "JUDGE_OWNER_KEY", judgeOwnerKey)
 	hits := startJudge(t, h, `{"choices":[{"message":{"content":"not json"}}]}`)
+	before := h.srv.autoFinished.Load()
 	sendPrompt(t, h, agent, ip, "Run the helper")
-	row := waitPending(t, h, user.ID)
+	waitAutoSettled(t, h, before)
+	row := onePending(t, h, user.ID)
 	if row.Status != "pending" || len(ask.Calls()) != 0 || hits.Load() != 1 {
 		t.Fatalf("card %#v hits %d", row, hits.Load())
 	}
@@ -177,16 +187,39 @@ func TestAutoJudgeForwardsAmbiguousInvoke(t *testing.T) {
 }
 
 type judgeHits struct {
-	n int
+	n atomic.Int32
 }
 
-func (h *judgeHits) Load() int { return h.n }
+func (h *judgeHits) Load() int { return int(h.n.Load()) }
+
+func waitAutoSettled(t *testing.T, h *harness, before uint32) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for h.srv.autoFinished.Load() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("auto hook did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func onePending(t *testing.T, h *harness, userID string) store.Approval {
+	t.Helper()
+	rows, err := h.st.ListPendingApprovals(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("%d pending", len(rows))
+	}
+	return rows[0]
+}
 
 func startJudge(t *testing.T, h *harness, reply string) *judgeHits {
 	t.Helper()
 	hits := &judgeHits{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.n++
+		hits.n.Add(1)
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("path %s", r.URL.Path)
 		}
@@ -201,7 +234,7 @@ func startJudge(t *testing.T, h *harness, reply string) *judgeHits {
 		_, _ = io.WriteString(w, reply)
 	}))
 	t.Cleanup(ts.Close)
-	h.srv.modelProxyUpstream = ts.URL + "/v1"
+	h.srv.setModelUpstream(ts.URL + "/v1")
 	return hits
 }
 

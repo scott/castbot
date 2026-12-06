@@ -22,6 +22,18 @@ var modelHTTP = &http.Client{
 	},
 }
 
+func (s *Server) modelUpstream() string {
+	s.modelMu.Lock()
+	defer s.modelMu.Unlock()
+	return strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/")
+}
+
+func (s *Server) setModelUpstream(raw string) {
+	s.modelMu.Lock()
+	s.modelProxyUpstream = strings.TrimSpace(raw)
+	s.modelMu.Unlock()
+}
+
 func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeText(w, http.StatusMethodNotAllowed, "Method not allowed\n")
@@ -87,7 +99,7 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := strings.TrimRight(route.BaseURL, "/")
-	if up := strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/"); up != "" {
+	if up := s.modelUpstream(); up != "" {
 		base = up
 	}
 	if !upstreamOK(base) {

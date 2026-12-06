@@ -100,7 +100,7 @@ func TestRuntimeImageAndSmoke(t *testing.T) {
 	h.srv.SetDevEcho(false)
 	h.srv.SetExplicitRuntime(true)
 	// The runtime calls the host proxy. Point that proxy at the fixture.
-	h.srv.modelProxyUpstream = "http://127.0.0.1:" + portString(port) + "/v1"
+	h.srv.setModelUpstream("http://127.0.0.1:" + portString(port) + "/v1")
 	ctx := context.Background()
 	owner, secret := h.account("runtime-s07@example.com", "Owner", "correct-horse-1")
 	sec, err := h.st.CreateSection(ctx, owner.ID, "Work")
