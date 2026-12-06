@@ -62,7 +62,7 @@ func TestModelProxyOmitsTheKeyAndStreams(t *testing.T) {
 	ip := "203.0.113.90:9"
 	h := newHarness(t)
 	h.srv.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
-	h.srv.modelProxyUpstream = up.URL + "/v1"
+	h.srv.setModelUpstream(up.URL + "/v1")
 	t.Setenv("CASTBOT_PROVIDER_KEY_DIGITALOCEAN", key)
 	t.Setenv("CASTBOT_PROVIDER_KEY_ANTHROPIC_API", key)
 	ctx := context.Background()
@@ -311,7 +311,7 @@ func TestModelProxyRateLimit(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	h := newHarness(t)
-	h.srv.modelProxyUpstream = up.URL + "/v1"
+	h.srv.setModelUpstream(up.URL + "/v1")
 	h.srv.modelRate = 2
 	h.srv.modelWindow = time.Minute
 	t.Setenv("CASTBOT_PROVIDER_KEY_DIGITALOCEAN", key)
@@ -365,7 +365,7 @@ func TestModelProxyConcurrency(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	h := newHarness(t)
-	h.srv.modelProxyUpstream = up.URL + "/v1"
+	h.srv.setModelUpstream(up.URL + "/v1")
 	h.srv.modelConc = 1
 	t.Setenv("CASTBOT_PROVIDER_KEY_DIGITALOCEAN", key)
 	ctx := context.Background()

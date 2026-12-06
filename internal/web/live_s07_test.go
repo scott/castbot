@@ -300,7 +300,7 @@ func s07Live(t *testing.T, name string, quiet time.Duration) *liveRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.srv.modelProxyUpstream = "http://127.0.0.1:" + port + "/s07-infer/v1"
+	h.srv.setModelUpstream("http://127.0.0.1:" + port + "/s07-infer/v1")
 	named := &namedHost{MicroVM: client, name: name, note: func(id string) {
 		rig.mu.Lock()
 		rig.id = id
