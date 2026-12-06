@@ -169,7 +169,7 @@ func RenderYAML(spec Spec) ([]byte, error) {
 		if !good {
 			continue
 		}
-		perms = append(perms, permItem{Name: tool.Name, Level: norm})
+		perms = append(perms, permItem{Name: tool.Name, Level: GuestLevel(norm)})
 	}
 	var extra []string
 	for name := range spec.Permissions {
@@ -184,7 +184,7 @@ func RenderYAML(spec Spec) ([]byte, error) {
 		if !good {
 			continue
 		}
-		perms = append(perms, permItem{Name: name, Level: norm})
+		perms = append(perms, permItem{Name: name, Level: GuestLevel(norm)})
 	}
 	if len(perms) == 0 {
 		if harness := mapChild(root, "harness"); harness != nil {

@@ -346,7 +346,7 @@ func postedLevels(r *http.Request, panel connect.Panel) (map[string]string, stri
 		}
 		norm, good := castcfg.NormalizeLevel(raw)
 		if !good {
-			return levels, "Choose ask, always allow, or deny."
+			return levels, "Choose ask, auto, always allow, or deny."
 		}
 		levels[tool.Name] = norm
 	}

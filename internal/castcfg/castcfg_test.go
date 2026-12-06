@@ -110,6 +110,17 @@ func TestRenderDropsSecretsAndAsksForWrites(t *testing.T) {
 	if DefaultLevel("bash") != "ask" || DefaultLevel("read") != "always-allow" {
 		t.Fatal("defaults")
 	}
+	if level, ok := NormalizeLevel("auto"); !ok || level != "auto" || GuestLevel(level) != "ask" {
+		t.Fatalf("auto %q %v", level, ok)
+	}
+	projected, err := RenderYAML(Spec{
+		Name: "Atlas", Version: "1", Model: "openrouter/not-real",
+		Tools:       []string{"bash"},
+		Permissions: map[string]string{"bash": "auto"},
+	})
+	if err != nil || strings.Contains(string(projected), "auto") || !strings.Contains(string(projected), "bash: ask") {
+		t.Fatalf("guest yaml\n%s %v", projected, err)
+	}
 }
 
 func TestRenderKeepsKeysTheFormDoesNotOwn(t *testing.T) {

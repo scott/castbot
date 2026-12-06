@@ -27,8 +27,11 @@ func TestConnectionPolicyIsScopedToTheUser(t *testing.T) {
 	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.GitHub, map[string]string{"create_issue": "deny", "get_me": "ask"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.Shell, map[string]string{"bash": "deny"}); err != nil {
+	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.Shell, map[string]string{"bash": "auto"}); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.Shell, map[string]string{"bash": "nope"}); err == nil {
+		t.Fatal("unknown level")
 	}
 	if err := s.SaveConnectionLevels(ctx, owner.ID, connect.GitHub, map[string]string{"not_a_tool": "ask"}); err == nil {
 		t.Fatal("unknown tool")
@@ -53,8 +56,12 @@ func TestConnectionPolicyIsScopedToTheUser(t *testing.T) {
 		t.Fatalf("%#v %v", levels, err)
 	}
 	shell, err := s.ConnectionLevels(ctx, owner.ID, connect.Shell)
-	if err != nil || shell["bash"] != "deny" {
+	if err != nil || shell["bash"] != "auto" {
 		t.Fatalf("%#v %v", shell, err)
+	}
+	otherShell, err := s.ConnectionLevels(ctx, other.ID, connect.Shell)
+	if err != nil || len(otherShell) != 0 {
+		t.Fatalf("other shell %#v %v", otherShell, err)
 	}
 	if _, err := s.ConnectionLevels(ctx, other.ID, "nope"); err != ErrInvalid {
 		t.Fatal(err)
