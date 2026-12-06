@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -476,6 +477,73 @@ func TestApplyShellToolsKeepsContextSize(t *testing.T) {
 	}
 	if spec.Tools[len(spec.Tools)-1] != "context_size" {
 		t.Fatalf("order %#v", spec.Tools)
+	}
+	applyShellTools(&spec, true, map[string]string{"bash": "auto", "git_push": "auto"})
+	if spec.Permissions["bash"] != "ask" || spec.Permissions["git_push"] != "ask" {
+		t.Fatalf("auto projected %#v", spec.Permissions)
+	}
+	conn := castcfg.Spec{Permissions: map[string]string{}}
+	applyConnectionPerms(&conn, []string{connect.GitHub}, map[string]map[string]string{
+		connect.GitHub: {"create_issue": "auto", "get_me": "auto"},
+	})
+	if conn.Permissions["create_issue"] != "ask" || conn.Permissions["get_me"] != "ask" {
+		t.Fatalf("connection auto %#v", conn.Permissions)
+	}
+}
+
+func TestAutoLevelStaysOnTheAccount(t *testing.T) {
+	t.Setenv(castcfg.ProviderKeyEnv("openrouter"), "fixture-or-key")
+	ip := "203.0.113.73:9"
+	otherIP := "203.0.113.74:9"
+	h := newHarness(t)
+	user, secret := h.account("conn-auto@example.com", "Ada", "correct-horse-1")
+	h.login("conn-auto@example.com", "correct-horse-1", secret, ip, false)
+	other, otherSecret := h.account("conn-auto-bea@example.com", "Bea", "correct-horse-2")
+	model := firstModel(t)
+	agent := postNewAgent(t, h, ip, user.ID, "Atlas", model)
+	code, page, _ := h.do(http.MethodGet, "/settings/connections/shell", "", ip, nil)
+	if code != 200 || !strings.Contains(page, `value="auto"`) || !strings.Contains(page, "Auto approves a low-risk call") {
+		t.Fatalf("dropdown %d", code)
+	}
+	code, _, hdr := h.do(http.MethodPost, "/settings/connections/shell", h.form(url.Values{
+		"level_bash": {"auto"},
+	}), ip, nil)
+	if code != http.StatusSeeOther || !strings.Contains(hdr.Get("Location"), "notice=") {
+		t.Fatalf("save %d %s", code, hdr.Get("Location"))
+	}
+	levels, err := h.st.ConnectionLevels(context.Background(), user.ID, connect.Shell)
+	if err != nil || levels["bash"] != "auto" {
+		t.Fatalf("stored %#v %v", levels, err)
+	}
+	spec := mustBundle(t, h, user.ID, agent.ID)
+	if spec.Permissions["bash"] != "ask" {
+		t.Fatalf("guest %#v", spec.Permissions["bash"])
+	}
+	bundle, err := h.st.LatestBundle(context.Background(), user.ID, agent.ID)
+	if err != nil || strings.Contains(bundle.YAML, "bash: auto") || !strings.Contains(bundle.YAML, "bash: ask") {
+		t.Fatalf("yaml auto leaked %v", err)
+	}
+	h.login("conn-auto-bea@example.com", "correct-horse-2", otherSecret, otherIP, false)
+	otherLevels, err := h.st.ConnectionLevels(context.Background(), other.ID, connect.Shell)
+	if err != nil || len(otherLevels) != 0 {
+		t.Fatalf("other stored %#v %v", otherLevels, err)
+	}
+	code, otherPage, _ := h.do(http.MethodGet, "/settings/connections/shell", "", otherIP, nil)
+	if code != 200 || strings.Contains(otherPage, `value="auto" selected`) {
+		t.Fatalf("other page %d", code)
+	}
+	write := connect.RPC{Method: "tools/call", Params: json.RawMessage(`{"name":"create_issue"}`)}
+	if err := h.st.SaveConnectionLevels(context.Background(), user.ID, connect.GitHub, map[string]string{"create_issue": "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SaveConnectionLevels(context.Background(), other.ID, connect.GitHub, map[string]string{"create_issue": "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.srv.namedToolGate(context.Background(), user.ID, connect.GitHub, write); got != "check" {
+		t.Fatalf("owner gate %s", got)
+	}
+	if got := h.srv.namedToolGate(context.Background(), other.ID, connect.GitHub, write); got != "deny" {
+		t.Fatalf("other gate %s", got)
 	}
 }
 

@@ -131,6 +131,8 @@ Enabling the connection updates the bundle (shim file and permissions) and reloa
 
 `request_secret` is `always-allow`. The card is the consent. Tool levels come from Settings, Connections. When a connection is on and a tool has no saved level, `mcp` is `ask`, read tools are `always-allow`, and write tools are `ask`.
 
+Auto is a fourth level, stored as `auto`. The guest `agent.yaml` maps it to `ask`, so the runtime still pauses. A write tool set to Auto still enters the host check, the same way Ask does. Ask, Always allow, and Deny are unchanged.
+
 ## Limits
 
 - The GitHub adapter is not the full official tool list. Reads and writes outside that list need the optional host process, which is not on by default and was not measured on a 512 MB control plane. DigitalOcean tools come from the hosted MCP server.
