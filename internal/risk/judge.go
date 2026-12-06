@@ -16,7 +16,8 @@ const (
 	// SourceModel is a decision from the host judge.
 	SourceModel = "model"
 	// JudgeTimeout is how long the host waits for one judge call.
-	JudgeTimeout  = 3 * time.Second
+	// A short reply that arrives after this stays an Ask card.
+	JudgeTimeout  = 8 * time.Second
 	judgeArgLimit = 2000
 )
 
@@ -67,7 +68,7 @@ type judgeFormat struct {
 	Type string `json:"type"`
 }
 
-const judgeSystem = "Classify one tool call for CastBot. Return JSON only, with risk set to low or high, and a short reason. low means the call can run. high means a person must approve it. Spending money, deleting data, or changing production is high. Do not repeat the arguments."
+const judgeSystem = "Classify one tool call for CastBot. Return JSON only, with risk set to low or high, and a short reason. low means the call can run. A local read, a workspace edit, or a project test is low. high means a person must approve it. Spending money, deleting data, exposing a secret, or changing production is high. Do not repeat the arguments."
 
 func (j ModelJudge) Judge(ctx context.Context, call Call) (string, string, error) {
 	endpoint := strings.TrimSpace(j.Endpoint)
@@ -90,14 +91,25 @@ func (j ModelJudge) Judge(ctx context.Context, call Call) (string, string, error
 	if connection == "" {
 		connection = "none"
 	}
+	messages := []judgeMessage{
+		{Role: "system", Content: judgeSystem},
+		{Role: "user", Content: "tool: " + strings.TrimSpace(call.Tool) + "\nconnection: " + connection + "\narguments:\n" + args},
+	}
 	payload, err := json.Marshal(judgeRequest{
-		Model: model,
-		Messages: []judgeMessage{
-			{Role: "system", Content: judgeSystem},
-			{Role: "user", Content: "tool: " + strings.TrimSpace(call.Tool) + "\nconnection: " + connection + "\narguments:\n" + args},
-		},
+		Model:          model,
+		Messages:       messages,
 		ResponseFormat: judgeFormat{Type: "json_object"},
 		MaxTokens:      80,
+	})
+	if err != nil {
+		return "", "", errJudge
+	}
+	plain, err := json.Marshal(struct {
+		Model     string         `json:"model"`
+		Messages  []judgeMessage `json:"messages"`
+		MaxTokens int            `json:"max_tokens"`
+	}{
+		Model: model, Messages: messages, MaxTokens: 80,
 	})
 	if err != nil {
 		return "", "", errJudge
@@ -107,15 +119,6 @@ func (j ModelJudge) Judge(ctx context.Context, call Call) (string, string, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, JudgeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", "", errJudge
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
 	client := j.Client
 	if client == nil {
 		client = &http.Client{
@@ -125,13 +128,17 @@ func (j ModelJudge) Judge(ctx context.Context, call Call) (string, string, error
 			},
 		}
 	}
-	res, err := client.Do(req)
+	status, raw, err := postJudge(ctx, client, endpoint, key, payload)
 	if err != nil {
 		return "", "", errJudge
 	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 32<<10))
-	if err != nil || res.StatusCode < 200 || res.StatusCode >= 300 {
+	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+		status, raw, err = postJudge(ctx, client, endpoint, key, plain)
+		if err != nil {
+			return "", "", errJudge
+		}
+	}
+	if status < 200 || status >= 300 {
 		return "", "", errJudge
 	}
 	if key != "" && bytes.Contains(raw, []byte(key)) {
@@ -141,7 +148,33 @@ func (j ModelJudge) Judge(ctx context.Context, call Call) (string, string, error
 	if !ok {
 		return "", "", errJudge
 	}
+	reason, ok = cleanJudgeReason(reason, commandText(call.Args))
+	if !ok {
+		return "", "", errJudge
+	}
 	return verdict, reason, nil
+}
+
+func postJudge(ctx context.Context, client *http.Client, endpoint, key string, payload []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, errJudge
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, nil, errJudge
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 32<<10))
+	if err != nil {
+		return res.StatusCode, nil, errJudge
+	}
+	return res.StatusCode, raw, nil
 }
 
 func parseJudge(raw []byte) (string, string, bool) {
@@ -171,11 +204,7 @@ func parseJudge(raw []byte) (string, string, bool) {
 	if verdict != Low && verdict != High {
 		return "", "", false
 	}
-	reason, ok := cleanJudgeReason(body.Reason)
-	if !ok {
-		return "", "", false
-	}
-	return verdict, reason, true
+	return verdict, body.Reason, true
 }
 
 func judgeContent(raw json.RawMessage) string {
@@ -189,22 +218,63 @@ func judgeContent(raw json.RawMessage) string {
 			return strings.TrimSpace(text)
 		}
 	}
+	if raw[0] == '[' {
+		var parts []struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &parts) == nil {
+			var b strings.Builder
+			for _, part := range parts {
+				b.WriteString(part.Text)
+			}
+			return strings.TrimSpace(b.String())
+		}
+	}
 	return strings.TrimSpace(string(raw))
 }
 
-func cleanJudgeReason(reason string) (string, bool) {
+// cleanJudgeReason keeps a short sentence. A reason that repeats the
+// command is rejected so the card stays. Other punctuation is dropped.
+func cleanJudgeReason(reason, command string) (string, bool) {
 	reason = strings.Join(strings.Fields(reason), " ")
+	if reason == "" || echoesCommand(reason, command) {
+		return "", false
+	}
+	var b strings.Builder
+	for _, r := range reason {
+		if allowedReasonRune(r) {
+			b.WriteRune(r)
+		}
+	}
+	reason = strings.Join(strings.Fields(b.String()), " ")
 	if reason == "" || len(reason) > 160 {
 		return "", false
 	}
-	for _, r := range reason {
-		if r > 127 {
-			return "", false
-		}
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == ',' || r == '-' || r == '\'' {
-			continue
-		}
+	if echoesCommand(reason, command) {
 		return "", false
 	}
 	return reason, true
+}
+
+func allowedReasonRune(r rune) bool {
+	if r > 127 {
+		return false
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return true
+	}
+	switch r {
+	case ' ', ',', '-', '\'', '.', ':':
+		return true
+	default:
+		return false
+	}
+}
+
+func echoesCommand(reason, command string) bool {
+	command = strings.Join(strings.Fields(command), " ")
+	if len(command) < 8 {
+		return false
+	}
+	return strings.Contains(strings.ToLower(reason), strings.ToLower(command))
 }

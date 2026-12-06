@@ -86,3 +86,64 @@ func TestJudgeFailClosed(t *testing.T) {
 		t.Fatalf("nil %#v", got)
 	}
 }
+
+func TestJudgeAcceptsASentenceReason(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"risk\":\"low\",\"reason\":\"Lists files.\"}"}}]}`)
+	}))
+	defer ts.Close()
+	judge := ModelJudge{Endpoint: ts.URL + "/v1/chat/completions", APIModel: "demo", Key: "judge-owner-key"}
+	got := DecideWith(context.Background(), Call{Tool: "bash", Args: "python workspace-marker.py"}, judge)
+	if got.Verdict != Low || got.Source != SourceModel || got.Reason != "Lists files." || strings.Contains(got.Reason, "workspace-marker") {
+		t.Fatalf("%#v", got)
+	}
+}
+
+func TestJudgeReadsAContentArray(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":[{"type":"text","text":"{\"risk\":\"low\",\"reason\":\"Lists files.\"}"}]}}]}`)
+	}))
+	defer ts.Close()
+	judge := ModelJudge{Endpoint: ts.URL + "/v1/chat/completions", APIModel: "demo", Key: "judge-owner-key"}
+	got := DecideWith(context.Background(), Call{Tool: "bash", Args: "python workspace-marker.py"}, judge)
+	if got.Verdict != Low || got.Source != SourceModel || got.Reason != "Lists files." {
+		t.Fatalf("%#v", got)
+	}
+}
+
+func TestJudgeRetriesWithoutResponseFormat(t *testing.T) {
+	var hits int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if hits == 1 {
+			if !strings.Contains(string(body), `"response_format"`) {
+				t.Errorf("first %s", body)
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if strings.Contains(string(body), `"response_format"`) {
+			t.Errorf("retry %s", body)
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"risk\":\"low\",\"reason\":\"Lists files.\"}"}}]}`)
+	}))
+	defer ts.Close()
+	judge := ModelJudge{Endpoint: ts.URL + "/v1/chat/completions", APIModel: "demo", Key: "judge-owner-key"}
+	got := DecideWith(context.Background(), Call{Tool: "bash", Args: "python workspace-marker.py"}, judge)
+	if hits != 2 || got.Verdict != Low || got.Source != SourceModel || got.Reason != "Lists files." {
+		t.Fatalf("hits %d %#v", hits, got)
+	}
+}
+
+func TestJudgeKeepsASentenceAfterDroppingOtherMarks(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "{\"choices\":[{\"message\":{\"content\":\"{\\\"risk\\\":\\\"low\\\",\\\"reason\\\":\\\"Lists files \\u2014 locally.\\\"}\"}}]}")
+	}))
+	defer ts.Close()
+	judge := ModelJudge{Endpoint: ts.URL + "/v1/chat/completions", APIModel: "demo", Key: "judge-owner-key"}
+	got := DecideWith(context.Background(), Call{Tool: "bash", Args: "python workspace-marker.py"}, judge)
+	if got.Verdict != Low || got.Reason != "Lists files locally." || strings.Contains(got.Reason, "workspace-marker") {
+		t.Fatalf("%#v", got)
+	}
+}

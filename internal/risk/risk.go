@@ -92,15 +92,22 @@ func classifyCommand(command string) (string, string) {
 		return Ambiguous, "not classified"
 	}
 	reason := ""
+	ambiguous := ""
 	for _, part := range parts {
 		verdict, partReason := classifySegment(part)
 		if verdict == High {
 			return High, partReason
 		}
 		if verdict == Ambiguous {
-			return Ambiguous, partReason
+			if ambiguous == "" {
+				ambiguous = partReason
+			}
+			continue
 		}
 		reason = partReason
+	}
+	if ambiguous != "" {
+		return Ambiguous, ambiguous
 	}
 	if reason == "" {
 		return Ambiguous, "not classified"
@@ -129,9 +136,9 @@ func classifySegment(part string) (string, string) {
 	}
 	name := strings.ToLower(plain[0])
 	switch name {
-	case "ls", "pwd", "cat", "head", "tail", "rg", "grep", "wc", "stat", "file", "which", "whoami", "date", "uname", "echo", "printf", "true", "false":
+	case "ls", "pwd", "cat", "head", "tail", "rg", "grep", "wc", "stat", "file", "which", "whoami", "date", "uname", "echo", "printf", "true", "false", "dirname", "basename", "realpath", "readlink":
 		return Low, "read only shell"
-	case "mkdir", "touch":
+	case "cd", "pushd", "popd", "mkdir", "touch":
 		return Low, "workspace edit"
 	case "gofmt":
 		return Low, "local test or format"
