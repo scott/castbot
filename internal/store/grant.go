@@ -280,6 +280,30 @@ func (s *Store) WriteAutoAudit(ctx context.Context, userID, id, reason string) e
 	return s.writeViaAudit(ctx, userID, id, "system", "auto", AutoVia, reason)
 }
 
+// WriteAutoReview records one approval.auto row when the judge says high.
+// The card stays pending. The detail has the short reason and no argument values.
+func (s *Store) WriteAutoReview(ctx context.Context, userID, id, note string) error {
+	row, err := s.GetApproval(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE user_id = ? AND target = ? AND action = 'approval.auto'`, userID, "approval:"+id).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if err := s.insertAudit(ctx, tx, row.WorkspaceID, userID, "system", "auto", "approval.auto", "approval:"+id, viaAuditDetail(row.Tool, row.RequestID, AutoVia, note)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) writeViaAudit(ctx context.Context, userID, id, actorKind, actorID, via, note string) error {
 	if via != GrantVia && via != AutoVia {
 		return ErrInvalid
