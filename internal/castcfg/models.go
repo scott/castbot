@@ -174,7 +174,8 @@ func DefaultLevel(name string) string {
 }
 
 // NormalizeLevel maps Cast's level names, including the older aliases, onto
-// always-allow, ask, or deny. An unknown level is not allowed.
+// always-allow, ask, deny, or auto. An unknown level is not allowed.
+// auto is stored by CastBot. GuestLevel maps it to ask for the runtime.
 func NormalizeLevel(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "always-allow", "allow":
@@ -183,7 +184,19 @@ func NormalizeLevel(raw string) (string, bool) {
 		return "ask", true
 	case "deny", "block":
 		return "deny", true
+	case "auto":
+		return "auto", true
 	default:
 		return "", false
 	}
+}
+
+// GuestLevel is the value written into agent.yaml.
+// The runtime understands ask, always-allow, and deny. auto stays on the
+// account and is projected as ask so the runtime still pauses.
+func GuestLevel(level string) string {
+	if level == "auto" {
+		return "ask"
+	}
+	return level
 }

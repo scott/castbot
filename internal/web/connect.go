@@ -63,7 +63,7 @@ func scopesJSON(perms map[string]string) string {
 		if !ok {
 			continue
 		}
-		extra[key] = norm
+		extra[key] = castcfg.GuestLevel(norm)
 	}
 	if len(extra) == 0 {
 		return ""
@@ -95,7 +95,7 @@ func mergeScopes(spec *castcfg.Spec, raw string, posted bool, previous map[strin
 			if !ok {
 				continue
 			}
-			spec.Permissions[key] = norm
+			spec.Permissions[key] = castcfg.GuestLevel(norm)
 		}
 		return
 	}
@@ -110,7 +110,7 @@ func mergeScopes(spec *castcfg.Spec, raw string, posted bool, previous map[strin
 		if !ok {
 			continue
 		}
-		spec.Permissions[key] = norm
+		spec.Permissions[key] = castcfg.GuestLevel(norm)
 	}
 }
 
@@ -130,7 +130,7 @@ func applyConnectionPerms(spec *castcfg.Spec, enabled []string, levels map[strin
 			}
 			if lv := levels[id][tool.Name]; lv != "" {
 				if norm, ok := castcfg.NormalizeLevel(lv); ok {
-					level = norm
+					level = castcfg.GuestLevel(norm)
 				}
 			}
 			want[tool.Name] = level
@@ -185,7 +185,7 @@ func applyShellTools(spec *castcfg.Spec, on bool, levels map[string]string) {
 		toolLevel := castcfg.DefaultLevel(tool.Name)
 		if lv := levels[tool.Name]; lv != "" {
 			if norm, ok := castcfg.NormalizeLevel(lv); ok {
-				toolLevel = norm
+				toolLevel = castcfg.GuestLevel(norm)
 			}
 		}
 		kept = append(kept, tool.Name)
@@ -1101,6 +1101,13 @@ func (s *Server) namedToolGate(ctx context.Context, userID, connection string, m
 	case "deny":
 		return "deny"
 	case "always-allow":
+		return "allow"
+	case "auto":
+		// Stored auto still pauses in the guest. The host check is where
+		// the risk evaluator runs. A read tool does not gain a second card.
+		if tool.Write {
+			return "check"
+		}
 		return "allow"
 	default:
 		if tool.Write {

@@ -30,8 +30,8 @@
 <div class="inp"><input id="conn-extra" type="text" name="extra" value="{{.Connections.Detail.ExtraValue}}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="{{.Connections.Detail.ExtraLabel}}"></div>
 <p class="help">Saved with the token. The agent cannot choose a different one. Leave this blank to keep it.</p>{{end}}
 </div>{{end}}
-<div class="field"><span class="lab">Tools</span><p class="fineprint">Ask waits before the tool runs. Always allow runs it without asking. Deny keeps it listed and blocks it.</p>
-{{range .Connections.Detail.Tools}}<div class="toolrow"><div class="grow"><div class="t1">{{.Title}}</div><div class="t2 mono">{{.Name}}</div></div><div class="selwrap"><select class="sel" name="level_{{.Name}}" aria-label="{{.Title}} permission"><option value="ask"{{if eq .Level "ask"}} selected{{end}}>Ask</option><option value="always-allow"{{if eq .Level "always-allow"}} selected{{end}}>Always allow</option><option value="deny"{{if eq .Level "deny"}} selected{{end}}>Deny</option></select></div></div>{{end}}
+<div class="field"><span class="lab">Tools</span><p class="fineprint">Ask waits before the tool runs. Auto approves a low-risk call and asks you for the rest. Always allow runs it without asking. Deny keeps it listed and blocks it.</p>
+{{range .Connections.Detail.Tools}}<div class="toolrow"><div class="grow"><div class="t1">{{.Title}}</div><div class="t2 mono">{{.Name}}</div></div><div class="selwrap"><select class="sel" name="level_{{.Name}}" aria-label="{{.Title}} permission"><option value="ask"{{if eq .Level "ask"}} selected{{end}}>Ask</option><option value="auto"{{if eq .Level "auto"}} selected{{end}}>Auto</option><option value="always-allow"{{if eq .Level "always-allow"}} selected{{end}}>Always allow</option><option value="deny"{{if eq .Level "deny"}} selected{{end}}>Deny</option></select></div></div>{{end}}
 </div>
 </form>
 </section>

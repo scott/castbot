@@ -574,6 +574,8 @@ func levelWord(level string) string {
 		return "Deny"
 	case "ask":
 		return "Ask"
+	case "auto":
+		return "Auto"
 	default:
 		if level == "" {
 			return "Ask"

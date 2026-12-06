@@ -101,7 +101,8 @@ func (s *Store) ConnectionLevels(ctx context.Context, userID, connection string)
 
 // SaveConnectionLevels replaces the stored levels for one connection.
 // Every tool must belong to that connection, and every level must be
-// ask, always-allow, or deny.
+// ask, auto, always-allow, or deny. auto is a CastBot policy. The guest
+// file still receives ask.
 func (s *Store) SaveConnectionLevels(ctx context.Context, userID, connection string, levels map[string]string) error {
 	panel, ok := connect.PanelLookup(connection)
 	if !ok {
@@ -140,7 +141,7 @@ VALUES (?, ?, ?, ?, ?, ?)`, userID, user.WorkspaceID, connection, tool, level, s
 
 func policyLevelOK(level string) bool {
 	switch level {
-	case "ask", "always-allow", "deny":
+	case "ask", "auto", "always-allow", "deny":
 		return true
 	default:
 		return false
