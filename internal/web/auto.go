@@ -104,6 +104,36 @@ func autoNote(reason string) string {
 	return reason
 }
 
+// autoConnect approves and consumes a new connection card when that
+// tool is set to Auto and the call is low risk. A raw HTTP or git call
+// has no tool name, so it stays a card. A high or ambiguous call stays
+// a card. The decision uses only this user's stored level.
+func (s *Server) autoConnect(ctx context.Context, userID string, row store.ConnectApproval, call connect.Call) bool {
+	tool := strings.TrimSpace(call.Tool)
+	args := strings.TrimSpace(call.RiskArgs)
+	if tool == "" || args == "" {
+		return false
+	}
+	levels, err := s.store.ConnectionLevels(ctx, userID, call.Connection)
+	if err != nil {
+		return false
+	}
+	norm, good := castcfg.NormalizeLevel(levels[tool])
+	if !good || norm != "auto" {
+		return false
+	}
+	decision := risk.Decide(risk.Call{Tool: tool, Connection: call.Connection, Args: args})
+	if decision.Verdict != risk.Low {
+		return false
+	}
+	granted, claimed, err := s.store.AutoConnectApproval(ctx, userID, row.ID, tool, decision.Reason)
+	if err != nil || !claimed {
+		return false
+	}
+	ok, cerr := s.store.ConsumeConnectApproval(ctx, userID, granted.ID)
+	return cerr == nil && ok
+}
+
 // savedToolLevel is the level stored for this user and tool.
 // A missing row is not Auto. Another user's rows are not read.
 func (s *Server) savedToolLevel(ctx context.Context, userID, tool string) (string, bool) {

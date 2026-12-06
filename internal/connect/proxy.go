@@ -80,6 +80,9 @@ type Call struct {
 	// Hash binds an approval to this exact call. Summary is the card text.
 	Hash    string
 	Summary string
+	// RiskArgs is scrubbed JSON for the host risk check.
+	// It is not stored on the card and it is not logged.
+	RiskArgs string
 	// PublicURL skips the connection host allowlist and sends no token.
 	// The dial still refuses a private address.
 	PublicURL bool

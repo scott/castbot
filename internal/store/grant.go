@@ -353,3 +353,51 @@ func (s *Store) GrantConnectApproval(ctx context.Context, userID, id string) (Co
 	}
 	return row, n == 1, nil
 }
+
+// AutoConnectApproval approves one pending connection card for Auto.
+// claimed is false when the card was already decided. The audit names
+// the tool and the short reason. It does not include argument values.
+func (s *Store) AutoConnectApproval(ctx context.Context, userID, id, tool, note string) (ConnectApproval, bool, error) {
+	note = strings.Join(strings.Fields(note), " ")
+	if len(note) > 160 {
+		note = note[:160]
+	}
+	if note == "" {
+		note = "low risk"
+	}
+	tool = strings.Join(strings.Fields(tool), " ")
+	if len(tool) > 80 {
+		tool = tool[:80]
+	}
+	stamp := s.stamp(s.Now())
+	res, err := s.db.ExecContext(ctx, `UPDATE connect_approvals SET status = 'approved', decided_at = ?, via = ? WHERE id = ? AND user_id = ? AND status = 'pending'`,
+		stamp, AutoVia, id, userID)
+	if err != nil {
+		return ConnectApproval{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ConnectApproval{}, false, err
+	}
+	row, err := s.GetConnectApproval(ctx, userID, id)
+	if err != nil {
+		return ConnectApproval{}, false, err
+	}
+	if n == 1 {
+		detail := map[string]string{
+			"connection": row.Connection,
+			"method":     row.Method,
+			"path":       row.Path,
+			"outcome":    "approved",
+			"via":        AutoVia,
+			"note":       note,
+		}
+		if tool != "" {
+			detail["tool"] = tool
+		}
+		if err := s.RecordConnectAudit(ctx, userID, "connection.approved", row.AgentID, detail); err != nil {
+			return ConnectApproval{}, false, err
+		}
+	}
+	return row, n == 1, nil
+}

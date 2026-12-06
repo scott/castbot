@@ -471,6 +471,10 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			writeMCPFail(w, msg.ID, "bad_request", "")
 			return
 		}
+		riskArgs := ""
+		if clean, _, scrubErr := castcfg.ScrubJSON(args); scrubErr == nil {
+			riskArgs = string(clean)
+		}
 		call := connect.Call{
 			Connection: server,
 			Method:     "POST",
@@ -478,6 +482,7 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			Tool:       tool,
 			Hash:       hash,
 			Summary:    connect.MCPSummary(tool, args),
+			RiskArgs:   riskArgs,
 		}
 		if err := s.gateApproval(r.Context(), userID, agentID, call); err != nil {
 			outcome := connect.Code(err)
@@ -654,10 +659,11 @@ func (s *Server) waitSecret(ctx context.Context, userID, id string) string {
 }
 
 // gateApproval lets a mutating call through only when a card is already
-// approved, or when Always approve for this prompt consumes a new card
-// in this request. A missing card is created and the call returns at
-// once. The guest forward budget is 60 seconds, so this handler does
-// not hold the request open while a person decides.
+// approved, when Always approve for this prompt consumes a new card in
+// this request, or when Auto consumes a low-risk named tool in this
+// request. A missing card is created and the call returns at once. The
+// guest forward budget is 60 seconds, so this handler does not hold the
+// request open while a person decides.
 func (s *Server) gateApproval(ctx context.Context, userID, agentID string, call connect.Call) error {
 	method := strings.ToUpper(strings.TrimSpace(call.Method))
 	path := auditPath(call.URL)
@@ -735,6 +741,9 @@ func (s *Server) gateApproval(ctx context.Context, userID, agentID string, call 
 				}
 			}
 		}
+	}
+	if s.autoConnect(ctx, userID, row, call) {
+		return nil
 	}
 	s.notifyAgent(ctx, userID, agentID)
 	return connect.ErrApproval
@@ -1045,9 +1054,13 @@ func (s *Server) presentConnect(user store.User, row store.ConnectApproval, csrf
 		view.Fold = "Approved"
 		view.AlwaysURL = ""
 		view.Line = "Approved by you"
-		if row.Via == store.GrantVia {
+		switch row.Via {
+		case store.GrantVia:
 			view.Grant = true
 			view.Line = store.GrantLine
+		case store.AutoVia:
+			view.Grant = true
+			view.Line = store.AutoLine
 		}
 	case "denied":
 		view.Fold = "Denied"
