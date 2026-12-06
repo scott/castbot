@@ -13,8 +13,9 @@ import (
 )
 
 // autoPermission approves a low-risk card when that tool is set to Auto.
-// It runs after a routine deny and before a prompt grant. A high or
-// ambiguous call stays pending for the owner.
+// It runs after a routine deny and before a prompt grant. Rules run
+// first. An ambiguous call may use the owner's model. A high result,
+// or a judge that fails, stays pending for the owner.
 func (s *Server) autoPermission(job run.Job, appr store.Approval) {
 	if appr.Origin != "web" || appr.Status != "pending" {
 		return
@@ -25,8 +26,9 @@ func (s *Server) autoPermission(job run.Job, appr store.Approval) {
 	if !ok || level != "auto" {
 		return
 	}
-	decision := risk.Decide(risk.Call{Tool: appr.Tool, Args: appr.Arguments})
-	if decision.Verdict != risk.Low {
+	call := risk.Call{Tool: appr.Tool, Args: appr.Arguments}
+	decision := risk.Decide(call)
+	if decision.Verdict == risk.High {
 		return
 	}
 	user, err := s.store.GetUser(ctx, job.UserID)
@@ -37,7 +39,16 @@ func (s *Server) autoPermission(job run.Job, appr store.Approval) {
 	if err != nil || runTerminal(runRow.Status) {
 		return
 	}
-	if _, ok := s.approveAuto(ctx, user, runRow, appr, decision.Reason); ok {
+	if decision.Verdict == risk.Ambiguous {
+		decision = s.judgeAuto(ctx, job.UserID, runRow.AgentID, call)
+	}
+	if decision.Verdict != risk.Low {
+		if decision.Source == risk.SourceModel {
+			_ = s.store.WriteAutoReview(ctx, user.ID, appr.ID, autoDecisionNote(decision))
+		}
+		return
+	}
+	if _, ok := s.approveAuto(ctx, user, runRow, appr, autoDecisionNote(decision)); ok {
 		s.runs.Hub.Notify(runRow.ID)
 	}
 }
@@ -93,6 +104,60 @@ func (s *Server) postAutoCard(ctx context.Context, user store.User, runRow store
 	return next, true
 }
 
+// judgeAuto asks the owner's model only after the rules return ambiguous.
+// A missing key or a failed call leaves the rules result, which stays a card.
+func (s *Server) judgeAuto(ctx context.Context, userID, agentID string, call risk.Call) risk.Result {
+	base := risk.Decide(call)
+	if base.Verdict != risk.Ambiguous {
+		return base
+	}
+	judge, ok := s.autoJudge(ctx, userID, agentID)
+	if !ok {
+		return base
+	}
+	ctx, cancel := context.WithTimeout(ctx, risk.JudgeTimeout)
+	defer cancel()
+	return risk.DecideWith(ctx, call, judge)
+}
+
+func (s *Server) autoJudge(ctx context.Context, userID, agentID string) (risk.Judge, bool) {
+	agent, err := s.store.GetAgent(ctx, userID, agentID)
+	if err != nil {
+		return nil, false
+	}
+	model := strings.TrimSpace(agent.Model)
+	inf, ok := castcfg.InferenceFor(model)
+	if !ok {
+		return nil, false
+	}
+	_, value, missing := s.effectiveModelSecret(ctx, userID, model)
+	if missing != "" {
+		return nil, false
+	}
+	value = strings.TrimSpace(value)
+	if !inf.Keyless && value == "" {
+		return nil, false
+	}
+	endpoint, apiModel, ok := castcfg.ChatCompletions(model)
+	if !ok {
+		return nil, false
+	}
+	if up := strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/"); up != "" {
+		endpoint = up + "/chat/completions"
+	}
+	if value != "" && strings.Contains(endpoint, value) {
+		return nil, false
+	}
+	return risk.ModelJudge{Endpoint: endpoint, APIModel: apiModel, Key: value}, true
+}
+
+func autoDecisionNote(decision risk.Result) string {
+	if decision.Source == risk.SourceModel {
+		return autoNote("rule ambiguous, model " + decision.Verdict + ": " + decision.Reason)
+	}
+	return autoNote(decision.Reason)
+}
+
 func autoNote(reason string) string {
 	reason = strings.Join(strings.Fields(reason), " ")
 	if len(reason) > 160 {
@@ -105,9 +170,10 @@ func autoNote(reason string) string {
 }
 
 // autoConnect approves and consumes a new connection card when that
-// tool is set to Auto and the call is low risk. A raw HTTP or git call
-// has no tool name, so it stays a card. A high or ambiguous call stays
-// a card. The decision uses only this user's stored level.
+// tool is set to Auto and the call is low risk. Rules run first. An
+// ambiguous call may use the owner's model. A raw HTTP or git call has
+// no tool name, so it stays a card. The decision uses only this user's
+// stored level.
 func (s *Server) autoConnect(ctx context.Context, userID string, row store.ConnectApproval, call connect.Call) bool {
 	tool := strings.TrimSpace(call.Tool)
 	args := strings.TrimSpace(call.RiskArgs)
@@ -122,11 +188,25 @@ func (s *Server) autoConnect(ctx context.Context, userID string, row store.Conne
 	if !good || norm != "auto" {
 		return false
 	}
-	decision := risk.Decide(risk.Call{Tool: tool, Connection: call.Connection, Args: args})
+	riskCall := risk.Call{Tool: tool, Connection: call.Connection, Args: args}
+	decision := risk.Decide(riskCall)
+	if decision.Verdict == risk.Ambiguous {
+		decision = s.judgeAuto(ctx, userID, row.AgentID, riskCall)
+	}
 	if decision.Verdict != risk.Low {
+		if decision.Source == risk.SourceModel {
+			_ = s.store.RecordConnectAudit(ctx, userID, "connection.auto", row.AgentID, map[string]string{
+				"connection": call.Connection,
+				"tool":       tool,
+				"via":        store.AutoVia,
+				"rule":       risk.Ambiguous,
+				"judge":      decision.Verdict,
+				"note":       autoNote(decision.Reason),
+			})
+		}
 		return false
 	}
-	granted, claimed, err := s.store.AutoConnectApproval(ctx, userID, row.ID, tool, decision.Reason)
+	granted, claimed, err := s.store.AutoConnectApproval(ctx, userID, row.ID, tool, autoDecisionNote(decision))
 	if err != nil || !claimed {
 		return false
 	}
