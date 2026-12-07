@@ -1,5 +1,5 @@
 {{define "connectionsMain"}}
-{{if .Connections.Back}}<header class="ph-top ph-only"><a class="ibtn" href="/settings/connections" aria-label="Back to Connections">{{template "backsvg" .}}</a><span class="t">{{.Connections.Phone}}</span><button type="button" class="ibtn sclose" data-sclose aria-label="Close settings" title="Close (Esc)">{{template "xsvg" .}}</button></header>
+{{if .Connections.Back}}<header class="ph-top ph-only"><a class="ibtn" href="/settings/connections" hx-get="/settings/connections" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/connections" aria-label="Back to Connections">{{template "backsvg" .}}</a><span class="t">{{.Connections.Phone}}</span><button type="button" class="ibtn sclose" data-sclose aria-label="Close settings" title="Close (Esc)">{{template "xsvg" .}}</button></header>
 <div class="page-h"><div class="grow"><h1 class="dt-only">Settings</h1><p class="sub">Your account. Other people on this castbot have their own.</p></div><span class="dt-only"><button type="button" class="ibtn sclose" data-sclose aria-label="Close settings" title="Close (Esc)">{{template "xsvg" .}}</button></span></div>
 {{template "settingsNav" .}}
 {{else}}{{template "settingsChrome" .}}{{end}}
@@ -7,11 +7,11 @@
 {{if .Connections.Notice}}<div class="banner ok" role="status"><span class="grow">{{.Connections.Notice}}</span></div>{{end}}
 {{if .Connections.Error}}<div class="banner err" role="alert"><span class="grow">{{.Connections.Error}}</span></div>{{end}}
 {{if .Connections.Detail.ID}}
-<a class="back-to dt-only" href="/settings/connections">{{template "backsvg" .}}Connections</a>
+<a class="back-to dt-only" href="/settings/connections" hx-get="/settings/connections" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/connections">{{template "backsvg" .}}Connections</a>
 <section class="card" id="conn-detail" aria-labelledby="conn-title"><div class="card-h"><h3 id="conn-title">{{.Connections.Detail.Title}}</h3><span class="side">{{if .Connections.Detail.On}}Connected{{else}}Not connected{{end}}</span></div>
 <p>{{.Connections.Detail.Body}}</p>
 {{if .Connections.Detail.SSHKey}}<p id="conn-ssh">New droplets use the SSH key <span class="mono">{{.Connections.Detail.SSHKey}}</span>. The private key stays in your vault.</p>{{end}}
-<form id="conn-form" method="post" action="/settings/connections/{{.Connections.Detail.ID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<form id="conn-form" method="post" action="/settings/connections/{{.Connections.Detail.ID}}" hx-post="/settings/connections/{{.Connections.Detail.ID}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if and .Connections.Detail.NeedsSecret (not .Connections.Detail.OAuth)}}<div class="field">
 {{if and .Connections.Detail.HasSecret (not .Connections.Detail.EditToken)}}
 <span class="lab">{{.Connections.Detail.TokenLabel}}</span>
@@ -35,12 +35,12 @@
 </div>
 </form>
 </section>
-<div class="acts conn-acts"><button class="btn pri" id="conn-save" type="submit" form="conn-form">{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Save{{else}}Connect{{end}}</button>{{if .Connections.Detail.OAuth}}<form method="post" action="/settings/connections/{{.Connections.Detail.ID}}/oauth/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="conn-oauth" type="submit">Connect</button></form>{{end}}{{if .Connections.Detail.On}}<form id="conn-disconnect" method="post" action="/settings/connections/{{.Connections.Detail.ID}}/disconnect"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit">Disconnect</button></form>{{end}}</div>
+<div class="acts conn-acts"><button class="btn pri" id="conn-save" type="submit" form="conn-form" data-wait="{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Saving{{else}}Connecting{{end}}">{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Save{{else}}Connect{{end}}</button>{{if .Connections.Detail.OAuth}}<form method="post" action="/settings/connections/{{.Connections.Detail.ID}}/oauth/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="conn-oauth" type="submit" data-wait="Connecting">Connect</button></form>{{end}}{{if .Connections.Detail.On}}<form id="conn-disconnect" method="post" action="/settings/connections/{{.Connections.Detail.ID}}/disconnect" hx-post="/settings/connections/{{.Connections.Detail.ID}}/disconnect" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit" data-wait="Disconnecting">Disconnect</button></form>{{end}}</div>
 {{else}}
 <section class="card" aria-labelledby="conn-h"><div class="card-h"><h3 id="conn-h">Connections</h3></div>
 <p class="muted small">A connection applies to every agent you own. A running agent reloads. No new machine.</p>
 <div class="conn-grid" id="conn-grid">
-{{range .Connections.Cards}}<article class="card conn-card"><div class="card-h"><h3>{{.Title}}</h3><span class="side">{{.Status}}</span></div><p class="muted small">{{.Blurb}}</p><a class="btn sm{{if not .On}} pri{{end}}" href="{{.Href}}">{{.Action}}</a></article>{{end}}
+{{range .Connections.Cards}}<article class="card conn-card"><div class="card-h"><h3>{{.Title}}</h3><span class="side">{{.Status}}</span></div><p class="muted small">{{.Blurb}}</p><a class="btn sm{{if not .On}} pri{{end}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">{{.Action}}</a></article>{{end}}
 </div>
 </section>
 {{end}}

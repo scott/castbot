@@ -299,6 +299,7 @@ type page struct {
 	ResumeClearAct      bool
 	Update              updatePanel
 	Refresh             string
+	AcctOOB             bool
 }
 
 func finish(p page) page {

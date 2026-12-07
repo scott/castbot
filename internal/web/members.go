@@ -69,12 +69,12 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		p.FormError = "That email already has an account."
 		p.InviteEmail = strings.TrimSpace(r.FormValue("email"))
-		s.render(w, http.StatusConflict, "app", finish(p))
+		s.writePage(w, r, http.StatusConflict, "settingsMainHX", p)
 		return
 	}
 	if errors.Is(err, store.ErrInvalid) {
 		p.FormError = "Enter a name and an email address."
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "settingsMainHX", p)
 		return
 	}
 	if err != nil {
@@ -83,7 +83,7 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	p.InviteLink = inviteURL(r, token)
 	p.Notice = "Copy this invite link now. It is shown once."
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 }
 
 func (s *Server) settingsView(r *http.Request, user store.User, sess store.Session) (page, error) {
@@ -107,11 +107,22 @@ func (s *Server) settingsView(r *http.Request, user store.User, sess store.Sessi
 }
 
 func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
+	user, sess, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	if s.missing(w, s.store.RevokeInvite(r.Context(), user.ID, r.PathValue("id"))) {
+		return
+	}
+	if wantsFragment(r) {
+		p, err := s.settingsView(r, user, sess)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["revoked"]
+		w.Header().Set("HX-Push-Url", "/settings#people")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings#people", http.StatusSeeOther)

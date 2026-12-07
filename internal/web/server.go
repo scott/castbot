@@ -384,6 +384,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/update", s.saveUpdateMode)
 	mux.HandleFunc("POST /settings/update/check", s.checkUpdate)
 	mux.HandleFunc("POST /settings/update/apply", s.applyUpdate)
+	mux.HandleFunc("GET /settings/update/ready", s.updateReady)
 	mux.HandleFunc("POST /settings/account", s.saveName)
 	mux.HandleFunc("POST /settings/invites", s.createInvite)
 	mux.HandleFunc("POST /settings/invites/{id}/revoke", s.revokeInvite)

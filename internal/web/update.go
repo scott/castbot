@@ -26,6 +26,8 @@ type updatePanel struct {
 	Offer      string
 	Notes      string
 	CheckError string
+	From       string
+	Settled    bool
 }
 
 func (s *Server) SetUpdate(version, commit, envMode, cachePath string) {
@@ -74,7 +76,7 @@ func (s *Server) loadUpdate(ctx context.Context, user store.User) (updatePanel, 
 	if err != nil {
 		stored = ""
 	}
-	panel := updatePanel{On: true, Mode: update.ResolveMode(envMode, stored)}
+	panel := updatePanel{On: true, Mode: update.ResolveMode(envMode, stored), From: version}
 	if _, ok := update.ParseMode(envMode); ok {
 		panel.Pinned = true
 	}
@@ -115,7 +117,7 @@ func (s *Server) loadUpdate(ctx context.Context, user store.User) (updatePanel, 
 }
 
 func (s *Server) saveUpdateMode(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
+	user, sess, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
@@ -125,22 +127,41 @@ func (s *Server) saveUpdateMode(w http.ResponseWriter, r *http.Request) {
 	}
 	panel, _ := s.loadUpdate(r.Context(), user)
 	if panel.Pinned {
+		if wantsFragment(r) {
+			p, err := s.settingsView(r, user, sess)
+			if err != nil {
+				http.Error(w, "Error", http.StatusInternalServerError)
+				return
+			}
+			s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
+			return
+		}
 		http.Redirect(w, r, "/settings#update", http.StatusSeeOther)
 		return
 	}
 	mode, good := update.ParseMode(r.FormValue("mode"))
 	if !good {
-		p, err := s.settingsView(r, user, store.Session{})
+		p, err := s.settingsView(r, user, sess)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
 		p.FormError = "Choose ask me, install updates, or don't check."
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "settingsMainHX", p)
 		return
 	}
 	if err := s.store.SetInstanceSetting(r.Context(), update.ModeKey, mode); err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if wantsFragment(r) {
+		p, err := s.settingsView(r, user, sess)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["update"]
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=update#update", http.StatusSeeOther)
@@ -176,7 +197,18 @@ func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Update.CheckError = "The check did not finish. This page still shows the last result."
-		s.render(w, http.StatusBadGateway, "app", finish(p))
+		p.FormError = p.Update.CheckError
+		s.writePage(w, r, http.StatusBadGateway, "settingsMainHX", p)
+		return
+	}
+	if wantsFragment(r) {
+		p, viewErr := s.settingsView(r, user, sess)
+		if viewErr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = checkNotice(p.Update)
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings#update", http.StatusSeeOther)
@@ -196,7 +228,7 @@ func (s *Server) updatePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 }
 
 func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +251,11 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
+		if wantsFragment(r) {
+			p.FormError = "Try again when the agent is idle."
+			s.render(w, http.StatusOK, "updateCardHX", finish(p))
+			return
+		}
 		s.render(w, http.StatusConflict, "app", finish(p))
 		return
 	}
@@ -231,16 +268,22 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			p.FormError = "The update did not start."
+			if wantsFragment(r) {
+				s.render(w, http.StatusOK, "updateCardHX", finish(p))
+				return
+			}
 			s.render(w, http.StatusBadGateway, "app", finish(p))
 			return
 		}
 		p := page{
-			Title:      "Updating",
-			Theme:      user.Theme,
-			CSRF:       from(r).CSRF,
-			Refresh:    "3;url=/settings",
-			BannerLead: "castbot is restarting.",
-			BannerRest: "This page comes back at Settings.",
+			Title:  "Updating",
+			Theme:  user.Theme,
+			CSRF:   from(r).CSRF,
+			Update: updatePanel{From: panel.From},
+		}
+		if wantsFragment(r) {
+			s.render(w, http.StatusOK, "updateWaitSection", finish(p))
+			return
 		}
 		s.render(w, http.StatusOK, "updateWait", finish(p))
 		return
@@ -250,7 +293,44 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
+}
+
+func (s *Server) updateReady(w http.ResponseWriter, r *http.Request) {
+	user, sess, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if user.Role != "owner" {
+		http.NotFound(w, r)
+		return
+	}
+	version, _, _, _, set, _ := s.updateConfig()
+	from := strings.TrimSpace(r.URL.Query().Get("from"))
+	if !set || !update.Newer(from, version) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(`<div data-state="wait"></div>`))
+		return
+	}
+	p, err := s.settingsView(r, user, sess)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	p.Update.Settled = true
+	p.Notice = "Updated to " + p.Update.Running + "."
+	s.render(w, http.StatusOK, "updateReady", finish(p))
+}
+
+func checkNotice(panel updatePanel) string {
+	if panel.Blocked {
+		return "Castbot " + panel.Offer + " is published. The machine image is not ready yet."
+	}
+	if panel.Ready {
+		return "Castbot " + panel.Offer + " is ready."
+	}
+	return "You're up to date."
 }
 
 func showVersion(v string) string {

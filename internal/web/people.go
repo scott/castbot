@@ -25,7 +25,7 @@ func (s *Server) personShow(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("remove") == "1" {
 		p.Person.Confirm = true
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "personMainHX", p)
 }
 
 func (s *Server) personRole(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +39,16 @@ func (s *Server) personRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.missing(w, err) {
+		return
+	}
+	if wantsFragment(r) {
+		p, perr := s.personView(r, user, sess, r.PathValue("id"))
+		if perr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["role"]
+		s.writePage(w, r, http.StatusOK, "personMainHX", p)
 		return
 	}
 	http.Redirect(w, r, personPath(r.PathValue("id")), http.StatusSeeOther)
@@ -65,6 +75,16 @@ func (s *Server) personAccess(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
+	if wantsFragment(r) {
+		p, perr := s.personView(r, user, sess, r.PathValue("id"))
+		if perr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["access"]
+		s.writePage(w, r, http.StatusOK, "personMainHX", p)
+		return
+	}
 	http.Redirect(w, r, personPath(r.PathValue("id")), http.StatusSeeOther)
 }
 
@@ -84,7 +104,7 @@ func (s *Server) personReinvite(w http.ResponseWriter, r *http.Request) {
 	}
 	p.InviteLink = inviteURL(r, token)
 	p.Notice = "Copy this sign-in link now. It is shown once."
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "personMainHX", p)
 }
 
 func (s *Server) personRemove(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +113,16 @@ func (s *Server) personRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.FormValue("confirm") != "yes" {
+		if wantsFragment(r) {
+			p, perr := s.personView(r, user, sess, r.PathValue("id"))
+			if perr != nil {
+				http.Error(w, "Error", http.StatusInternalServerError)
+				return
+			}
+			p.Person.Confirm = true
+			s.writePage(w, r, http.StatusOK, "personMainHX", p)
+			return
+		}
 		http.Redirect(w, r, personPath(r.PathValue("id"))+"?remove=1", http.StatusSeeOther)
 		return
 	}
@@ -102,6 +132,17 @@ func (s *Server) personRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.missing(w, err) {
+		return
+	}
+	if wantsFragment(r) {
+		p, perr := s.settingsView(r, user, sess)
+		if perr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["removed"]
+		w.Header().Set("HX-Push-Url", "/settings#people")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings#people", http.StatusSeeOther)
@@ -117,7 +158,7 @@ func (s *Server) renderPerson(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	p.FormError = msg
-	s.render(w, status, "app", finish(p))
+	s.writePage(w, r, status, "personMainHX", p)
 }
 
 func personPath(id string) string {

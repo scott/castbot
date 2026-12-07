@@ -1437,12 +1437,23 @@ func seedAgent(t *testing.T, st *store.Store, userID, name string) store.Agent {
 func saveFull(t *testing.T, ctx context.Context, path string) {
 	t.Helper()
 	var height int
+	// p-main pins the document to the viewport so the column scrolls.
+	// Release that pin, or the full-form capture stays the viewport size.
 	if err := chromedp.Run(ctx, chromedp.Evaluate(js(`(() => {
+		const root = document.documentElement;
 		const app = document.querySelector('.app');
+		const stage = document.getElementById('stage');
 		const main = document.querySelector('.main');
 		const sb = document.querySelector('.sb');
-		if (app) app.style.height = 'auto';
-		if (main) { main.style.height = 'auto'; main.style.overflow = 'visible'; }
+		root.style.height = 'auto';
+		root.style.overflow = 'visible';
+		document.body.style.position = 'static';
+		document.body.style.inset = 'auto';
+		document.body.style.height = 'auto';
+		document.body.style.overflow = 'visible';
+		if (app) { app.style.height = 'auto'; app.style.overflow = 'visible'; }
+		if (stage) { stage.style.display = 'block'; stage.style.height = 'auto'; stage.style.overflow = 'visible'; }
+		if (main) { main.style.height = 'auto'; main.style.overflow = 'visible'; main.style.contain = 'none'; }
 		if (sb) { sb.style.height = 'auto'; sb.style.overflow = 'visible'; }
 		const card = document.querySelector('.na');
 		return card ? Math.ceil(card.getBoundingClientRect().bottom + window.scrollY) : 0;

@@ -11,6 +11,18 @@
     root.classList.toggle("light", light);
   }
 
+  document.addEventListener("change", function (ev) {
+    var input = ev.target;
+    if (!input || input.name !== "theme" || !input.form || input.form.id !== "theme-form") {
+      return;
+    }
+    mode = input.value;
+    applyTheme();
+    if (input.form.requestSubmit) {
+      input.form.requestSubmit();
+    }
+  });
+
   applyTheme();
   if (mode === "system" && window.matchMedia) {
     window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
@@ -276,17 +288,7 @@
       }, 1500);
     }
 
-    var themeForm = document.getElementById("theme-form");
-    if (themeForm) {
-      themeForm.addEventListener("change", function () {
-        var picked = themeForm.querySelector("input:checked");
-        if (picked) {
-          mode = picked.value;
-          applyTheme();
-        }
-        themeForm.requestSubmit();
-      });
-    }
+
   });
 })();
 
@@ -1185,7 +1187,7 @@ function armPanelLinks(root) {
 }
 
 function armToasts(root) {
-  var nodes = (root || document).querySelectorAll(".s19toast");
+  var nodes = (root || document).querySelectorAll(".s19toast, .toast.flash");
   for (var i = 0; i < nodes.length; i++) {
     (function (node) {
       if (node.getAttribute("data-armed")) {
@@ -1354,6 +1356,11 @@ document.addEventListener("search", function (ev) {
 
 document.addEventListener("htmx:afterSettle", function () {
   filterApprovals();
+  armToasts();
+  watchSettings();
+  watchUpdateWait();
+  stripNotice();
+  scrollSettingsHash();
 });
 
 document.addEventListener("click", function (ev) {
@@ -1388,7 +1395,7 @@ document.addEventListener("click", function (ev) {
   }
   var dismiss = ev.target.closest && ev.target.closest("[data-dismiss-toast]");
   if (dismiss) {
-    var toast = dismiss.closest(".s19toast");
+    var toast = dismiss.closest(".toast");
     if (toast) {
       toast.hidden = true;
     }
@@ -1457,6 +1464,9 @@ document.addEventListener("DOMContentLoaded", function () {
   armPanelLinks();
   armToasts();
   filterApprovals();
+  watchUpdateWait();
+  stripNotice();
+  scrollSettingsHash();
   syncPanelChrome(document.getElementById("agent-panel"));
   bindGroupSetup(document);
   watchSettings();
@@ -1771,3 +1781,263 @@ document.addEventListener("click", function (ev) {
   }
   switchChat(dest, false);
 }, true);
+
+function armWaitButton(btn) {
+  if (!btn || (btn.tagName !== "BUTTON" && btn.tagName !== "INPUT")) {
+    return;
+  }
+  if (btn.getAttribute("data-wait-on") === "1") {
+    return;
+  }
+  btn.setAttribute("data-wait-on", "1");
+  btn.classList.add("is-wait");
+  btn.setAttribute("aria-busy", "true");
+  var label = btn.getAttribute("data-wait");
+  if (label && !(btn.querySelector && btn.querySelector("svg"))) {
+    btn.setAttribute("data-wait-label", btn.textContent);
+    btn.textContent = label;
+  }
+}
+
+function clearWaitButtons(root) {
+  if (!root) {
+    return;
+  }
+  var nodes = [];
+  if (root.getAttribute && root.getAttribute("data-wait-on") === "1") {
+    nodes.push(root);
+  }
+  if (root.querySelectorAll) {
+    root.querySelectorAll("[data-wait-on]").forEach(function (node) {
+      nodes.push(node);
+    });
+  }
+  var form = root.tagName === "FORM" ? root : null;
+  if (form && form.id) {
+    document.querySelectorAll('[form="' + form.id + '"][data-wait-on]').forEach(function (node) {
+      nodes.push(node);
+    });
+  }
+  nodes.forEach(function (btn) {
+    btn.removeAttribute("data-wait-on");
+    btn.classList.remove("is-wait");
+    btn.removeAttribute("aria-busy");
+    if (btn.hasAttribute("data-wait-label")) {
+      btn.textContent = btn.getAttribute("data-wait-label");
+      btn.removeAttribute("data-wait-label");
+    }
+  });
+}
+
+document.addEventListener("submit", function (ev) {
+  var form = ev.target;
+  if (!form || form.tagName !== "FORM") {
+    return;
+  }
+  var btn = ev.submitter;
+  if (!btn && form.id) {
+    btn = document.querySelector('button[form="' + form.id + '"]');
+  }
+  if (!btn) {
+    btn = form.querySelector("button[type=submit], input[type=submit]");
+  }
+  armWaitButton(btn);
+}, true);
+
+document.addEventListener("htmx:afterRequest", function (ev) {
+  var elt = ev.detail && ev.detail.elt;
+  if (elt) {
+    clearWaitButtons(elt);
+  }
+});
+
+function stripNotice() {
+  if (!location.search || location.search.indexOf("notice=") < 0) {
+    return;
+  }
+  var url = new URL(location.href);
+  if (!url.searchParams.has("notice")) {
+    return;
+  }
+  url.searchParams.delete("notice");
+  var next = url.pathname;
+  var query = url.searchParams.toString();
+  if (query) {
+    next += "?" + query;
+  }
+  history.replaceState(null, "", next + url.hash);
+}
+
+function scrollSettingsHash() {
+  if (location.pathname !== "/settings" || !location.hash) {
+    return;
+  }
+  var el = document.getElementById(location.hash.slice(1));
+  var main = document.getElementById("chat-col");
+  if (!el || !main || !main.contains(el)) {
+    return;
+  }
+  main.scrollTop = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+}
+
+var updateWaitTimer = 0;
+
+function watchUpdateWait() {
+  var root = document.querySelector("[data-update-wait]");
+  if (!root || root.getAttribute("data-armed") === "1") {
+    return;
+  }
+  root.setAttribute("data-armed", "1");
+  if (updateWaitTimer) {
+    window.clearTimeout(updateWaitTimer);
+    updateWaitTimer = 0;
+  }
+  var from = root.getAttribute("data-from") || "";
+  var same = 0;
+  var errors = 0;
+  var streak = 0;
+  var sawDown = false;
+  var stopped = false;
+  function stop() {
+    stopped = true;
+  }
+  function tick() {
+    if (stopped || !document.body.contains(root)) {
+      return;
+    }
+    fetch("/settings/update/ready?from=" + encodeURIComponent(from), {
+      credentials: "same-origin",
+      headers: { Accept: "text/html" }
+    }).then(function (res) {
+      if (!res.ok) {
+        throw new Error("status");
+      }
+      return res.text();
+    }).then(function (html) {
+      if (stopped || !document.body.contains(root)) {
+        return;
+      }
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var state = doc.querySelector("[data-state]");
+      var kind = state ? state.getAttribute("data-state") : "";
+      if (kind === "ready") {
+        stop();
+        var section = doc.getElementById("update");
+        var current = document.getElementById("update");
+        if (section && current) {
+          current.replaceWith(document.importNode(section, true));
+          var box = document.getElementById("toasts");
+          var flashes = doc.querySelectorAll(".toast.flash");
+          for (var i = 0; i < flashes.length; i++) {
+            if (box) {
+              box.appendChild(document.importNode(flashes[i], true));
+            }
+          }
+          if (box) {
+            armToasts(box);
+          }
+          var next = document.getElementById("update");
+          if (window.htmx && next) {
+            window.htmx.process(next);
+          }
+          return;
+        }
+        location.assign("/settings?notice=updated#update");
+        return;
+      }
+      if (kind === "wait") {
+        streak = 0;
+        same += 1;
+        if (sawDown || same >= 150) {
+          showUpdateWait(root, "fail");
+          stop();
+          return;
+        }
+        updateWaitTimer = window.setTimeout(tick, 2000);
+        return;
+      }
+      throw new Error("body");
+    }).catch(function () {
+      if (stopped || !document.body.contains(root)) {
+        return;
+      }
+      errors += 1;
+      streak += 1;
+      if (streak >= 2) {
+        sawDown = true;
+        showUpdateWait(root, "down");
+      }
+      if (errors >= 90) {
+        showUpdateWait(root, "fail");
+        stop();
+        return;
+      }
+      updateWaitTimer = window.setTimeout(tick, 2000);
+    });
+  }
+  updateWaitTimer = window.setTimeout(tick, 1500);
+}
+
+function showUpdateWait(root, kind) {
+  var line = root.querySelector(".wait-line");
+  var sub = root.querySelector(".wait-sub");
+  var down = root.querySelector(".wait-down");
+  var fail = root.querySelector(".wait-fail");
+  var back = root.querySelector(".wait-back");
+  if (line) {
+    line.hidden = kind === "down" || kind === "fail";
+  }
+  if (sub) {
+    sub.hidden = kind === "down" || kind === "fail";
+  }
+  if (down) {
+    down.hidden = kind !== "down";
+  }
+  if (fail) {
+    fail.hidden = kind !== "fail";
+  }
+  if (back) {
+    back.hidden = kind !== "fail";
+  }
+}
+
+function updateWaitMarkup(from) {
+  var safe = String(from || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return '<section class="card" id="update" aria-labelledby="s-up" data-update-wait data-from="' + safe + '">' +
+    '<div class="card-h"><h3 id="s-up">Update</h3></div>' +
+    '<div class="set-wait" role="status"><span class="spin" aria-hidden="true"></span><div class="grow">' +
+    '<p class="wait-line">Installing the update. castbot will restart.</p>' +
+    '<p class="fineprint wait-sub">This page stays open and comes back when castbot is ready.</p>' +
+    '<p class="fineprint wait-down" hidden>castbot is restarting. This page comes back when it is ready.</p>' +
+    '<p class="fineprint wait-fail" hidden>The update did not finish. The release is still ready.</p>' +
+    '</div></div>' +
+    '<a class="btn sm wait-back" href="/settings" hidden hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Back to settings</a>' +
+    '</section>';
+}
+
+function onUpdateTransportError(ev) {
+  var elt = ev.detail && ev.detail.elt;
+  var form = elt && elt.tagName === "FORM" ? elt : (elt && elt.closest && elt.closest("form"));
+  if (!form || form.getAttribute("action") !== "/settings/update/apply") {
+    return;
+  }
+  var xhr = ev.detail && ev.detail.xhr;
+  if (xhr && xhr.status) {
+    return;
+  }
+  var current = document.getElementById("update");
+  if (!current) {
+    return;
+  }
+  current.outerHTML = updateWaitMarkup(form.getAttribute("data-from") || "");
+  watchUpdateWait();
+  if (window.htmx) {
+    var next = document.getElementById("update");
+    if (next) {
+      window.htmx.process(next);
+    }
+  }
+}
+
+document.addEventListener("htmx:sendError", onUpdateTransportError);
+document.addEventListener("htmx:responseError", onUpdateTransportError);
