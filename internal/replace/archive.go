@@ -19,15 +19,33 @@ func (r *runner) copyState(c host.StateCopier) error {
 	if err := r.step("read_old"); err != nil {
 		return err
 	}
-	probe, err := c.ExportState(r.ctx, r.row.NewEndpoint, r.token)
-	if errors.Is(err, host.ErrNoArchive) {
+	var probe io.ReadCloser
+	err := host.RetryGuest(r.ctx, beatEvery, func() error {
+		if probe != nil {
+			probe.Close()
+			probe = nil
+		}
+		body, err := c.ExportState(r.ctx, r.row.NewEndpoint, r.token)
+		if errors.Is(err, host.ErrNoArchive) {
+			return errUseFiles
+		}
+		if err != nil {
+			return err
+		}
+		if body == nil {
+			return host.ErrGuest
+		}
+		probe = body
+		return nil
+	})
+	if errors.Is(err, errUseFiles) {
 		return errUseFiles
 	}
-	if err != nil || probe == nil {
+	if err != nil {
 		return &classError{step: "copy", class: "copy"}
 	}
+	defer probe.Close()
 	_, _ = io.Copy(io.Discard, probe)
-	probe.Close()
 	if r.vm.State == "paused" {
 		started := time.Now()
 		_ = r.st.AddVMEvent(r.ctx, r.opt.UserID, r.opt.AgentID, store.EventWakeRequested, 0)

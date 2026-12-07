@@ -343,6 +343,46 @@ func TestReplaceWakesPausedMachineOnce(t *testing.T) {
 	}
 }
 
+func TestReplaceSurvivesCreateStatusTimeout(t *testing.T) {
+	r := newRig(t, "running")
+	ctx := context.Background()
+	r.fake.PollCreate = true
+	r.fake.StatusTransient = 1
+	res, err := Run(ctx, r.st, r.fake, r.opt(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NewImage != newImage {
+		t.Fatalf("%+v", res)
+	}
+	live, err := r.st.LiveVM(ctx, r.user.ID, r.agent.ID)
+	if err != nil || live.MicroVMID == "vm-old" {
+		t.Fatalf("live %+v %v", live, err)
+	}
+}
+
+func TestReplaceFailsWhenCreateStatusStaysDown(t *testing.T) {
+	r := newRig(t, "running")
+	r.fake.PollCreate = true
+	r.fake.StatusAlwaysTimeout = true
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	_, err := Run(ctx, r.st, r.fake, r.opt(t.TempDir()))
+	var kept *Kept
+	if !errors.As(err, &kept) || kept.Line != Reason("create") {
+		t.Fatalf("err %v", err)
+	}
+	live, err := r.st.LiveVM(context.Background(), r.user.ID, r.agent.ID)
+	if err != nil || live.MicroVMID != "vm-old" {
+		t.Fatalf("live %+v %v", live, err)
+	}
+	for _, id := range r.fake.Deletes {
+		if id == "vm-old" {
+			t.Fatal("old deleted")
+		}
+	}
+}
+
 func TestReplaceFailureKeepsOldMachine(t *testing.T) {
 	for _, class := range []string{"create", "boot", "read_old", "copy", "verify"} {
 		t.Run(class, func(t *testing.T) {
