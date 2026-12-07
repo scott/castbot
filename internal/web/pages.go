@@ -515,35 +515,75 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.EditName = r.URL.Query().Get("edit") == "name"
-	if n, ok := notices[r.URL.Query().Get("notice")]; ok {
+	if r.URL.Query().Get("notice") == "updated" {
+		p.Notice = "Updated to " + p.Update.Running + "."
+	} else if n, ok := notices[r.URL.Query().Get("notice")]; ok {
 		p.Notice = n
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 }
 
 func (s *Server) saveName(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
+	user, sess, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	if err := s.store.UpdateName(r.Context(), user.ID, r.FormValue("name")); err != nil {
-		p, _ := s.shell(r, user)
-		p.Page = "settings"
-		p.Title = "Settings"
+		p, viewErr := s.settingsView(r, user, sess)
+		if viewErr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
 		p.EditName = true
 		p.FormError = "Enter a name up to 80 characters."
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "settingsMainHX", p)
+		return
+	}
+	user.DisplayName = strings.TrimSpace(r.FormValue("name"))
+	if wantsFragment(r) {
+		p, err := s.settingsView(r, user, sess)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["name"]
+		p.AcctOOB = true
+		w.Header().Set("HX-Push-Url", "/settings")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=name", http.StatusSeeOther)
 }
 
 func (s *Server) saveTheme(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
+	user, sess, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
-	if err := s.store.UpdateTheme(r.Context(), user.ID, r.FormValue("theme")); s.bad(w, err) {
+	theme := r.FormValue("theme")
+	err := s.store.UpdateTheme(r.Context(), user.ID, theme)
+	if err != nil && wantsFragment(r) && errors.Is(err, store.ErrInvalid) {
+		p, viewErr := s.settingsView(r, user, sess)
+		if viewErr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.FormError = "Choose a theme."
+		s.writePage(w, r, http.StatusBadRequest, "settingsMainHX", p)
+		return
+	}
+	if s.bad(w, err) {
+		return
+	}
+	if wantsFragment(r) {
+		user.Theme = theme
+		p, viewErr := s.settingsView(r, user, sess)
+		if viewErr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["theme"]
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
@@ -561,7 +601,7 @@ func (s *Server) passwordForm(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Page = "password"
 	p.Title = "Change password"
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "passwordMainHX", p)
 }
 
 func (s *Server) savePassword(w http.ResponseWriter, r *http.Request) {
@@ -577,7 +617,7 @@ func (s *Server) savePassword(w http.ResponseWriter, r *http.Request) {
 		p.Page = "password"
 		p.Title = "Change password"
 		p.FormError = msg
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "passwordMainHX", p)
 	}
 	hash, err := s.store.PasswordHash(r.Context(), user.ID)
 	if err != nil || !auth.Verify(cur, hash) {
@@ -608,6 +648,17 @@ func (s *Server) savePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setCookie(w, cookieSession, seal("session", nextSess.ID, s.key), "/", maxAge)
 	clearCookie(w, cookieDevice, "/")
+	if wantsFragment(r) {
+		p, viewErr := s.settingsView(r, user, nextSess)
+		if viewErr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["password"]
+		w.Header().Set("HX-Push-Url", "/settings")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
+		return
+	}
 	http.Redirect(w, r, "/settings?notice=password", http.StatusSeeOther)
 }
 
@@ -636,7 +687,7 @@ func (s *Server) stub(w http.ResponseWriter, r *http.Request, title, body string
 	p.Title = title
 	p.StubTitle = title
 	p.StubBody = body
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "stubMainHX", p)
 }
 
 func (s *Server) sessionsConfirm(w http.ResponseWriter, r *http.Request) {
@@ -665,7 +716,7 @@ func (s *Server) sessionsConfirm(w http.ResponseWriter, r *http.Request) {
 		p.StubBody = sv.OtherLine
 		p.FormError = "confirm-sessions"
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "stubMainHX", p)
 }
 
 func (s *Server) sessionsEnd(w http.ResponseWriter, r *http.Request) {
@@ -675,6 +726,17 @@ func (s *Server) sessionsEnd(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.store.SignOutOthers(r.Context(), user.ID, sess.ID, deviceCookie(r)); err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if wantsFragment(r) {
+		p, err := s.settingsView(r, user, sess)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["sessions"]
+		w.Header().Set("HX-Push-Url", "/settings")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=sessions", http.StatusSeeOther)
@@ -1120,7 +1182,24 @@ var notices = map[string]string{
 	"sessions":   "Other sessions were signed out.",
 	"two-factor": "Two-factor is on. A code is required when you sign in on a new device.",
 	"update":     "Saved.",
+	"theme":      "Theme saved.",
+	"revoked":    "Invite revoked.",
+	"role":       "Role saved.",
+	"access":     "Access saved.",
+	"removed":    "Removed from this workspace.",
 	"unshared":   "That chat is no longer shared with you.",
+}
+
+func wantsFragment(r *http.Request) bool {
+	return r.Header.Get("HX-Request") == "true"
+}
+
+func (s *Server) writePage(w http.ResponseWriter, r *http.Request, status int, frag string, p page) {
+	name := "app"
+	if wantsFragment(r) {
+		name = frag
+	}
+	s.render(w, status, name, finish(p))
 }
 
 // homeAgentID picks the chat home opens.

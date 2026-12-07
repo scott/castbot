@@ -18,7 +18,7 @@ func (s *Server) twoFactor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "twoFactorMainHX", p)
 }
 
 func (s *Server) twoFactorStart(w http.ResponseWriter, r *http.Request) {
@@ -53,11 +53,11 @@ func (s *Server) twoFactorStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "app", finish(p))
+	s.writePage(w, r, http.StatusOK, "twoFactorMainHX", p)
 }
 
 func (s *Server) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
+	user, sess, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
@@ -68,7 +68,7 @@ func (s *Server) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "twoFactorMainHX", p)
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {
@@ -77,11 +77,22 @@ func (s *Server) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
-		s.render(w, http.StatusBadRequest, "app", finish(p))
+		s.writePage(w, r, http.StatusBadRequest, "twoFactorMainHX", p)
 		return
 	}
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if wantsFragment(r) {
+		p, verr := s.settingsView(r, user, sess)
+		if verr != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		p.Notice = notices["two-factor"]
+		w.Header().Set("HX-Push-Url", "/settings")
+		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=two-factor", http.StatusSeeOther)

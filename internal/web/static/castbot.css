@@ -711,7 +711,7 @@ textarea.ta { width: 100%; min-height: 92px; border-radius: 10px; border: 1px so
   .sugs { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .caret, .con-b .cur, .spin { animation: none; }
+  .caret, .con-b .cur, .spin, .btn.is-wait::before { animation: none; }
 }
 @media (max-width: 760px) {
   .p-pane .pane { margin-top: 36px; }
@@ -1647,6 +1647,43 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 .hosted-control legend { padding: 0 6px; color: var(--tx2); font-size: 13px; }
 .hosted-control label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
 .hosted-scroll { overflow-x: auto; max-width: 100%; }
+
+/* Settings stays inside the shell. The main column scrolls; the page does not.
+   #stage is display:contents so a chat pane can sit in the grid. On these
+   pages that lets a tall column add scrollable overflow to the document, and
+   the window can move into empty space under the shell. */
+html:has(body.p-main) { height: 100%; overflow: clip; }
+body.p-main { position: fixed; inset: 0; height: auto; overflow: clip; }
+body.p-main .app { height: 100%; min-height: 0; overflow: hidden; }
+body.p-main #stage {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  height: 100%; overflow: hidden;
+}
+body.p-main .sb,
+body.p-main .main,
+body.p-main .pane { height: 100%; min-height: 0; overflow: auto; }
+body.p-main .main { contain: paint; }
+
+#toasts {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: max-content; max-width: calc(100vw - 24px); pointer-events: none;
+}
+#toasts:empty { display: none; }
+#toasts .toast { position: static; left: auto; bottom: auto; transform: none; pointer-events: auto; max-width: 100%; }
+.toast.flash { white-space: normal; text-align: left; }
+.toast.flash.err { border-color: var(--err); }
+.toast[hidden] { display: none !important; }
+.btn.is-wait::before {
+  content: ""; width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin 1s linear infinite;
+}
+#theme-form .theme-status { display: none; margin-top: 8px; color: var(--tx2); font-size: 13px; }
+#theme-form.htmx-request .theme-status { display: block; }
+.set-wait { display: flex; gap: 12px; align-items: flex-start; }
+.set-wait .wait-line, .set-wait .fineprint { margin: 0; }
+.wait-back { margin-top: 12px; }
 .hosted-cap { margin: 0 0 8px; color: var(--tx2); font-size: 13px; }
 .hosted-table { border-collapse: collapse; width: max-content; min-width: 100%; }
 .hosted-table th, .hosted-table td { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 10px; white-space: nowrap; }

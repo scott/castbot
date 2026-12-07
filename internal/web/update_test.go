@@ -109,6 +109,7 @@ func TestMemberUpdateIsHidden(t *testing.T) {
 		{http.MethodPost, "/settings/update", true},
 		{http.MethodPost, "/settings/update/check", true},
 		{http.MethodPost, "/settings/update/apply", true},
+		{http.MethodGet, "/settings/update/ready?from=0.20261124.0", false},
 	} {
 		form := ""
 		if call.form {
@@ -301,11 +302,14 @@ func TestUpdateApplyHookRunsWhenIdle(t *testing.T) {
 	if code != http.StatusOK || called != 1 {
 		t.Fatalf("hook %d called %d", code, called)
 	}
-	if !strings.Contains(body, "castbot is restarting.") || !strings.Contains(body, "This page comes back at Settings.") {
+	if !strings.Contains(body, "Installing the update. castbot will restart.") || !strings.Contains(body, "This page stays open and comes back when castbot is ready.") {
 		t.Fatal("restart page missing")
 	}
-	if !strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, "3;url=/settings") {
-		t.Fatal("restart page did not refresh")
+	if !strings.Contains(body, `data-update-wait`) || !strings.Contains(body, `data-from="0.20261124.1"`) {
+		t.Fatal("restart page did not wait for the new version")
+	}
+	if strings.Contains(body, `http-equiv="refresh"`) || strings.Contains(body, "3;url=/settings") {
+		t.Fatal("restart page refreshed on a timer")
 	}
 	if strings.Contains(body, "Update now") || strings.Contains(body, "invite only") {
 		t.Fatal("restart page still offered the install")
@@ -564,5 +568,93 @@ func writeUpdateCache(t *testing.T, path string, available, moves bool) {
 		CheckedAt:  "2026-11-24T00:00:00Z",
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSettingsSaveStaysOnThePage(t *testing.T) {
+	h := newHarness(t)
+	ip := "203.0.113.70:4000"
+	_, secret := h.account("owner-frag@example.com", "Alex Rivera", "correct-horse-1")
+	h.login("owner-frag@example.com", "correct-horse-1", secret, ip, false)
+	hx := map[string]string{"HX-Request": "true"}
+
+	code, body, hdr := h.do(http.MethodPost, "/settings/account", h.form(url.Values{"name": {"Alex R"}}), ip, hx)
+	if code != http.StatusOK || hdr.Get("Location") != "" || hdr.Get("HX-Push-Url") != "/settings" {
+		t.Fatalf("name %d %s %s", code, hdr.Get("Location"), hdr.Get("HX-Push-Url"))
+	}
+	if strings.Contains(body, "<!doctype") || !strings.Contains(body, "Name saved.") || !strings.Contains(body, `id="acct-name"`) || !strings.Contains(body, "Alex R") {
+		t.Fatal("name fragment missing")
+	}
+
+	code, body, hdr = h.do(http.MethodPost, "/settings/appearance", h.form(url.Values{"theme": {"light"}}), ip, hx)
+	if code != http.StatusOK || hdr.Get("Location") != "" || strings.Contains(body, "<!doctype") {
+		t.Fatalf("theme %d %s", code, hdr.Get("Location"))
+	}
+	if !strings.Contains(body, "Theme saved.") || !strings.Contains(body, `value="light" checked`) {
+		t.Fatal("theme fragment missing")
+	}
+}
+
+func TestUpdateActionsStayOnThePage(t *testing.T) {
+	h := newHarness(t)
+	ip := "203.0.113.71:4000"
+	path := filepath.Join(t.TempDir(), "update.json")
+	writeUpdateCache(t, path, true, false)
+	h.srv.SetUpdate("0.20261124.1", strings.Repeat("ab", 20), "", path)
+	h.srv.SetUpdateCheck(func(context.Context) error { return nil })
+	called := 0
+	h.srv.SetUpdateApply(func(context.Context) error {
+		called++
+		return nil
+	})
+	_, secret := h.account("owner-hx-up@example.com", "Alex Rivera", "correct-horse-1")
+	h.login("owner-hx-up@example.com", "correct-horse-1", secret, ip, false)
+	hx := map[string]string{"HX-Request": "true"}
+
+	code, body, hdr := h.do(http.MethodPost, "/settings/update", h.form(url.Values{"mode": {update.ModeAuto}}), ip, hx)
+	if code != http.StatusOK || hdr.Get("Location") != "" || strings.Contains(body, "<!doctype") {
+		t.Fatalf("mode %d %s", code, hdr.Get("Location"))
+	}
+	if !strings.Contains(body, "Saved.") || !strings.Contains(body, `value="auto" checked`) {
+		t.Fatal("mode fragment missing")
+	}
+
+	code, body, hdr = h.do(http.MethodPost, "/settings/update/check", h.form(nil), ip, hx)
+	if code != http.StatusOK || hdr.Get("Location") != "" || strings.Contains(body, "<!doctype") {
+		t.Fatalf("check %d %s", code, hdr.Get("Location"))
+	}
+	if !strings.Contains(body, "Castbot v0.20261124.2 is ready.") {
+		t.Fatal("check fragment missing")
+	}
+
+	code, body, _ = h.do(http.MethodPost, "/settings/update/apply", h.form(nil), ip, hx)
+	if code != http.StatusOK || called != 1 || strings.Contains(body, "<!doctype") || strings.Contains(body, "Update now") {
+		t.Fatalf("apply %d called %d", code, called)
+	}
+	if !strings.Contains(body, `data-update-wait`) || !strings.Contains(body, "Installing the update.") {
+		t.Fatal("apply wait missing")
+	}
+}
+
+func TestUpdateReadyReportsTheRunningVersion(t *testing.T) {
+	h := newHarness(t)
+	ip := "203.0.113.72:4000"
+	path := filepath.Join(t.TempDir(), "update.json")
+	writeUpdateCache(t, path, false, false)
+	h.srv.SetUpdate("0.20261124.1", strings.Repeat("ab", 20), "", path)
+	_, secret := h.account("owner-ready@example.com", "Alex Rivera", "correct-horse-1")
+	h.login("owner-ready@example.com", "correct-horse-1", secret, ip, false)
+
+	code, body, _ := h.do(http.MethodGet, "/settings/update/ready?from=0.20261124.1", "", ip, nil)
+	if code != http.StatusOK || strings.Contains(body, "<!doctype") || !strings.Contains(body, `data-state="wait"`) || strings.Contains(body, "Update now") {
+		t.Fatalf("same %d %s", code, body)
+	}
+	code, body, _ = h.do(http.MethodGet, "/settings/update/ready?from=0.20261124.2", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, `data-state="wait"`) {
+		t.Fatalf("newer candidate %d %s", code, body)
+	}
+	code, body, _ = h.do(http.MethodGet, "/settings/update/ready?from=0.20261124.0", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, `data-state="ready"`) || !strings.Contains(body, "Updated to v0.20261124.1.") || !strings.Contains(body, `id="update"`) {
+		t.Fatalf("ready %d %s", code, body)
 	}
 }

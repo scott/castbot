@@ -143,12 +143,12 @@
 
 {{define "sidebar"}}
 <aside class="sb" aria-label="Agents">
-<div class="sb-top"><a class="brand" href="/" aria-label="castbot home">{{template "mark" .}}{{template "word" .}}</a><a class="ibtn ph-only" href="/settings" aria-label="Settings"><span class="av me xs">{{.Initials}}</span></a><a class="ibtn solid{{if eq .Page "create"}} on{{end}}" href="/new-agent" aria-label="New agent">{{template "plus" .}}</a></div>
+<div class="sb-top"><a class="brand" href="/" aria-label="castbot home">{{template "mark" .}}{{template "word" .}}</a><a class="ibtn ph-only" href="/settings" aria-label="Settings"><span class="av me xs" id="acct-av-ph">{{.Initials}}</span></a><a class="ibtn solid{{if eq .Page "create"}} on{{end}}" href="/new-agent" aria-label="New agent">{{template "plus" .}}</a></div>
 <div class="search{{if .SearchQuery}} on{{end}}"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="search" type="search" placeholder="Search agents and chats" aria-label="Search agents and chats" autocomplete="off" value="{{.SearchQuery}}"><kbd>/</kbd></div>
 <div id="search-pop"{{if not .SearchQuery}} hidden{{end}}>{{template "searchResults" .}}</div>
 {{if and .Update.Banner (eq .Page "home")}}<div class="banner ok sb-up" role="status"><span class="grow">Castbot {{.Update.Offer}} is ready. <a class="link" href="/settings#update">Settings</a></span></div>{{end}}
 {{template "sidebarSections" .}}
-<div class="sb-foot"><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections" "person"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me">{{.Initials}}</span><span class="grow"><span class="nm">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
+<div class="sb-foot"><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections" "person"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me" id="acct-av">{{.Initials}}</span><span class="grow"><span class="nm" id="acct-name">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
 </aside>
 {{end}}
 
@@ -286,38 +286,18 @@
 {{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
 <section class="card" aria-labelledby="s-acc"><div class="card-h"><h3 id="s-acc">Account</h3><span class="side">{{.RoleLine}}</span></div>
 <div class="set-id"><span class="av me lg">{{.Initials}}</span><div class="grow"><div class="t1">{{.User.DisplayName}}</div><div class="t2">{{.User.Email}}</div></div></div>
-<div class="set-row"><div class="grow"><div class="k">Name</div>{{if .EditName}}<form method="post" action="/settings/account"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="inp"><input name="name" value="{{.User.DisplayName}}" maxlength="80" aria-label="Name" required></div><button class="btn sm pri" type="submit">Save</button></form>{{else}}<div class="v">{{.User.DisplayName}}</div>{{end}}</div>{{if not .EditName}}<a class="btn sm" href="/settings?edit=name">Edit</a>{{end}}</div>
-<div class="set-row"><div class="grow"><div class="k">Email</div><div class="v">{{.User.Email}}</div><span class="t2">Used to sign in. We send a link to confirm a new one.</span></div><a class="btn sm" href="/settings/email">Change</a></div>
-<div class="set-row"><div class="grow"><div class="k">Password</div><div class="v">{{.PasswordOn}}</div></div><a class="btn sm" href="/settings/password">Change password</a></div>
-<div class="set-row"><div class="grow"><div class="k">Two-factor</div>{{if .TwoFactorOn}}<div class="v"><span class="chip run"><span class="pip"></span>On</span> Authenticator app</div><span class="t2">A code is required when you sign in on a new device.</span>{{else}}<div class="v"><span class="chip"><span class="pip"></span>Off</span> Optional</div><span class="t2">Sign-in uses your password. You can add an authenticator later.</span>{{end}}</div>{{if .TwoFactorOn}}<a class="btn sm" href="/settings/two-factor">Manage</a>{{else}}<a class="btn sm" href="/settings/two-factor">Set up</a>{{end}}</div>
+<div class="set-row"><div class="grow"><div class="k">Name</div>{{if .EditName}}<form method="post" action="/settings/account" hx-post="/settings/account" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="inp"><input name="name" value="{{.User.DisplayName}}" maxlength="80" aria-label="Name" required></div><button class="btn sm pri" type="submit" data-wait="Saving">Save</button></form>{{else}}<div class="v">{{.User.DisplayName}}</div>{{end}}</div>{{if not .EditName}}<a class="btn sm" href="/settings?edit=name" hx-get="/settings?edit=name" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings?edit=name">Edit</a>{{end}}</div>
+<div class="set-row"><div class="grow"><div class="k">Email</div><div class="v">{{.User.Email}}</div><span class="t2">Used to sign in. We send a link to confirm a new one.</span></div><a class="btn sm" href="/settings/email" hx-get="/settings/email" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/email">Change</a></div>
+<div class="set-row"><div class="grow"><div class="k">Password</div><div class="v">{{.PasswordOn}}</div></div><a class="btn sm" href="/settings/password" hx-get="/settings/password" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/password">Change password</a></div>
+<div class="set-row"><div class="grow"><div class="k">Two-factor</div>{{if .TwoFactorOn}}<div class="v"><span class="chip run"><span class="pip"></span>On</span> Authenticator app</div><span class="t2">A code is required when you sign in on a new device.</span>{{else}}<div class="v"><span class="chip"><span class="pip"></span>Off</span> Optional</div><span class="t2">Sign-in uses your password. You can add an authenticator later.</span>{{end}}</div>{{if .TwoFactorOn}}<a class="btn sm" href="/settings/two-factor" hx-get="/settings/two-factor" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/two-factor">Manage</a>{{else}}<a class="btn sm" href="/settings/two-factor" hx-get="/settings/two-factor" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/two-factor">Set up</a>{{end}}</div>
 </section>
-{{if .Update.On}}
-<section class="card" id="update" aria-labelledby="s-up"><div class="card-h"><h3 id="s-up">Update</h3></div>
-<p class="fineprint">castbot checks for a published release and does not send the hostname or the account.</p>
-{{if .Update.Dev}}<p>This copy was built from a checkout.</p>{{else}}
-<div class="set-row"><div class="grow"><div class="k">This copy</div><div class="v">{{.Update.Running}}</div>{{if .Update.Commit}}<span class="t2">{{.Update.Commit}}</span>{{end}}</div>{{if ne .Update.Mode "off"}}<form method="post" action="/settings/update/check"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit">Check now</button></form>{{end}}</div>
-{{if .Update.CheckError}}<p class="fineprint" role="alert">{{.Update.CheckError}}</p>{{end}}
-{{if eq .Update.Mode "off"}}{{else if .Update.Blocked}}
-<div class="set-row"><div class="grow"><div class="k">Castbot {{.Update.Offer}}</div><span class="t2">The machine image has to be published for this release before the update can run.</span>{{if .Update.Notes}}<div class="v"><a class="link" href="{{.Update.Notes}}">Release notes</a></div>{{end}}</div></div>
-{{else if .Update.Ready}}
-<div class="set-row"><div class="grow"><div class="k">Castbot {{.Update.Offer}} is ready.</div>{{if .Update.Notes}}<div class="v"><a class="link" href="{{.Update.Notes}}">Release notes</a></div>{{end}}{{if .Update.Moves}}<span class="t2">Agents already running keep their current machine until Replace machine.</span>{{end}}{{if .Update.Busy}}<span class="t2">Try again when the agent is idle.</span>{{end}}</div><form method="post" action="/settings/update/apply"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm pri" type="submit">Update now</button></form></div>
-{{else}}<p class="fineprint">Up to date.</p>{{end}}{{end}}
-<form method="post" action="/settings/update"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<fieldset class="up-modes"><legend>When a release is ready</legend>
-<label class="up-mode"><input type="radio" name="mode" value="prompt"{{if eq .Update.Mode "prompt"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Ask me</label>
-<label class="up-mode"><input type="radio" name="mode" value="auto"{{if eq .Update.Mode "auto"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Install updates</label>
-<label class="up-mode"><input type="radio" name="mode" value="off"{{if eq .Update.Mode "off"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Don't check</label>
-</fieldset>
-{{if .Update.Pinned}}<p class="fineprint">The host file chooses this.</p>{{else}}<button class="btn sm pri" type="submit">Save</button>{{end}}
-</form>
-</section>
-{{end}}
+{{if .Update.On}}{{template "updateCard" .}}{{end}}
 <section class="card" id="people" aria-labelledby="s-people"><div class="card-h"><h3 id="s-people">People</h3><span class="side">{{.User.WorkspaceName}}</span></div>
 <p class="fineprint">An owner can change a person's role, choose which bots they can open, send a new sign-in link, or remove a member. Removed members lose access, and their bots move to the owner who removes them.</p>
 {{if .InviteLink}}<div class="field"><span class="lab">Invite link</span><div class="inp"><input readonly value="{{.InviteLink}}" aria-label="Invite link"></div></div>{{end}}
-{{range .Members}}<div class="set-row"><div class="grow"><div class="k">{{if and $.CanInvite (not .You)}}<a class="link" href="/settings/people/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .You}} (you){{end}}</div><div class="v">{{.Email}}</div></div><span class="chip">{{.Role}}</span></div>{{end}}
-{{range .Invites}}<div class="set-row"><div class="grow"><div class="k">{{.Name}}</div><div class="v">{{.Email}}</div><span class="t2">Invite pending. {{.When}}.</span></div><form method="post" action="/settings/invites/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Revoke</button></form></div>{{end}}
-{{if .CanInvite}}<form method="post" action="/settings/invites"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="two"><div class="field"><span class="lab">Name</span><div class="inp"><input name="name" maxlength="80" aria-label="Invite name" required></div></div><div class="field"><span class="lab">Email</span><div class="inp"><input type="email" name="email" value="{{.InviteEmail}}" maxlength="254" aria-label="Invite email" required></div></div></div><button class="btn sm pri" type="submit">Create invite</button></form>{{else}}<p class="fineprint">The owner invites people to this workspace.</p>{{end}}
+{{range .Members}}<div class="set-row"><div class="grow"><div class="k">{{if and $.CanInvite (not .You)}}<a class="link" href="/settings/people/{{.ID}}" hx-get="/settings/people/{{.ID}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .You}} (you){{end}}</div><div class="v">{{.Email}}</div></div><span class="chip">{{.Role}}</span></div>{{end}}
+{{range .Invites}}<div class="set-row"><div class="grow"><div class="k">{{.Name}}</div><div class="v">{{.Email}}</div><span class="t2">Invite pending. {{.When}}.</span></div><form method="post" action="/settings/invites/{{.ID}}/revoke" hx-post="/settings/invites/{{.ID}}/revoke" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit" data-wait="Revoking">Revoke</button></form></div>{{end}}
+{{if .CanInvite}}<form method="post" action="/settings/invites" hx-post="/settings/invites" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="two"><div class="field"><span class="lab">Name</span><div class="inp"><input name="name" maxlength="80" aria-label="Invite name" required></div></div><div class="field"><span class="lab">Email</span><div class="inp"><input type="email" name="email" value="{{.InviteEmail}}" maxlength="254" aria-label="Invite email" required></div></div></div><button class="btn sm pri" type="submit" data-wait="Creating">Create invite</button></form>{{else}}<p class="fineprint">The owner invites people to this workspace.</p>{{end}}
 </section>
 {{template "secretsSummary" .}}
 <section class="card" id="usage" aria-labelledby="s-use-h"><div class="card-h"><h3 id="s-use-h">Usage</h3><span class="tag-new">New here</span></div>
@@ -329,25 +309,25 @@
 <div class="set-row"><div class="grow"><div class="k">Model tokens</div><div class="v">Billed by your provider</div><span class="t2">castbot never adds a charge on top.</span></div></div>
 </section>
 <section class="card" aria-labelledby="s-app"><div class="card-h"><h3 id="s-app">Appearance</h3></div>
-<form id="theme-form" method="post" action="/settings/appearance"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<form id="theme-form" method="post" action="/settings/appearance" hx-post="/settings/appearance" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><span class="lab">Theme</span><div class="theme-grid">
 <label class="theme-opt"><input class="vh" type="radio" name="theme" value="dark"{{if eq .Theme "dark"}} checked{{end}}><span class="tprev dark"><i></i><i></i><i></i></span><span class="tl"><span class="rd"></span>Dark</span></label>
 <label class="theme-opt"><input class="vh" type="radio" name="theme" value="light"{{if eq .Theme "light"}} checked{{end}}><span class="tprev light"><i></i><i></i><i></i></span><span class="tl"><span class="rd"></span>Light</span></label>
 <label class="theme-opt"><input class="vh" type="radio" name="theme" value="system"{{if eq .Theme "system"}} checked{{end}}><span class="tprev system"><i></i><i></i><i></i></span><span class="tl"><span class="rd"></span>System</span></label>
-</div><span class="help">System follows your device setting. Saved to your account, so it follows you to other devices.</span></div>
-<noscript><button class="btn sm pri" type="submit">Save theme</button></noscript>
+</div><span class="help">System follows your device setting. Saved to your account, so it follows you to other devices.</span><span class="theme-status" role="status">Saving theme...</span></div>
+<noscript><button class="btn sm pri" type="submit" data-wait="Saving">Save theme</button></noscript>
 </form>
 </section>
 <section class="card" aria-labelledby="s-out"><div class="card-h"><h3 id="s-out">Sign out</h3></div>
-<div class="set-row"><div class="grow"><div class="v">This browser</div><span class="t2">{{.Sessions.CurrentLine}}</span></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit">Sign out</button></form></div>
-<div class="set-row"><div class="grow"><div class="v">Everywhere else</div><span class="t2">{{.Sessions.OtherLine}}</span></div><a class="btn" href="/settings/sessions">Sign out other sessions</a></div>
+<div class="set-row"><div class="grow"><div class="v">This browser</div><span class="t2">{{.Sessions.CurrentLine}}</span></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit" data-wait="Signing out">Sign out</button></form></div>
+<div class="set-row"><div class="grow"><div class="v">Everywhere else</div><span class="t2">{{.Sessions.OtherLine}}</span></div><a class="btn" href="/settings/sessions" hx-get="/settings/sessions" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/sessions">Sign out other sessions</a></div>
 </section>
 </div>
 {{end}}
 
 {{define "personMain"}}
-<header class="ph-top ph-only"><a class="ibtn" href="/settings#people" aria-label="Back">{{template "backsvg" .}}</a><span class="t">{{.Person.Name}}</span></header>
-<div class="page-h"><div><h1 class="dt-only">{{.Person.Name}}</h1><p class="sub"><a class="link" href="/settings#people">People</a></p></div></div>
+<header class="ph-top ph-only"><a class="ibtn" href="/settings#people" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings#people" aria-label="Back">{{template "backsvg" .}}</a><span class="t">{{.Person.Name}}</span></header>
+<div class="page-h"><div><h1 class="dt-only">{{.Person.Name}}</h1><p class="sub"><a class="link" href="/settings#people" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings#people">People</a></p></div></div>
 <div class="page-b">
 {{if .Notice}}<div class="banner ok" role="status"><span class="grow">{{.Notice}}</span></div>{{end}}
 {{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
@@ -355,26 +335,26 @@
 {{if .Person.Confirm}}
 <section class="card"><div class="card-h"><h3>Remove {{.Person.Name}}</h3></div>
 <p>{{.Person.Name}} loses access to this workspace.{{if .Person.Own}} Their bots move to a section named {{.Person.Section}}.{{else}} They have no bots to move.{{end}}</p>
-<form method="post" action="/settings/people/{{.Person.ID}}/remove"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="confirm" value="yes"><div class="acts"><button class="btn danger" type="submit">Remove {{.Person.Name}}</button> <a class="btn" href="/settings/people/{{.Person.ID}}">Cancel</a></div></form>
+<form method="post" action="/settings/people/{{.Person.ID}}/remove" hx-post="/settings/people/{{.Person.ID}}/remove" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="confirm" value="yes"><div class="acts"><button class="btn danger" type="submit" data-wait="Removing">Remove {{.Person.Name}}</button> <a class="btn" href="/settings/people/{{.Person.ID}}" hx-get="/settings/people/{{.Person.ID}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">Cancel</a></div></form>
 </section>
 {{else}}
 <section class="card"><div class="card-h"><h3>Account</h3></div>
 <div class="set-row"><div class="grow"><div class="k">Email</div><div class="v">{{.Person.Email}}</div></div><span class="chip">{{.Person.Role}}</span></div>
-<form method="post" action="/settings/people/{{.Person.ID}}/role"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><span class="lab">Role</span><div class="selwrap"><select class="sel" name="role" aria-label="Role"><option value="member"{{if eq .Person.RoleValue "member"}} selected{{end}}>Member</option><option value="owner"{{if eq .Person.RoleValue "owner"}} selected{{end}}>Owner</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div><button class="btn sm pri" type="submit">Save role</button></form>
+<form method="post" action="/settings/people/{{.Person.ID}}/role" hx-post="/settings/people/{{.Person.ID}}/role" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="field"><span class="lab">Role</span><div class="selwrap"><select class="sel" name="role" aria-label="Role"><option value="member"{{if eq .Person.RoleValue "member"}} selected{{end}}>Member</option><option value="owner"{{if eq .Person.RoleValue "owner"}} selected{{end}}>Owner</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div><button class="btn sm pri" type="submit" data-wait="Saving">Save role</button></form>
 </section>
 <section class="card"><div class="card-h"><h3>Bots they can open</h3></div>
 <p class="fineprint">Checked bots are shared with {{.Person.Name}}. Bots they created stay with them.</p>
-{{if .Person.Access}}<form method="post" action="/settings/people/{{.Person.ID}}/access"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="access" value="1"><div class="glist">{{range .Person.Access}}<label class="check gpick"><input class="vh" type="checkbox" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">{{.Name}}</span>{{if .Title}}<span class="t2">{{.Title}}</span>{{end}}</span></label>{{end}}</div><button class="btn sm pri" type="submit">Save access</button></form>{{else}}<p class="fineprint">There are no other bots to share.</p>{{end}}
+{{if .Person.Access}}<form method="post" action="/settings/people/{{.Person.ID}}/access" hx-post="/settings/people/{{.Person.ID}}/access" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="access" value="1"><div class="glist">{{range .Person.Access}}<label class="check gpick"><input class="vh" type="checkbox" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">{{.Name}}</span>{{if .Title}}<span class="t2">{{.Title}}</span>{{end}}</span></label>{{end}}</div><button class="btn sm pri" type="submit" data-wait="Saving">Save access</button></form>{{else}}<p class="fineprint">There are no other bots to share.</p>{{end}}
 </section>
 <section class="card"><div class="card-h"><h3>Bots they created</h3></div>
 {{if .Person.Own}}<div class="glist">{{range .Person.Own}}<a class="grow-row" href="/agents/{{.ID}}?panel=agent"><span class="grow"><span class="t1">{{.Name}}</span>{{if .Title}}<span class="t2">{{.Title}}</span>{{end}}</span></a>{{end}}</div>{{else}}<p class="fineprint">No bots yet.</p>{{end}}
 </section>
 <section class="card"><div class="card-h"><h3>Sign-in link</h3></div>
 <p class="fineprint">Send a new link when they lose a password or authenticator.</p>
-{{if .Person.PendingID}}<p class="fineprint">A sign-in link is already waiting. It expires in 7 days.</p><form method="post" action="/settings/invites/{{.Person.PendingID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Revoke link</button></form>{{end}}
-<form method="post" action="/settings/people/{{.Person.ID}}/reinvite"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit">Send a new sign-in link</button></form>
+{{if .Person.PendingID}}<p class="fineprint">A sign-in link is already waiting. It expires in 7 days.</p><form method="post" action="/settings/invites/{{.Person.PendingID}}/revoke" hx-post="/settings/invites/{{.Person.PendingID}}/revoke" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit" data-wait="Revoking">Revoke link</button></form>{{end}}
+<form method="post" action="/settings/people/{{.Person.ID}}/reinvite" hx-post="/settings/people/{{.Person.ID}}/reinvite" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit" data-wait="Sending">Send a new sign-in link</button></form>
 </section>
-<section class="card"><a class="btn danger-ghost" href="/settings/people/{{.Person.ID}}?remove=1">Remove {{.Person.Name}}</a></section>
+<section class="card"><a class="btn danger-ghost" href="/settings/people/{{.Person.ID}}?remove=1" hx-get="/settings/people/{{.Person.ID}}?remove=1" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">Remove {{.Person.Name}}</a></section>
 {{end}}
 </div>
 {{end}}
@@ -389,43 +369,43 @@
 {{end}}
 
 {{define "passwordMain"}}
-<header class="ph-top ph-only"><a class="ibtn" href="/settings" aria-label="Back">{{template "backsvg" .}}</a><span class="t">Change password</span></header>
+<header class="ph-top ph-only"><a class="ibtn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings" aria-label="Back">{{template "backsvg" .}}</a><span class="t">Change password</span></header>
 <div class="page-h"><div><h1 class="dt-only">Change password</h1><p class="sub">Use the current password, then a new one twice.</p></div></div>
-<div class="page-b"><form method="post" action="/settings/password">
+<div class="page-b"><form method="post" action="/settings/password" hx-post="/settings/password" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
 <div class="field"><span class="lab">Current password</span><div class="inp"><input type="password" name="current" autocomplete="current-password" aria-label="Current password" required></div></div>
 <div class="field"><span class="lab">New password</span><div class="inp"><input type="password" name="next" autocomplete="new-password" minlength="12" aria-label="New password" required></div></div>
 <div class="field"><span class="lab">New password again</span><div class="inp"><input type="password" name="again" autocomplete="new-password" minlength="12" aria-label="New password again" required></div></div>
-<button class="btn pri" type="submit">Change password</button>
-<a class="btn" href="/settings">Cancel</a>
+<button class="btn pri" type="submit" data-wait="Saving">Change password</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
 </form></div>
 {{end}}
 
 {{define "twoFactorMain"}}
-<header class="ph-top ph-only"><a class="ibtn" href="/settings" aria-label="Back">{{template "backsvg" .}}</a><span class="t">Two-factor</span></header>
+<header class="ph-top ph-only"><a class="ibtn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings" aria-label="Back">{{template "backsvg" .}}</a><span class="t">Two-factor</span></header>
 <div class="page-h"><div><h1 class="dt-only">Two-factor</h1>{{if .TwoFactorOn}}<p class="sub">Two-factor is on. A code from your authenticator is required when you sign in on a new device.</p>{{else if .TOTPSecret}}<p class="sub">Add this secret to an authenticator app, then enter the current 6-digit code.</p>{{else}}<p class="sub">Two-factor is off. Sign-in uses your password. You can add an authenticator when you want one.</p>{{end}}</div></div>
 <div class="page-b">
 {{if .FormError}}<div class="banner err" role="alert"><span class="grow">{{.FormError}}</span></div>{{end}}
 {{if .TwoFactorOn}}
 <p>Two-factor stays on for this account.</p>
-<a class="btn" href="/settings">Back to settings</a>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Back to settings</a>
 {{else if .TOTPSecret}}
 <div class="field"><span class="lab">Secret</span><div class="inp"><input readonly value="{{.TOTPSecret}}" aria-label="Authenticator secret"></div></div>
 <div class="field"><span class="lab">Setup link</span><div class="inp"><input readonly value="{{.TOTPURL}}" aria-label="Authenticator setup link"></div></div>
 <p class="fineprint">This secret stays on this page until you confirm a code. It is not shown after that.</p>
-<form method="post" action="/settings/two-factor/confirm">
+<form method="post" action="/settings/two-factor/confirm" hx-post="/settings/two-factor/confirm" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><span class="lab">Code</span><div class="inp"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="Authenticator code" required></div></div>
-<button class="btn pri" type="submit">Turn on two-factor</button>
-<a class="btn" href="/settings">Cancel</a>
+<button class="btn pri" type="submit" data-wait="Checking">Turn on two-factor</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
 </form>
 {{else}}
 <p>An authenticator adds a 6-digit code when you sign in on a new device. You can skip this and set it up later.</p>
-<form method="post" action="/settings/two-factor/start">
+<form method="post" action="/settings/two-factor/start" hx-post="/settings/two-factor/start" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button class="btn pri" type="submit">Set up authenticator</button>
-<a class="btn" href="/settings">Cancel</a>
+<button class="btn pri" type="submit" data-wait="Starting">Set up authenticator</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
 </form>
 {{end}}
 </div>
@@ -600,7 +580,7 @@
 {{if .Cards}}<div class="approvals">{{template "approvalCards" .}}</div>{{end}}
 {{if eq .FormError "confirm-sessions"}}
 <p>{{.Sessions.Confirm}}</p>
-<form method="post" action="/settings/sessions"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit">Sign out other sessions</button> <a class="btn" href="/settings">Cancel</a></form>
+<form method="post" action="/settings/sessions" hx-post="/settings/sessions" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit" data-wait="Signing out">Sign out other sessions</button> <a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a></form>
 {{end}}
 </div>
 {{end}}
@@ -650,7 +630,7 @@
 {{template "paneCol" .}}
 </div>
 </div>
-<div id="toasts">{{template "toastList" .}}</div>
+<div id="toasts">{{template "toastList" .}}{{template "flashToast" .}}</div>
 {{if .Vault.Drawer}}{{template "vaultDrawer" .}}{{end}}
 {{if .Vault.ModalOpen}}{{template "vaultModal" .}}{{end}}
 {{if .Replace.Confirm}}{{template "replaceModal" .}}{{end}}
@@ -684,6 +664,65 @@
 </html>
 {{end}}
 
+{{define "flashToast"}}
+{{if and .Notice (not .InviteLink)}}<div class="toast flash" role="status"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
+{{if and .FormError (ne .FormError "confirm-sessions")}}<div class="toast flash err" role="alert"><span class="grow">{{.FormError}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
+{{end}}
+
+{{define "flashOOB"}}
+{{if and .Notice (not .InviteLink)}}<div class="toast flash" role="status" hx-swap-oob="beforeend:#toasts"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
+{{if and .FormError (ne .FormError "confirm-sessions")}}<div class="toast flash err" role="alert" hx-swap-oob="beforeend:#toasts"><span class="grow">{{.FormError}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
+{{if .AcctOOB}}<span class="nm" id="acct-name" hx-swap-oob="outerHTML">{{.User.DisplayName}}</span><span class="av me" id="acct-av" hx-swap-oob="outerHTML">{{.Initials}}</span><span class="av me xs" id="acct-av-ph" hx-swap-oob="outerHTML">{{.Initials}}</span>{{end}}
+{{end}}
+
+{{define "settingsMainHX"}}{{template "settingsMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "personMainHX"}}{{template "personMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "passwordMainHX"}}{{template "passwordMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "twoFactorMainHX"}}{{template "twoFactorMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "stubMainHX"}}{{template "stubMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "connectionsMainHX"}}{{template "connectionsMain" .}}{{template "flashOOB" .}}{{end}}
+
+{{define "updateCard"}}
+<section class="card" id="update" aria-labelledby="s-up"{{if .Update.Settled}} data-state="ready"{{end}}><div class="card-h"><h3 id="s-up">Update</h3></div>
+<p class="fineprint">castbot checks for a published release and does not send the hostname or the account.</p>
+{{if .Update.Dev}}<p>This copy was built from a checkout.</p>{{else}}
+<div class="set-row"><div class="grow"><div class="k">This copy</div><div class="v">{{.Update.Running}}</div>{{if .Update.Commit}}<span class="t2">{{.Update.Commit}}</span>{{end}}</div>{{if ne .Update.Mode "off"}}<form method="post" action="/settings/update/check" hx-post="/settings/update/check" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit" data-wait="Checking">Check now</button></form>{{end}}</div>
+{{if .Update.CheckError}}<p class="fineprint" role="alert">{{.Update.CheckError}}</p>{{end}}
+{{if eq .Update.Mode "off"}}{{else if .Update.Blocked}}
+<div class="set-row"><div class="grow"><div class="k">Castbot {{.Update.Offer}}</div><span class="t2">The machine image has to be published for this release before the update can run.</span>{{if .Update.Notes}}<div class="v"><a class="link" href="{{.Update.Notes}}">Release notes</a></div>{{end}}</div></div>
+{{else if .Update.Ready}}
+<div class="set-row"><div class="grow"><div class="k">Castbot {{.Update.Offer}} is ready.</div>{{if .Update.Notes}}<div class="v"><a class="link" href="{{.Update.Notes}}">Release notes</a></div>{{end}}{{if .Update.Moves}}<span class="t2">Agents already running keep their current machine until Replace machine.</span>{{end}}{{if .Update.Busy}}<span class="t2">Try again when the agent is idle.</span>{{end}}</div><form method="post" action="/settings/update/apply" hx-post="/settings/update/apply" hx-target="#update" hx-swap="outerHTML" hx-push-url="false" data-from="{{.Update.From}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm pri" type="submit" data-wait="Updating">Update now</button></form></div>
+{{else}}<p class="fineprint">Up to date.</p>{{end}}{{end}}
+<form method="post" action="/settings/update" hx-post="/settings/update" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<fieldset class="up-modes"><legend>When a release is ready</legend>
+<label class="up-mode"><input type="radio" name="mode" value="prompt"{{if eq .Update.Mode "prompt"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Ask me</label>
+<label class="up-mode"><input type="radio" name="mode" value="auto"{{if eq .Update.Mode "auto"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Install updates</label>
+<label class="up-mode"><input type="radio" name="mode" value="off"{{if eq .Update.Mode "off"}} checked{{end}}{{if .Update.Pinned}} disabled{{end}}>Don't check</label>
+</fieldset>
+{{if .Update.Pinned}}<p class="fineprint">The host file chooses this.</p>{{else}}<button class="btn sm pri" type="submit" data-wait="Saving">Save</button>{{end}}
+</form>
+</section>
+{{end}}
+
+{{define "updateCardHX"}}{{template "updateCard" .}}{{template "flashOOB" .}}{{end}}
+
+{{define "updateWaitSection"}}
+<section class="card" id="update" aria-labelledby="s-up" data-update-wait data-from="{{.Update.From}}"><div class="card-h"><h3 id="s-up">Update</h3></div>
+<div class="set-wait" role="status"><span class="spin" aria-hidden="true"></span><div class="grow">
+<p class="wait-line">Installing the update. castbot will restart.</p>
+<p class="fineprint wait-sub">This page stays open and comes back when castbot is ready.</p>
+<p class="fineprint wait-down" hidden>castbot is restarting. This page comes back when it is ready.</p>
+<p class="fineprint wait-fail" hidden>The update did not finish. The release is still ready.</p>
+</div></div>
+<a class="btn sm wait-back" href="/settings" hidden hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Back to settings</a>
+</section>
+{{end}}
+
+{{define "updateReady"}}
+{{template "updateCard" .}}
+{{if .Notice}}<div class="toast flash" role="status"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
+{{end}}
+
 {{define "updateWait"}}
 <!doctype html>
 <html lang="en" data-theme="{{.Theme}}"{{if eq .Theme "light"}} class="light"{{end}}>
@@ -692,9 +731,12 @@
 <div class="auth one">
 <header class="auth-top"><a class="brand" href="/" aria-label="castbot home">{{template "mark" .}}{{template "word" .}}</a></header>
 <main class="auth-main">
-<div class="auth-card" role="status">
-<h1>castbot is restarting.</h1>
-<p class="muted">This page comes back at Settings.</p>
+<div class="auth-card" role="status" data-update-wait data-from="{{.Update.From}}">
+<h1 class="wait-line">Installing the update. castbot will restart.</h1>
+<p class="muted wait-sub">This page stays open and comes back when castbot is ready.</p>
+<p class="muted wait-down" hidden>castbot is restarting. This page comes back when it is ready.</p>
+<p class="muted wait-fail" hidden>The update did not finish. The release is still ready.</p>
+<p><a class="btn wait-back" href="/settings" hidden>Back to settings</a></p>
 </div>
 </main>
 </div>

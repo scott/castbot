@@ -169,7 +169,7 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if oauthOn && !hasSecret {
-		http.Redirect(w, r, "/settings/connections/"+url.PathEscape(panel.ID)+"?notice=saved", http.StatusSeeOther)
+		s.replyConnection(w, r, user, panel.ID, "saved", true)
 		return
 	}
 	if err := s.store.SetConnectionSwitch(r.Context(), user.ID, panel.ID, true); err != nil {
@@ -193,11 +193,7 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if wasOn {
-		http.Redirect(w, r, "/settings/connections?notice="+notice, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/settings/connections/"+url.PathEscape(panel.ID)+"?notice="+notice, http.StatusSeeOther)
+	s.replyConnection(w, r, user, panel.ID, notice, !wasOn)
 }
 
 func (s *Server) connectionDisconnect(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +214,46 @@ func (s *Server) connectionDisconnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/settings/connections/"+url.PathEscape(panel.ID)+"?notice=disconnected", http.StatusSeeOther)
+	s.replyConnection(w, r, user, panel.ID, "disconnected", true)
+}
+
+func (s *Server) replyConnection(w http.ResponseWriter, r *http.Request, user store.User, id, notice string, detail bool) {
+	if !wantsFragment(r) {
+		target := "/settings/connections"
+		if detail {
+			target += "/" + url.PathEscape(id)
+		}
+		if notice != "" {
+			target += "?notice=" + notice
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	push := "/settings/connections"
+	view := connPage{Phone: "Connections", Notice: connectionNotice(notice)}
+	if detail {
+		panel, found := connect.PanelLookup(id)
+		if !found {
+			s.missing(w, store.ErrNotFound)
+			return
+		}
+		row, err := s.connectionDetail(r.Context(), user.ID, panel, nil)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		view = connPage{Phone: panel.Title, Back: true, Detail: row, Notice: connectionNotice(notice)}
+		push += "/" + url.PathEscape(id)
+	} else {
+		cards, err := s.connectionCards(r.Context(), user.ID)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		view.Cards = cards
+	}
+	w.Header().Set("HX-Push-Url", push)
+	s.renderConnections(w, r, user, view, http.StatusOK)
 }
 
 func (s *Server) renderConnections(w http.ResponseWriter, r *http.Request, user store.User, view connPage, status int) {
@@ -233,7 +268,11 @@ func (s *Server) renderConnections(w http.ResponseWriter, r *http.Request, user 
 		p.Title = view.Detail.Title
 	}
 	p.Connections = view
-	s.render(w, status, "app", finish(p))
+	p.Notice = view.Notice
+	if view.Error != "" {
+		p.FormError = view.Error
+	}
+	s.writePage(w, r, status, "connectionsMainHX", p)
 }
 
 func (s *Server) connectionCards(ctx context.Context, userID string) ([]connCard, error) {
