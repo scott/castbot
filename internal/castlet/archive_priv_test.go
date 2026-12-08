@@ -2,6 +2,7 @@ package castlet
 
 import (
 	"archive/tar"
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
@@ -155,6 +156,74 @@ func writeTestFrame(w io.Writer, kind byte, payload []byte) {
 	binary.BigEndian.PutUint32(buf[1:5], uint32(len(payload)))
 	copy(buf[5:], payload)
 	_, _ = w.Write(buf)
+}
+
+func TestArchiveImportsReadOnlyLocalDir(t *testing.T) {
+	if os.Getenv("CASTBOT_DIRMODE_CHILD") == "1" {
+		importReadOnlyLocalDir(t)
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to drop privileges")
+	}
+	dir, err := os.MkdirTemp("", "castbot-dirmode-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "dirmode.test")
+	if err := copyTestBinary(bin); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run=^TestArchiveImportsReadOnlyLocalDir$", "-test.v")
+	cmd.Env = []string{
+		"CASTBOT_DIRMODE_CHILD=1",
+		"CASTBOT_ARCHIVE_DIR=" + dir,
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}},
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func importReadOnlyLocalDir(t *testing.T) {
+	dir := os.Getenv("CASTBOT_ARCHIVE_DIR")
+	sup := testSup(t, filepath.Join(dir, "agent"))
+	raw := tarBytes(t,
+		&tar.Header{Name: "local/mod/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/mod/sub/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/mod/sub/pkg.go", Mode: 0o440, Size: 5, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("hello"),
+	)
+	rec := authed(t, sup, http.MethodPut, "/castlet/archive", bytes.NewReader(raw))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".local", "mod", "sub", "pkg.go"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("file %q %v", got, err)
+	}
+	for _, rel := range []string{"mod", "mod/sub"} {
+		info, err := os.Lstat(filepath.Join(dir, ".local", rel))
+		if err != nil || info.Mode().Perm() != 0o550 {
+			t.Fatalf("dir %s mode %v %v", rel, info, err)
+		}
+	}
+	info, err := os.Lstat(filepath.Join(dir, ".local", "mod", "sub", "pkg.go"))
+	if err != nil || info.Mode().Perm() != 0o440 {
+		t.Fatalf("file mode %v %v", info, err)
+	}
 }
 
 func copyTestBinary(dst string) error {

@@ -158,6 +158,20 @@ func linkCount(agentDir, rel string) uint64 {
 
 var streamSeq atomic.Uint64
 
+// chmodOpenedDir sets a directory mode without following a symlink.
+func chmodOpenedDir(path string, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Chmod(mode)
+	cerr := f.Close()
+	if err != nil {
+		return err
+	}
+	return cerr
+}
+
 // writeFreshStream writes r to a new inode and renames it onto name in dir.
 // An existing inode is not modified. name is not followed.
 func writeFreshStream(dir, name string, r io.Reader, mode os.FileMode, limit int64) (int64, error) {
