@@ -3,10 +3,12 @@ package castlet
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/scott/castbot/internal/runtime"
@@ -151,6 +153,153 @@ func TestArchiveLimitRejectsALargeBody(t *testing.T) {
 	if rec.Code != 413 {
 		t.Fatalf("status %d", rec.Code)
 	}
+}
+
+func TestArchiveAppliesReadOnlyModeInOnePiece(t *testing.T) {
+	dir := t.TempDir()
+	sup := testSup(t, filepath.Join(dir, "agent"))
+	raw := tarBytes(t,
+		&tar.Header{Name: "local/mod/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/mod/sub/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/mod/sub/pkg.go", Mode: 0o440, Size: 5, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("hello"),
+	)
+	rec := putArchive(t, sup, raw, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".local", "mod", "sub", "pkg.go"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("file %q %v", got, err)
+	}
+	for _, rel := range []string{"mod", "mod/sub"} {
+		info, err := os.Lstat(filepath.Join(dir, ".local", rel))
+		if err != nil || info.Mode().Perm() != 0o550 {
+			t.Fatalf("dir %s mode %v %v", rel, info, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(sup.stateDir(), archiveModesFile)); !os.IsNotExist(err) {
+		t.Fatalf("mode record %v", err)
+	}
+}
+
+func TestArchiveDefersReadOnlyModeUntilFinal(t *testing.T) {
+	dir := t.TempDir()
+	sup := testSup(t, filepath.Join(dir, "agent"))
+	deferLocalDir(t, sup, dir)
+}
+
+func TestArchiveFinalRefusesABadModeRecord(t *testing.T) {
+	t.Run("outside", func(t *testing.T) {
+		dir := t.TempDir()
+		sup := testSup(t, filepath.Join(dir, "agent"))
+		outside := filepath.Join(dir, "outside")
+		if err := os.Mkdir(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(sup.stateDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal([]storedDir{{Path: outside, Mode: 0o555}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sup.stateDir(), archiveModesFile), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := putArchive(t, sup, tarBytes(t), true)
+		if rec.Code == http.StatusOK {
+			t.Fatal("outside mode was applied")
+		}
+		info, err := os.Lstat(outside)
+		if err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatalf("outside %v %v", info, err)
+		}
+	})
+	t.Run("corrupt", func(t *testing.T) {
+		dir := t.TempDir()
+		sup := testSup(t, filepath.Join(dir, "agent"))
+		if err := os.MkdirAll(sup.stateDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sup.stateDir(), archiveModesFile), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := putArchive(t, sup, tarBytes(t), true)
+		if rec.Code == http.StatusOK {
+			t.Fatal("corrupt mode record was accepted")
+		}
+	})
+}
+
+func deferLocalDir(t *testing.T, sup *Supervisor, dir string) {
+	t.Helper()
+	parent := tarBytes(t,
+		&tar.Header{Name: "local/mod/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+	)
+	rec := putArchive(t, sup, parent, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial %d %s", rec.Code, rec.Body.String())
+	}
+	info, err := os.Lstat(filepath.Join(dir, ".local", "mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("parent closed early %o", info.Mode().Perm())
+	}
+	record := filepath.Join(sup.stateDir(), archiveModesFile)
+	savedRaw, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Lstat(record)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("record mode %v %v", info, err)
+	}
+	var saved []storedDir
+	if json.Unmarshal(savedRaw, &saved) != nil || len(saved) != 1 || saved[0].Mode != 0o550 {
+		t.Fatal("mode record")
+	}
+	if !strings.HasSuffix(filepath.ToSlash(saved[0].Path), "/.local/mod") {
+		t.Fatal("mode record path")
+	}
+	child := tarBytes(t,
+		&tar.Header{Name: "local/mod/sub/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/mod/sub/pkg.go", Mode: 0o440, Size: 5, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("hello"),
+	)
+	rec = putArchive(t, sup, child, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("final %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".local", "mod", "sub", "pkg.go"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("file %q %v", got, err)
+	}
+	for _, rel := range []string{"mod", "mod/sub"} {
+		info, err := os.Lstat(filepath.Join(dir, ".local", rel))
+		if err != nil || info.Mode().Perm() != 0o550 {
+			t.Fatalf("dir %s mode %v %v", rel, info, err)
+		}
+	}
+	info, err = os.Lstat(filepath.Join(dir, ".local", "mod", "sub", "pkg.go"))
+	if err != nil || info.Mode().Perm() != 0o440 {
+		t.Fatalf("file mode %v %v", info, err)
+	}
+	if _, err := os.Lstat(record); !os.IsNotExist(err) {
+		t.Fatalf("record kept %v", err)
+	}
+}
+
+func putArchive(t *testing.T, sup *Supervisor, raw []byte, final bool) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, "/castlet/archive", bytes.NewReader(raw))
+	req.Header.Set("X-Cast-Authorization", "Bearer agent-token")
+	if !final {
+		req.Header.Set(archiveFinalHeader, "0")
+	}
+	rec := httptest.NewRecorder()
+	sup.ServeHTTP(rec, req)
+	return rec
 }
 
 func testSup(t *testing.T, agent string) *Supervisor {

@@ -6,6 +6,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,7 +22,16 @@ func (r *runner) copyState(c host.StateCopier) error {
 	if err := r.step("read_old"); err != nil {
 		return err
 	}
-	probe, err := c.ExportState(r.ctx, r.row.NewEndpoint, r.token)
+	var parts host.PartialCopier
+	var probe io.ReadCloser
+	var partial bool
+	var err error
+	if p, ok := c.(host.PartialCopier); ok {
+		probe, partial, err = p.ExportArchive(r.ctx, r.row.NewEndpoint, r.token)
+		parts = p
+	} else {
+		probe, err = c.ExportState(r.ctx, r.row.NewEndpoint, r.token)
+	}
 	if errors.Is(err, host.ErrNoArchive) {
 		return errUseFiles
 	}
@@ -54,10 +65,10 @@ func (r *runner) copyState(c host.StateCopier) error {
 	if limit <= 0 {
 		limit = host.DefaultDisk
 	}
-	err = r.transfer(c, oldEndpoint, oldToken, limit)
+	err = r.transfer(c, parts, oldEndpoint, oldToken, limit, partial)
 	if err != nil {
 		if copyMiss(err) && r.shareGuest() == nil {
-			again := r.transfer(c, oldEndpoint, oldToken, limit)
+			again := r.transfer(c, parts, oldEndpoint, oldToken, limit, partial)
 			if again != nil {
 				return preferCopy(err, again)
 			}
@@ -83,8 +94,21 @@ func (r *runner) copyState(c host.StateCopier) error {
 	return nil
 }
 
+// archiveEntryOverhead is the tar header cost counted toward a piece.
+// archiveChunkBytes and archiveChunkEntries keep one upload short enough
+// that the edge does not cut it off. A single larger file is sent alone.
+const archiveEntryOverhead = 512
+
+var (
+	archiveChunkBytes   int64 = 32 << 20
+	archiveChunkEntries       = 1000
+)
+
 // transfer copies one archive onto the new guest. A disk overflow is not a copy miss.
-func (r *runner) transfer(c host.StateCopier, endpoint, token string, limit int64) error {
+// The export is stored in a temp file so the old guest's request stays short,
+// then uploaded in pieces when the new guest can defer directory modes.
+// The temp file is removed on every return. It is not logged.
+func (r *runner) transfer(c host.StateCopier, parts host.PartialCopier, endpoint, token string, limit int64, partial bool) error {
 	src, bridged, err := r.openState(c, endpoint, token)
 	if err != nil {
 		var unread *host.Unreadable
@@ -93,26 +117,174 @@ func (r *runner) transfer(c host.StateCopier, endpoint, token string, limit int6
 		}
 		return err
 	}
-	sum := sha256.New()
-	counted := &byteCap{r: src, limit: limit}
-	got, impErr := c.ImportState(r.ctx, r.row.NewEndpoint, r.token, io.TeeReader(counted, sum), limit)
+	path, _, _, werr := writeLimit(r.opt.DataDir, "archive-", src, limit)
 	src.Close()
 	bridgeErr := bridged()
-	if counted.tooBig || errors.Is(impErr, host.ErrArchiveTooBig) {
+	if errors.Is(werr, errCap) {
 		return &classError{step: "copy", class: "disk"}
 	}
-	if bridgeErr != nil || impErr != nil {
+	if werr != nil || bridgeErr != nil || path == "" {
 		return &classError{step: "copy", class: "copy"}
 	}
-	var sent [32]byte
-	copy(sent[:], sum.Sum(nil))
-	if subtle.ConstantTimeCompare(sent[:], got.Sum[:]) != 1 {
-		return &classError{step: "copy", class: "copy"}
+	defer os.Remove(path)
+	if partial && parts == nil {
+		partial = false
+	}
+	got, err := deliverFile(path, partial, func(body io.Reader, final bool) (host.StateReceipt, error) {
+		if parts != nil {
+			return parts.PutArchive(r.ctx, r.row.NewEndpoint, r.token, body, limit, final)
+		}
+		return c.ImportState(r.ctx, r.row.NewEndpoint, r.token, body, limit)
+	})
+	if err != nil {
+		return err
 	}
 	r.res.Files = got.Files
 	r.res.MemoryBytes = got.Memory
 	_ = r.st.NoteReplacementCopy(r.ctx, r.opt.UserID, r.row.ID, r.res.Woke, got.Memory, got.Files, got.Files, got.Bytes)
 	return nil
+}
+
+func deliverFile(path string, partial bool, put func(io.Reader, bool) (host.StateReceipt, error)) (host.StateReceipt, error) {
+	var total host.StateReceipt
+	send := func(name string, final bool) error {
+		f, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		sum := sha256.New()
+		got, err := put(io.TeeReader(f, sum), final)
+		if errors.Is(err, host.ErrArchiveTooBig) {
+			return &classError{step: "copy", class: "disk"}
+		}
+		if err != nil {
+			return &classError{step: "copy", class: "copy"}
+		}
+		var sent [32]byte
+		copy(sent[:], sum.Sum(nil))
+		if subtle.ConstantTimeCompare(sent[:], got.Sum[:]) != 1 {
+			return &classError{step: "copy", class: "copy"}
+		}
+		total.Files += got.Files
+		total.Memory += got.Memory
+		total.Bytes += got.Bytes
+		return nil
+	}
+	var err error
+	if partial {
+		err = writeArchiveParts(filepath.Dir(path), path, archiveChunkBytes, archiveChunkEntries, send)
+	} else {
+		err = send(path, true)
+	}
+	if err != nil {
+		var ce *classError
+		if errors.As(err, &ce) {
+			return host.StateReceipt{}, err
+		}
+		return host.StateReceipt{}, &classError{step: "copy", class: "copy"}
+	}
+	return total, nil
+}
+
+// writeArchiveParts reads one tar and calls send with each piece.
+// The last call is final. A piece is a complete tar.
+func writeArchiveParts(dir, src string, maxBytes int64, maxEntries int, send func(path string, final bool) error) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tr := tar.NewReader(in)
+	part, err := os.CreateTemp(dir, "archive-part-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(part.Name())
+	defer part.Close()
+	if err := part.Chmod(0o600); err != nil {
+		return err
+	}
+	tw := tar.NewWriter(part)
+	entries := 0
+	var written int64
+	started := false
+	flush := func(final bool) error {
+		if !started && !final {
+			return nil
+		}
+		if err := tw.Close(); err != nil {
+			return err
+		}
+		if err := send(part.Name(), final); err != nil {
+			return err
+		}
+		if final {
+			return nil
+		}
+		if err := part.Truncate(0); err != nil {
+			return err
+		}
+		if _, err := part.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		tw = tar.NewWriter(part)
+		entries = 0
+		written = 0
+		started = false
+		return nil
+	}
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return flush(true)
+		}
+		if err != nil {
+			return err
+		}
+		if hdr.Size < 0 {
+			return errBadEntry
+		}
+		need := hdr.Size + archiveEntryOverhead
+		if started && ((maxEntries > 0 && entries >= maxEntries) || (maxBytes > 0 && written > 0 && written+need > maxBytes)) {
+			if err := flush(false); err != nil {
+				return err
+			}
+		}
+		flag := hdr.Typeflag
+		if flag == 0 || flag == tar.TypeRegA {
+			flag = tar.TypeReg
+		}
+		regular := flag == tar.TypeReg
+		size := hdr.Size
+		if !regular {
+			size = 0
+		}
+		out := &tar.Header{
+			Name:     hdr.Name,
+			Mode:     hdr.Mode,
+			Size:     size,
+			ModTime:  hdr.ModTime,
+			Typeflag: flag,
+			Linkname: hdr.Linkname,
+			Format:   tar.FormatPAX,
+		}
+		if err := tw.WriteHeader(out); err != nil {
+			return err
+		}
+		if hdr.Size > 0 {
+			dst := io.Writer(io.Discard)
+			if regular {
+				dst = tw
+			}
+			if _, err := io.CopyN(dst, tr, hdr.Size); err != nil {
+				return err
+			}
+		}
+		entries++
+		written += need
+		started = true
+	}
 }
 
 func copyMiss(err error) bool {
@@ -275,39 +447,4 @@ func repackMemory(tw *tar.Writer, r io.Reader) error {
 	}
 }
 
-var errTooBig = errors.New("too big")
 var errBadEntry = errors.New("bad archive entry")
-
-type byteCap struct {
-	r      io.Reader
-	limit  int64
-	n      int64
-	tooBig bool
-}
-
-func (c *byteCap) Read(p []byte) (int, error) {
-	if c.tooBig {
-		return 0, errTooBig
-	}
-	if c.limit >= 0 && c.n >= c.limit && len(p) > 0 {
-		var one [1]byte
-		n, err := c.r.Read(one[:])
-		if n > 0 {
-			c.n += int64(n)
-			c.tooBig = true
-			return 0, errTooBig
-		}
-		return 0, err
-	}
-	remain := int64(len(p))
-	if c.limit >= 0 && remain > c.limit-c.n+1 {
-		remain = c.limit - c.n + 1
-	}
-	n, err := c.r.Read(p[:remain])
-	c.n += int64(n)
-	if c.limit >= 0 && c.n > c.limit {
-		c.tooBig = true
-		return n, errTooBig
-	}
-	return n, err
-}

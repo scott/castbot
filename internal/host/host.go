@@ -166,6 +166,15 @@ type StateCopier interface {
 	ImportState(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64) (StateReceipt, error)
 }
 
+// PartialCopier is a guest that can import an archive in more than one
+// request. ExportArchive reports whether directory modes can wait for the
+// last piece. PutArchive sends one piece. final is false while a later
+// piece may add files inside directories from this piece.
+type PartialCopier interface {
+	ExportArchive(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, bool, error)
+	PutArchive(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64, final bool) (StateReceipt, error)
+}
+
 // GuestSharer makes agent-owned files in the archive trees group-readable
 // on one machine. Replace calls it once after a copy could not read a file.
 // The call does not print file contents.
