@@ -2,7 +2,13 @@
 
 package tooliso
 
-import "os"
+import (
+	"io"
+	"os"
+)
+
+// OpenUnder is refused off Linux.
+func OpenUnder(root, rel string) (io.ReadCloser, error) { return nil, ErrPath }
 
 // ReadUnder is refused off Linux.
 func ReadUnder(root, rel string) ([]byte, error) { return nil, ErrPath }

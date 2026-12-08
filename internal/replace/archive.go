@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/scott/castbot/internal/host"
@@ -53,8 +54,43 @@ func (r *runner) copyState(c host.StateCopier) error {
 	if limit <= 0 {
 		limit = host.DefaultDisk
 	}
-	src, bridged, err := r.openState(c, oldEndpoint, oldToken)
+	err = r.transfer(c, oldEndpoint, oldToken, limit)
 	if err != nil {
+		if copyMiss(err) && r.shareGuest() == nil {
+			again := r.transfer(c, oldEndpoint, oldToken, limit)
+			if again != nil {
+				return preferCopy(err, again)
+			}
+		} else {
+			return err
+		}
+	}
+	if err := r.h.Reload(r.ctx, r.row.NewEndpoint, r.token); err != nil {
+		return &classError{step: "copy", class: "copy"}
+	}
+	if err := r.halt("copy"); err != nil {
+		return err
+	}
+	if err := r.step("verify"); err != nil {
+		return err
+	}
+	if _, err := r.healthy(r.row.NewEndpoint, r.token); err != nil {
+		return &classError{step: "verify", class: "verify"}
+	}
+	if err := r.halt("verify"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// transfer copies one archive onto the new guest. A disk overflow is not a copy miss.
+func (r *runner) transfer(c host.StateCopier, endpoint, token string, limit int64) error {
+	src, bridged, err := r.openState(c, endpoint, token)
+	if err != nil {
+		var unread *host.Unreadable
+		if errors.As(err, &unread) {
+			return &classError{step: "copy", class: "copy", detail: ReadFailure(unread.Path)}
+		}
 		return err
 	}
 	sum := sha256.New()
@@ -76,30 +112,68 @@ func (r *runner) copyState(c host.StateCopier) error {
 	r.res.Files = got.Files
 	r.res.MemoryBytes = got.Memory
 	_ = r.st.NoteReplacementCopy(r.ctx, r.opt.UserID, r.row.ID, r.res.Woke, got.Memory, got.Files, got.Files, got.Bytes)
-	if err := r.h.Reload(r.ctx, r.row.NewEndpoint, r.token); err != nil {
-		return &classError{step: "copy", class: "copy"}
-	}
-	if err := r.halt("copy"); err != nil {
-		return err
-	}
-	if err := r.step("verify"); err != nil {
-		return err
-	}
-	if _, err := r.healthy(r.row.NewEndpoint, r.token); err != nil {
-		return &classError{step: "verify", class: "verify"}
-	}
-	if err := r.halt("verify"); err != nil {
-		return err
-	}
 	return nil
+}
+
+func copyMiss(err error) bool {
+	var ce *classError
+	return errors.As(err, &ce) && ce.class == "copy" && ce.step == "copy"
+}
+
+// preferCopy keeps a read failure from the first copy when the retry fails
+// the same way and does not name a path.
+func preferCopy(first, second error) error {
+	var a, b *classError
+	if !errors.As(second, &b) {
+		return second
+	}
+	if b.class == "copy" && b.detail == "" && errors.As(first, &a) {
+		b.detail = a.detail
+	}
+	return b
+}
+
+// ReadFailure is the sentence stored when one archive path cannot be read.
+// A path that is not a guest file falls back to the generic copy line.
+func ReadFailure(path string) string {
+	if !archivePath(path) {
+		return Reason("copy")
+	}
+	return "Could not read " + path + "."
+}
+
+func archivePath(path string) bool {
+	if path == "" || len(path) > 180 || strings.ContainsAny(path, "\r\n\x00") {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	switch parts[0] {
+	case "memory", "workspace", "local":
+	default:
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // openState returns the old guest's archive, or a tar built from its file API.
 // The func reports the bridge error after the reader is closed.
+// An unreadable path is returned as *host.Unreadable.
 func (r *runner) openState(c host.StateCopier, endpoint, token string) (io.ReadCloser, func() error, error) {
 	body, err := c.ExportState(r.ctx, endpoint, token)
 	if err == nil && body != nil {
 		return body, func() error { return nil }, nil
+	}
+	var unread *host.Unreadable
+	if errors.As(err, &unread) {
+		return nil, nil, unread
 	}
 	if err != nil && !errors.Is(err, host.ErrNoArchive) {
 		return nil, nil, &classError{step: "read_old", class: "read_old"}

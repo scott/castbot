@@ -700,7 +700,7 @@ func TestReplaceCleanupStopCommitsTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.st.MarkCleanupPending(ctx, r.user.ID, row.ID, "copy", "copy"); err != nil {
+	if err := r.st.MarkCleanupPending(ctx, r.user.ID, row.ID, "copy", "copy", ""); err != nil {
 		t.Fatal(err)
 	}
 	row, err = r.st.GetReplacement(ctx, r.user.ID, row.ID)

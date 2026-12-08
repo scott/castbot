@@ -19,6 +19,7 @@ type Replacement struct {
 	State          string
 	Step           string
 	Class          string
+	Detail         string
 	OldVMID        string
 	OldMicro       string
 	OldImage       string
@@ -80,6 +81,7 @@ func (s *Store) migrateReplace() error {
   state TEXT NOT NULL,
   step TEXT NOT NULL,
   error_class TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
   old_vm_id TEXT NOT NULL,
   old_microvm_id TEXT NOT NULL,
   old_image TEXT NOT NULL,
@@ -146,6 +148,16 @@ func (s *Store) migrateReplace() error {
 		return err
 	}
 	return nil
+}
+
+// migrateV43 stores a short sentence when a replace cannot read one guest file.
+// The sentence names the path. It does not store file contents.
+func (s *Store) migrateV43() error {
+	if err := s.ensureColumn("vm_replacements", "error_detail", `ALTER TABLE vm_replacements ADD COLUMN error_detail TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (43) ON CONFLICT(version) DO NOTHING`)
+	return err
 }
 
 // BeginReplacement locks one agent for a replace after the preconditions pass.
@@ -285,7 +297,7 @@ func scanReplacement(row interface{ Scan(...any) error }) (Replacement, error) {
 	var r Replacement
 	var noCopy, woke, pending, cleanup, alerted int
 	var finished sql.NullString
-	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.AgentID, &r.State, &r.Step, &r.Class,
+	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.AgentID, &r.State, &r.Step, &r.Class, &r.Detail,
 		&r.OldVMID, &r.OldMicro, &r.OldImage, &r.OldState, &r.NewVMID, &r.NewMicro, &r.NewEndpoint, &r.NewTokenHash,
 		&r.NewImage, &r.NewName, &r.Actor, &noCopy, &woke, &r.MemoryBytes, &r.FilesDone, &r.FilesTotal, &r.FileBytes,
 		&pending, &cleanup, &r.CleanupSince, &r.CleanupAfter, &r.CleanupWaitMS, &alerted, &r.CreatedAt, &r.UpdatedAt, &finished)
@@ -301,7 +313,7 @@ func scanReplacement(row interface{ Scan(...any) error }) (Replacement, error) {
 	return r, nil
 }
 
-const replSelect = `SELECT id, workspace_id, user_id, agent_id, state, step, error_class,
+const replSelect = `SELECT id, workspace_id, user_id, agent_id, state, step, error_class, error_detail,
   old_vm_id, old_microvm_id, old_image, old_state, new_vm_id, new_microvm_id, new_endpoint, new_token_hash,
   new_image, new_name, actor, no_copy, woke, memory_bytes, files_done, files_total,   file_bytes,
   delete_pending, cleanup_pending, cleanup_since, cleanup_after, cleanup_wait_ms, cleanup_alerted,
@@ -410,9 +422,11 @@ WHERE id = ? AND user_id = ? AND state = 'running'`,
 
 // FailReplacement marks a replace failed before the switch. The live machine row is left alone.
 // Tokens bound to the new row are revoked. A switched row is left for the forward path.
-func (s *Store) FailReplacement(ctx context.Context, userID, id, step, class string) error {
+// detail is a short sentence. A line break or a value over 200 bytes is stored blank.
+func (s *Store) FailReplacement(ctx context.Context, userID, id, step, class, detail string) error {
 	step = strings.TrimSpace(step)
 	class = strings.TrimSpace(class)
+	detail = cleanDetail(detail)
 	if step == "" || class == "" {
 		return ErrInvalid
 	}
@@ -429,9 +443,9 @@ func (s *Store) FailReplacement(ctx context.Context, userID, id, step, class str
 	if err := revokeBound(ctx, tx, userID, row.AgentID, row.NewVMID, stamp); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE vm_replacements SET state = 'failed', step = ?, error_class = ?, cleanup_pending = 0, finished_at = ?, updated_at = ?
+	res, err := tx.ExecContext(ctx, `UPDATE vm_replacements SET state = 'failed', step = ?, error_class = ?, error_detail = ?, cleanup_pending = 0, finished_at = ?, updated_at = ?
 WHERE id = ? AND user_id = ? AND state = 'running' AND step NOT IN ('switched', 'delete')`,
-		step, class, stamp, stamp, id, userID)
+		step, class, detail, stamp, stamp, id, userID)
 	if err != nil {
 		return err
 	}
@@ -450,9 +464,11 @@ WHERE id = ? AND user_id = ? AND state = 'running' AND step NOT IN ('switched', 
 
 // MarkCleanupPending records a failed replace whose new machine still needs to be deleted.
 // The replace is failed, so the agent stays usable. The token bound to the new row is revoked.
-func (s *Store) MarkCleanupPending(ctx context.Context, userID, id, step, class string) error {
+// detail follows the same rules as FailReplacement.
+func (s *Store) MarkCleanupPending(ctx context.Context, userID, id, step, class, detail string) error {
 	step = strings.TrimSpace(step)
 	class = strings.TrimSpace(class)
+	detail = cleanDetail(detail)
 	if step == "" || class == "" {
 		return ErrInvalid
 	}
@@ -471,11 +487,11 @@ func (s *Store) MarkCleanupPending(ctx context.Context, userID, id, step, class 
 	if err := revokeBound(ctx, tx, userID, row.AgentID, row.NewVMID, stamp); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE vm_replacements SET state = 'failed', step = ?, error_class = ?,
+	if _, err := tx.ExecContext(ctx, `UPDATE vm_replacements SET state = 'failed', step = ?, error_class = ?, error_detail = ?,
 cleanup_pending = 1, cleanup_since = ?, cleanup_after = ?, cleanup_wait_ms = ?, cleanup_alerted = 0,
 finished_at = ?, updated_at = ?
 WHERE id = ? AND user_id = ? AND state = 'running'`,
-		step, class, stamp, after, int(time.Minute/time.Millisecond), stamp, stamp, id, userID); err != nil {
+		step, class, detail, stamp, after, int(time.Minute/time.Millisecond), stamp, stamp, id, userID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM vm_replacement_tokens WHERE replacement_id = ? AND user_id = ?`, id, userID); err != nil {
@@ -486,6 +502,14 @@ WHERE id = ? AND user_id = ? AND state = 'running'`,
 	}
 	s.noteReplaceDone(userID, row.AgentID)
 	return nil
+}
+
+func cleanDetail(detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == "" || len(detail) > 200 || strings.ContainsAny(detail, "\r\n") {
+		return ""
+	}
+	return detail
 }
 
 // ClearCleanup marks a leftover machine as gone.

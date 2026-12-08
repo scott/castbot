@@ -11,6 +11,97 @@ import (
 	"github.com/scott/castbot/internal/auth"
 )
 
+func TestReplaceDetailColumnMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	opt := Options{Argon: auth.Params{Time: 1, Memory: 8 * 1024, Threads: 1, KeyLen: 32}}
+	st, err := Open(path, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 43`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("version 43 %d %v", n, err)
+	}
+	if _, err := st.db.Exec(`ALTER TABLE vm_replacements DROP COLUMN error_detail`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`DELETE FROM schema_migrations WHERE version = 43`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(path, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	var col string
+	if err := again.db.QueryRow(`SELECT name FROM pragma_table_info('vm_replacements') WHERE name = 'error_detail'`).Scan(&col); err != nil || col != "error_detail" {
+		t.Fatalf("error_detail %s %v", col, err)
+	}
+	if err := again.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 43`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("reopen %d %v", n, err)
+	}
+}
+
+func TestFailReplacementStoresACleanDetail(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, st, "detail-a@example.com", "Ada")
+	other := makeUser(t, st, "detail-b@example.com", "Bea")
+	sec, err := st.CreateSection(ctx, owner.ID, "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := st.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Atlas", Title: "Helper", Status: "ready", Model: "model-large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BeginVM(ctx, owner.ID, agent.ID, "castbot-old", "example.invalid/castbot-runtime:7b5e414"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishVM(ctx, owner.ID, agent.ID, "vm-old", "https://old.example", "running", ""); err != nil {
+		t.Fatal(err)
+	}
+	begin := func() Replacement {
+		t.Helper()
+		row, _, err := st.BeginReplacement(ctx, owner.ID, agent.ID, "web:ada@example.com", "example.invalid/castbot-runtime:ff6d7ea", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	row := begin()
+	const line = "Could not read memory/notes.md."
+	if err := st.FailReplacement(ctx, owner.ID, row.ID, "copy", "copy", line); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetReplacement(ctx, owner.ID, row.ID)
+	if err != nil || got.Detail != line || got.Class != "copy" {
+		t.Fatalf("%q %q %v", got.Detail, got.Class, err)
+	}
+	if _, err := st.GetReplacement(ctx, other.ID, row.ID); err != ErrNotFound {
+		t.Fatalf("other user %v", err)
+	}
+	row = begin()
+	if err := st.FailReplacement(ctx, owner.ID, row.ID, "copy", "copy", line+"\nsecret"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetReplacement(ctx, owner.ID, row.ID)
+	if err != nil || got.Detail != "" {
+		t.Fatalf("newline %q %v", got.Detail, err)
+	}
+	row = begin()
+	if err := st.FailReplacement(ctx, owner.ID, row.ID, "copy", "copy", strings.Repeat("a", 201)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetReplacement(ctx, owner.ID, row.ID)
+	if err != nil || got.Detail != "" {
+		t.Fatalf("long %q %v", got.Detail, err)
+	}
+}
+
 func TestReplaceMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.db")
 	opt := Options{Argon: auth.Params{Time: 1, Memory: 8 * 1024, Threads: 1, KeyLen: 32}}

@@ -288,7 +288,7 @@ func TestModelProxyFailedReplaceKeepsTheOldKey(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("replacement secrets %d", code)
 	}
-	if err := h.st.FailReplacement(ctx, owner.ID, row.ID, "create", "failed"); err != nil {
+	if err := h.st.FailReplacement(ctx, owner.ID, row.ID, "create", "failed", ""); err != nil {
 		t.Fatal(err)
 	}
 	code, body, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{

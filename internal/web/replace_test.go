@@ -308,12 +308,49 @@ func TestReplaceDiskFailureCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.FailReplacement(context.Background(), user.ID, row.ID, "copy", "disk"); err != nil {
+	if err := h.st.FailReplacement(context.Background(), user.ID, row.ID, "copy", "disk", ""); err != nil {
 		t.Fatal(err)
 	}
 	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)
 	if code != 200 || !strings.Contains(body, "The machine was not replaced.") || !strings.Contains(body, "The checkout does not fit on the new machine.") || !strings.Contains(body, "Try again") {
 		t.Fatalf("disk failure page %d", code)
+	}
+}
+
+func TestReplaceUnreadableFileCopy(t *testing.T) {
+	ip := "203.0.113.83:9"
+	h := newHarness(t)
+	h.srv.SetHost(host.NewFake(), "example.invalid/castbot-runtime:ff6d7ea", "https://castbot.example")
+	user, secret := h.account("unread-replace@example.com", "Ada", "correct-horse-1")
+	h.login("unread-replace@example.com", "correct-horse-1", secret, ip, false)
+	sec, err := h.st.SystemSection(context.Background(), user.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := h.st.CreateAgent(context.Background(), user.ID, store.AgentInput{SectionID: sec.ID, Name: "Harbor", Title: "Docs helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.BeginVM(context.Background(), user.ID, agent.ID, "castbot-old", "example.invalid/castbot-runtime:7b5e414"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.FinishVM(context.Background(), user.ID, agent.ID, "vm-old", "https://old.example", "running", ""); err != nil {
+		t.Fatal(err)
+	}
+	row, _, err := h.st.BeginReplacement(context.Background(), user.ID, agent.ID, "web:"+user.Email, "example.invalid/castbot-runtime:ff6d7ea", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = "Could not read memory/notes.md."
+	if err := h.st.FailReplacement(context.Background(), user.ID, row.ID, "copy", "copy", line); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)
+	if code != 200 || !strings.Contains(body, "The machine was not replaced.") || !strings.Contains(body, line) || !strings.Contains(body, "Try again") {
+		t.Fatalf("unreadable page %d", code)
+	}
+	if strings.Contains(body, "Memory or files could not be copied.") {
+		t.Fatal("generic copy line replaced the path")
 	}
 }
 
@@ -358,7 +395,7 @@ func TestReplaceCleanupDoesNotLockTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.MarkCleanupPending(context.Background(), user.ID, row.ID, "copy", "copy"); err != nil {
+	if err := h.st.MarkCleanupPending(context.Background(), user.ID, row.ID, "copy", "copy", ""); err != nil {
 		t.Fatal(err)
 	}
 	code, body, _ := h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)

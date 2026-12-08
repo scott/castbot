@@ -263,6 +263,9 @@ func (s *Server) resultView(ctx context.Context, out replaceView, row store.Repl
 		out.BannerBold = "The machine was not replaced."
 		out.BannerRest = "Your agent is still on the old machine (" + replace.ImageTag(row.OldImage) + ") and nothing was lost."
 		out.BannerExtra = replace.Reason(row.Class)
+		if row.Detail != "" {
+			out.BannerExtra = row.Detail
+		}
 		out.BannerWarn = "Next: try again in a few minutes. " + agent.Name + " keeps working on the old machine in the meantime. If it keeps failing, ask your castbot admin."
 		out.TryAgain = true
 	}

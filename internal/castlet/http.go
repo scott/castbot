@@ -345,7 +345,7 @@ func (s *Supervisor) file(w http.ResponseWriter, r *http.Request) {
 		s.putFile(w, r, root, full)
 		return
 	}
-	f, err := openUnder(root, full)
+	rc, info, err := openReadable(root, rel, full)
 	if err != nil {
 		if errors.Is(err, errOutside) {
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -354,16 +354,45 @@ func (s *Supervisor) file(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
-		return
-	}
+	defer rc.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.Copy(w, f)
+	_, _ = io.Copy(w, rc)
+}
+
+// openReadable opens one workspace file. A mode 0600 file owned by the tool
+// account is streamed by that account. A symlink that leaves the workspace
+// is still refused.
+func openReadable(root, rel, full string) (io.ReadCloser, os.FileInfo, error) {
+	f, err := openUnder(root, full)
+	if err == nil {
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			f.Close()
+			if statErr == nil {
+				statErr = errOutside
+			}
+			return nil, nil, statErr
+		}
+		return f, info, nil
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		return nil, nil, err
+	}
+	rc, err := tooliso.OpenUnder(root, rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, statErr := os.Lstat(full)
+	if statErr != nil || !info.Mode().IsRegular() {
+		rc.Close()
+		if statErr == nil {
+			statErr = os.ErrNotExist
+		}
+		return nil, nil, statErr
+	}
+	return rc, info, nil
 }
 
 func (s *Supervisor) putFile(w http.ResponseWriter, r *http.Request, root, full string) {
@@ -429,16 +458,21 @@ func (s *Supervisor) exportMemory(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		f, err := os.Open(resolved)
+		var rc io.ReadCloser
+		rc, err = os.Open(resolved)
+		if errors.Is(err, os.ErrPermission) {
+			rc, err = tooliso.OpenUnder(root, rel)
+		}
 		if err != nil {
 			return nil
 		}
-		defer f.Close()
 		hdr := &tar.Header{Name: rel, Mode: 0o644, Size: info.Size(), ModTime: time.Unix(0, 0).UTC(), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}
 		if err := tw.WriteHeader(hdr); err != nil {
+			rc.Close()
 			return err
 		}
-		_, err = io.Copy(tw, f)
+		_, err = io.Copy(tw, rc)
+		rc.Close()
 		return err
 	})
 	_ = tw.Close()
