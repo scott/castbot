@@ -22,7 +22,7 @@ The image is Debian bookworm with Python 3.11, castlet, and the Cast runtime fro
 | Xvfb | Debian bookworm `2:21.1.7-3+deb12u12` |
 | openbox | Debian bookworm `3.6.1-10` |
 | xterm | Debian bookworm `379-1` |
-| Xfce session, settings, panel, desktop, window manager, file manager, and terminal | Debian bookworm `dbus-x11 1.14.10-1~deb12u1`, `xfce4-session 4.18.1-1`, `xfce4-settings 4.18.2-1`, `xfce4-panel 4.18.2-1`, `xfdesktop4 4.18.1-1`, `xfwm4 4.18.0-1`, `thunar 4.18.4-1`, `xfce4-terminal 1.0.4-1` |
+| Xfce session, settings, panel, desktop, window manager, file manager, and terminal | Debian bookworm security `dbus-x11 1.14.10-1~deb12u2`, `xfce4-session 4.18.1-1`, `xfce4-settings 4.18.2-1`, `xfce4-panel 4.18.2-1`, `xfdesktop4 4.18.1-1`, `xfwm4 4.18.0-1`, `thunar 4.18.4-1`, `xfce4-terminal 1.0.4-1` |
 | Chromium | Debian bookworm security `156.0.8078.129-1~deb12u1`, with `chromium-common` at the same version |
 | fonts-liberation | Debian bookworm `1:1.07.4-11` |
 

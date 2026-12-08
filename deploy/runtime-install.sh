@@ -2,7 +2,7 @@
 # Pins for the shared runtime image. URL artifacts are checked with SHA256.
 # Apt packages are pinned to the bookworm versions current on 12 November 2026.
 # The computer packages were pinned to bookworm on 4 December 2026.
-# Chromium follows the security pocket, which replaces the copy in main.
+# Chromium and dbus-x11 follow the security pocket, which replaces the copy in main.
 # Their dependencies follow that snapshot of the Debian archive and are not
 # hashed one by one. The script fails closed if a checksum or a pin does not match.
 set -eu
@@ -17,7 +17,7 @@ apt-get install -y --no-install-recommends \
   xvfb='2:21.1.7-3+deb12u12' \
   openbox='3.6.1-10' \
   xterm='379-1' \
-  dbus-x11='1.14.10-1~deb12u1' \
+  dbus-x11='1.14.10-1~deb12u2' \
   xfce4-session='4.18.1-1' \
   xfce4-settings='4.18.2-1' \
   xfce4-panel='4.18.2-1' \
