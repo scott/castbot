@@ -189,7 +189,7 @@ func replaceShot(t *testing.T, theme, kind string) (*harness, store.Agent, strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.st.FailReplacement(ctx, user.ID, row.ID, "read_old", "read_old"); err != nil {
+		if err := h.st.FailReplacement(ctx, user.ID, row.ID, "read_old", "read_old", ""); err != nil {
 			t.Fatal(err)
 		}
 		return h, agent, path, `(function(){return (document.body.innerText||"").indexOf("The old machine could not be read.")>=0;})()`

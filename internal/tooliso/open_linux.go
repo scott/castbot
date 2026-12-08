@@ -18,6 +18,49 @@ import (
 
 const maxToolFile = 4 << 20
 
+// OpenUnder opens one regular file inside root.
+// The open does not follow a symlink. When this process is not allowed to
+// read the file, the tool account streams it. The caller closes the result.
+func OpenUnder(root, rel string) (io.ReadCloser, error) {
+	rel = cleanRel(rel)
+	if rel == "" {
+		return nil, ErrPath
+	}
+	rc, err := openLocal(root, rel)
+	if err == nil || !errors.Is(err, os.ErrPermission) {
+		return rc, err
+	}
+	full := filepath.Join(root, rel)
+	if !inside(filepath.Clean(root), filepath.Clean(full)) {
+		return nil, ErrPath
+	}
+	stream, streamErr := streamAsTool(full, filepath.Clean(root))
+	if streamErr != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+// openLocal opens one regular file inside root as this process.
+// A symlink is not followed. The caller closes the result.
+func openLocal(root, rel string) (io.ReadCloser, error) {
+	rootFile, rel, err := openRoot(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer rootFile.Close()
+	file, err := openAt(rootFile, rel, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		return nil, ErrPath
+	}
+	return file, nil
+}
+
 // ReadUnder reads one regular file that stays inside root.
 // The open uses RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, and
 // RESOLVE_NO_MAGICLINKS, then checks the opened descriptor is still inside

@@ -266,14 +266,20 @@ func Run(ctx context.Context, st *store.Store, h host.AgentHost, opt Options) (R
 		if r.row.Step == "switched" || r.row.Step == "delete" {
 			return out, err
 		}
-		r.rollback(ce.step, ce.class)
+		r.rollback(ce.step, ce.class, ce.detail)
 		out.Files = 0
-		return out, &Kept{Line: Reason(ce.class)}
+		line := Reason(ce.class)
+		if ce.detail != "" {
+			line = ce.detail
+		}
+		return out, &Kept{Line: line}
 	}
 	return out, err
 }
 
-type classError struct{ step, class string }
+type classError struct {
+	step, class, detail string
+}
 
 func (e *classError) Error() string { return e.class }
 
@@ -289,6 +295,7 @@ type runner struct {
 	token   string
 	ui      string
 	stopFwd context.CancelFunc
+	shared  bool
 }
 
 func (r *runner) run() (Result, error) {
@@ -661,7 +668,23 @@ func (r *runner) useForward() {
 	r.stopFwd = cancel
 }
 
-func (r *runner) rollback(step, class string) {
+func (r *runner) shareGuest() error {
+	if r.shared {
+		return errors.New("share read")
+	}
+	r.shared = true
+	sharer, ok := r.h.(host.GuestSharer)
+	if !ok {
+		return errors.New("share read")
+	}
+	if err := sharer.ShareGuestRead(r.ctx, r.vm.MicroVMID); err != nil {
+		r.opt.Logger.Info("replace share read", "agent", r.opt.AgentID)
+		return err
+	}
+	return nil
+}
+
+func (r *runner) rollback(step, class, detail string) {
 	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	row, err := r.st.GetReplacement(ctx, r.opt.UserID, r.row.ID)
@@ -677,7 +700,7 @@ func (r *runner) rollback(step, class string) {
 	}
 	ok, gone := removeNewMachine(ctx, r.h, r.row.NewMicro, r.opt.AgentID, host.ReplaceTag(r.row.ID))
 	if !ok && !gone {
-		if err := r.st.MarkCleanupPending(ctx, r.opt.UserID, r.row.ID, step, class); err != nil {
+		if err := r.st.MarkCleanupPending(ctx, r.opt.UserID, r.row.ID, step, class, detail); err != nil {
 			r.opt.Logger.Info("replace cleanup row", "agent", r.opt.AgentID, "class", class)
 			return
 		}
@@ -685,7 +708,7 @@ func (r *runner) rollback(step, class string) {
 		_ = r.st.WriteMachineAudit(ctx, r.opt.UserID, r.opt.ActorKind, r.opt.ActorID, "machine.replace_failed", r.opt.AgentID, ImageTag(r.vm.Image), ImageTag(r.opt.Image), r.opt.Actor)
 		return
 	}
-	if err := r.st.FailReplacement(ctx, r.opt.UserID, r.row.ID, step, class); err != nil {
+	if err := r.st.FailReplacement(ctx, r.opt.UserID, r.row.ID, step, class, detail); err != nil {
 		r.opt.Logger.Info("replace fail row", "agent", r.opt.AgentID, "class", class)
 		return
 	}
@@ -1032,7 +1055,7 @@ func recoverRows(ctx context.Context, st *store.Store, h host.AgentHost, rows []
 		}
 		ok, gone := removeNewMachine(ctx, h, row.NewMicro, row.AgentID, host.ReplaceTag(row.ID))
 		if !ok && !gone {
-			if err := st.MarkCleanupPending(ctx, row.UserID, row.ID, row.Step, classForStep(row.Step)); err != nil {
+			if err := st.MarkCleanupPending(ctx, row.UserID, row.ID, row.Step, classForStep(row.Step), ""); err != nil {
 				return err
 			}
 			_ = st.AddVMEventFor(ctx, row.UserID, row.AgentID, row.OldVMID, store.EventReplaceFailed, 0)
@@ -1041,7 +1064,7 @@ func recoverRows(ctx context.Context, st *store.Store, h host.AgentHost, rows []
 			continue
 		}
 		class := classForStep(row.Step)
-		if err := st.FailReplacement(ctx, row.UserID, row.ID, row.Step, class); err != nil {
+		if err := st.FailReplacement(ctx, row.UserID, row.ID, row.Step, class, ""); err != nil {
 			return err
 		}
 		_ = st.AddVMEventFor(ctx, row.UserID, row.AgentID, row.OldVMID, store.EventReplaceFailed, 0)

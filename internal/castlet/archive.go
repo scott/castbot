@@ -47,7 +47,22 @@ type archiveDir struct {
 	dir string
 }
 
+// archiveMiss is one archive path the guest could not read.
+// The text is the HTTP body. It has no file contents.
+type archiveMiss struct{ path string }
+
+func (e *archiveMiss) Error() string {
+	if e == nil || e.path == "" {
+		return "unreadable"
+	}
+	return "unreadable " + e.path
+}
+
 func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
+	if miss := s.unreadableArchive(); miss != nil {
+		http.Error(w, miss.Error(), http.StatusConflict)
+		return
+	}
 	w.Header().Set("Content-Type", "application/x-tar")
 	w.Header().Set("Cache-Control", "no-store")
 	tw := tar.NewWriter(w)
@@ -78,19 +93,28 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 			if hdr == nil {
 				return nil
 			}
+			var body io.ReadCloser
+			if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA {
+				body, err = tooliso.OpenUnder(root.dir, rel)
+				if err != nil {
+					return err
+				}
+				defer body.Close()
+			}
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
-			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			if body == nil {
 				return nil
 			}
-			f, err := os.Open(p)
+			n, err := io.Copy(tw, io.LimitReader(body, hdr.Size))
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(tw, f)
-			f.Close()
-			return err
+			if n != hdr.Size {
+				return io.ErrUnexpectedEOF
+			}
+			return nil
 		})
 		if err != nil {
 			_ = tw.Close()
@@ -98,6 +122,75 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = tw.Close()
+}
+
+// unreadableArchive opens every regular file before the tar starts.
+// A failure names that path and does not copy its bytes.
+func (s *Supervisor) unreadableArchive() *archiveMiss {
+	for _, root := range s.archiveDirs() {
+		if _, err := os.Lstat(root.dir); err != nil {
+			continue
+		}
+		var miss *archiveMiss
+		err := filepath.WalkDir(root.dir, func(p string, d fs.DirEntry, err error) error {
+			name := root.key
+			if p != root.dir {
+				if rel, relErr := filepath.Rel(root.dir, p); relErr == nil {
+					rel = filepath.ToSlash(rel)
+					if plainRel(rel) {
+						name = root.key + "/" + rel
+					}
+				}
+			}
+			if err != nil || d == nil {
+				miss = &archiveMiss{path: name}
+				return errWalkStop
+			}
+			if p == root.dir {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root.dir, p)
+			if relErr != nil {
+				miss = &archiveMiss{path: root.key}
+				return errWalkStop
+			}
+			rel = filepath.ToSlash(rel)
+			if !plainRel(rel) {
+				miss = &archiveMiss{path: root.key}
+				return errWalkStop
+			}
+			info, err := d.Info()
+			if err != nil {
+				miss = &archiveMiss{path: root.key + "/" + rel}
+				return errWalkStop
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			f, err := tooliso.OpenUnder(root.dir, rel)
+			if err != nil {
+				miss = &archiveMiss{path: root.key + "/" + rel}
+				return errWalkStop
+			}
+			// One byte confirms the open. An empty file returns EOF.
+			// The byte is discarded and is not written to the response.
+			var probe [1]byte
+			_, readErr := f.Read(probe[:])
+			f.Close()
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				miss = &archiveMiss{path: root.key + "/" + rel}
+				return errWalkStop
+			}
+			return nil
+		})
+		if miss != nil {
+			return miss
+		}
+		if err != nil {
+			return &archiveMiss{path: root.key}
+		}
+	}
+	return nil
 }
 
 func archiveHeader(name string, info os.FileInfo, path string) (*tar.Header, error) {
@@ -420,6 +513,9 @@ func dirMode(mode int64) os.FileMode {
 }
 
 var errTooBig = errors.New("too big")
+
+// errWalkStop ends a preflight walk after the missed path is recorded.
+var errWalkStop = errors.New("stop")
 
 type capRead struct {
 	r      io.Reader

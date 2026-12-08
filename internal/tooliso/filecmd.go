@@ -29,6 +29,8 @@ func RunFile(args []string) int {
 		path = args[2]
 	}
 	switch op {
+	case "stream":
+		return streamFile(roots, path)
 	case "read":
 		buf, err := readFromRoots(roots, path)
 		if err != nil {

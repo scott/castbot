@@ -804,11 +804,63 @@ func (m *MicroVM) ExportState(ctx context.Context, endpoint, agentToken string) 
 		resp.Body.Close()
 		return nil, ErrNoArchive
 	}
+	if resp.StatusCode == http.StatusConflict {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body.Close()
+		return nil, &Unreadable{Path: unreadablePath(raw)}
+	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		return nil, ErrGuest
 	}
 	return resp.Body, nil
+}
+
+func unreadablePath(body []byte) string {
+	line := strings.TrimSpace(string(body))
+	const prefix = "unreadable "
+	if !strings.HasPrefix(line, prefix) {
+		return ""
+	}
+	path := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	if strings.ContainsAny(path, "\r\n") || len(path) > 180 {
+		return ""
+	}
+	return path
+}
+
+// shareReadArgv adds group read on the trees a replace copies.
+// chmod does not follow a symlink. The arguments are fixed.
+var shareReadArgv = []string{"sh", "-c", "chmod -R g+rX /app/agent/memory /app/agent/workspace /app/.local"}
+
+// ShareGuestRead runs that chmod on one machine. An old guest can then read
+// an agent-owned file. A refused command does not change the guest.
+func (m *MicroVM) ShareGuestRead(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "pending" || strings.Contains(id, "/") {
+		return errors.New("share read")
+	}
+	body, err := json.Marshal(map[string]any{"argv": shareReadArgv})
+	if err != nil {
+		return errors.New("share read")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.base+"/v2/microvms/"+url.PathEscape(id)+"/exec", bytes.NewReader(body))
+	if err != nil {
+		return errors.New("share read")
+	}
+	req.Header.Set("Authorization", "Bearer "+m.token)
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 50 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return errors.New("share read")
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != http.StatusOK {
+		return errors.New("share read")
+	}
+	return nil
 }
 
 // ImportState streams PUT /castlet/archive. limit is the destination disk.

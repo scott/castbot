@@ -166,6 +166,26 @@ type StateCopier interface {
 	ImportState(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64) (StateReceipt, error)
 }
 
+// GuestSharer makes agent-owned files in the archive trees group-readable
+// on one machine. Replace calls it once after a copy could not read a file.
+// The call does not print file contents.
+type GuestSharer interface {
+	ShareGuestRead(ctx context.Context, id string) error
+}
+
+// Unreadable is one archive path the guest could not read.
+// Path is a relative archive name such as memory/notes.md. It has no contents.
+type Unreadable struct {
+	Path string
+}
+
+func (e *Unreadable) Error() string {
+	if e == nil || e.Path == "" {
+		return "unreadable"
+	}
+	return "unreadable " + e.Path
+}
+
 var (
 	// ErrGuest is a hard guest failure. Replace does not retry it.
 	ErrGuest = errors.New("guest failed")
