@@ -259,6 +259,7 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 	tr := tar.NewReader(io.TeeReader(body, h))
 	var files int
 	var memory int64
+	var dirs []archivedDir
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -272,7 +273,7 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		n, mem, err := s.extractEntry(tr, hdr, limit)
+		n, mem, err := s.extractEntry(tr, hdr, limit, &dirs)
 		if errors.Is(err, errTooBig) {
 			http.Error(w, "too big", http.StatusRequestEntityTooLarge)
 			return
@@ -283,6 +284,10 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 		}
 		files += n
 		memory += mem
+	}
+	if err := restoreDirModes(dirs); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
 	}
 	if _, err := io.Copy(h, body); err != nil {
 		if errors.Is(err, errTooBig) || body.tooBig {
@@ -315,6 +320,22 @@ type archiveResult struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// archivedDir is a directory outside the agent tree whose mode is applied
+// after its children exist. A module cache directory is often mode 0550.
+type archivedDir struct {
+	path string
+	mode os.FileMode
+}
+
+func restoreDirModes(dirs []archivedDir) error {
+	for _, dir := range dirs {
+		if err := chmodOpenedDir(dir.path, dir.mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func archiveLimit(r *http.Request) int64 {
 	v := strings.TrimSpace(r.Header.Get(archiveLimitHeader))
 	if v == "" {
@@ -330,7 +351,7 @@ func archiveLimit(r *http.Request) int64 {
 	return n
 }
 
-func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64) (files int, memory int64, err error) {
+func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64, dirs *[]archivedDir) (files int, memory int64, err error) {
 	if hdr.Size < 0 || hdr.Size > limit {
 		return 0, 0, errTooBig
 	}
@@ -367,11 +388,12 @@ func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64) 
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return 0, 0, err
 		}
-		if err := os.MkdirAll(full, mode); err != nil {
+		// Keep the directory writable until every child has been created.
+		if err := os.MkdirAll(full, 0o755); err != nil {
 			return 0, 0, err
 		}
-		if err := os.Chmod(full, mode); err != nil {
-			return 0, 0, err
+		if dirs != nil {
+			*dirs = append(*dirs, archivedDir{path: full, mode: mode})
 		}
 		return 0, 0, nil
 	case tar.TypeSymlink:
