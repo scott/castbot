@@ -157,6 +157,7 @@ func TestArchiveLimitRejectsALargeBody(t *testing.T) {
 
 func TestArchiveAppliesReadOnlyModeInOnePiece(t *testing.T) {
 	dir := t.TempDir()
+	releaseOwnedDirs(t, dir)
 	sup := testSup(t, filepath.Join(dir, "agent"))
 	raw := tarBytes(t,
 		&tar.Header{Name: "local/mod/", Mode: 0o550, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
@@ -184,8 +185,34 @@ func TestArchiveAppliesReadOnlyModeInOnePiece(t *testing.T) {
 
 func TestArchiveDefersReadOnlyModeUntilFinal(t *testing.T) {
 	dir := t.TempDir()
+	releaseOwnedDirs(t, dir)
 	sup := testSup(t, filepath.Join(dir, "agent"))
 	deferLocalDir(t, sup, dir)
+}
+
+// releaseOwnedDirs puts owner write back on directories before t.TempDir
+// removes them. A restored mode of 0550 otherwise blocks that cleanup.
+func releaseOwnedDirs(t *testing.T, root string) {
+	t.Helper()
+	t.Cleanup(func() {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return err
+			}
+			info, statErr := d.Info()
+			if statErr != nil {
+				return statErr
+			}
+			mode := info.Mode().Perm()
+			if mode&0o200 != 0 {
+				return nil
+			}
+			return os.Chmod(path, mode|0o200)
+		})
+		if err != nil {
+			t.Errorf("release %s: %v", root, err)
+		}
+	})
 }
 
 func TestArchiveFinalRefusesABadModeRecord(t *testing.T) {
