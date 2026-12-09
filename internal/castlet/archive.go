@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/scott/castbot/internal/tooliso"
 )
@@ -21,6 +23,19 @@ import (
 const archiveCap = 50 << 30
 
 const archiveLimitHeader = "X-Castbot-Archive-Limit"
+
+// archivePartialHeader tells the control plane this guest can take the
+// archive in more than one request. archiveFinalHeader is "0" on every
+// request except the last. The last request applies directory modes.
+const archivePartialHeader = "X-Castbot-Archive-Partial"
+const archiveFinalHeader = "X-Castbot-Archive-Final"
+
+// archiveModesFile stores directory modes until the last piece.
+// It sits in castlet state, outside the copied trees.
+const archiveModesFile = "archive-modes.json"
+
+// dirModeCap is the largest modes file. A bigger file is refused.
+const dirModeCap = 8 << 20
 
 // localRoot is /app/.local when the agent dir is /app/agent.
 // A test agent dir that is not named agent keeps .local inside that dir.
@@ -65,6 +80,7 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(archivePartialHeader, "1")
 	tw := tar.NewWriter(w)
 	for _, root := range s.archiveDirs() {
 		if _, err := os.Lstat(root.dir); err != nil {
@@ -241,6 +257,10 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	// One replace sends pieces in order. The lock keeps the modes file
+	// aligned with the tree those pieces create.
+	s.archiveMu.Lock()
+	defer s.archiveMu.Unlock()
 	for _, root := range s.archiveDirs() {
 		if root.key == "local" {
 			continue
@@ -285,10 +305,6 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 		files += n
 		memory += mem
 	}
-	if err := restoreDirModes(dirs); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
 	if _, err := io.Copy(h, body); err != nil {
 		if errors.Is(err, errTooBig) || body.tooBig {
 			http.Error(w, "too big", http.StatusRequestEntityTooLarge)
@@ -299,6 +315,10 @@ func (s *Supervisor) importArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.tooBig {
 		http.Error(w, "too big", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err := s.finishArchiveModes(archiveFinal(r), dirs); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	var sum [32]byte
@@ -334,6 +354,167 @@ func restoreDirModes(dirs []archivedDir) error {
 		}
 	}
 	return nil
+}
+
+func archiveFinal(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(archiveFinalHeader)) != "0"
+}
+
+// storedDir is one directory mode waiting for the last archive piece.
+type storedDir struct {
+	Path string `json:"path"`
+	Mode uint32 `json:"mode"`
+}
+
+func (s *Supervisor) finishArchiveModes(final bool, dirs []archivedDir) error {
+	if !final {
+		return s.appendDirModes(dirs)
+	}
+	return s.finishDirModes(dirs)
+}
+
+func (s *Supervisor) appendDirModes(dirs []archivedDir) error {
+	have, err := s.readDirModes()
+	if err != nil {
+		return err
+	}
+	if len(dirs) == 0 && len(have) == 0 {
+		return nil
+	}
+	return s.writeDirModes(append(have, dirs...))
+}
+
+func (s *Supervisor) finishDirModes(dirs []archivedDir) error {
+	have, err := s.readDirModes()
+	if err != nil {
+		return err
+	}
+	all := append(have, dirs...)
+	for i := range all {
+		all[i].path = filepath.Clean(all[i].path)
+		mode := all[i].mode.Perm()
+		if mode == 0 {
+			mode = 0o755
+		}
+		all[i].mode = mode
+		if !s.ownLocalDir(all[i].path) {
+			return errors.New("dir mode")
+		}
+	}
+	deeperFirst(all)
+	if err := restoreDirModes(all); err != nil {
+		return err
+	}
+	err = os.Remove(s.dirModePath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// deeperFirst applies a child before its parent. A parent mode without
+// owner execute would block the child chmod.
+func deeperFirst(dirs []archivedDir) {
+	sort.SliceStable(dirs, func(i, j int) bool {
+		return strings.Count(dirs[i].path, string(os.PathSeparator)) > strings.Count(dirs[j].path, string(os.PathSeparator))
+	})
+}
+
+func (s *Supervisor) dirModePath() string {
+	return filepath.Join(s.stateDir(), archiveModesFile)
+}
+
+func (s *Supervisor) ownLocalDir(path string) bool {
+	root := filepath.Clean(s.localRoot())
+	path = filepath.Clean(path)
+	if root == "" || root == "." || root == string(os.PathSeparator) || path == root {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "" || rel == "." {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false
+	}
+	return !strings.ContainsRune(rel, 0)
+}
+
+func (s *Supervisor) readDirModes() ([]archivedDir, error) {
+	f, err := os.OpenFile(s.dirModePath(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > dirModeCap {
+		return nil, errors.New("dir mode")
+	}
+	var stored []storedDir
+	if err := json.NewDecoder(io.LimitReader(f, dirModeCap)).Decode(&stored); err != nil {
+		return nil, err
+	}
+	out := make([]archivedDir, 0, len(stored))
+	for _, item := range stored {
+		mode := os.FileMode(item.Mode) & os.ModePerm
+		if mode == 0 {
+			mode = 0o755
+		}
+		out = append(out, archivedDir{path: filepath.Clean(item.Path), mode: mode})
+	}
+	return out, nil
+}
+
+func (s *Supervisor) writeDirModes(dirs []archivedDir) error {
+	stored := make([]storedDir, 0, len(dirs))
+	for _, dir := range dirs {
+		path := filepath.Clean(dir.path)
+		if !s.ownLocalDir(path) {
+			return errors.New("dir mode")
+		}
+		mode := dir.mode.Perm()
+		if mode == 0 {
+			mode = 0o755
+		}
+		stored = append(stored, storedDir{Path: path, Mode: uint32(mode)})
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.stateDir(), 0o700); err != nil {
+		return err
+	}
+	tmp := s.dirModePath() + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	_, werr := f.Write(raw)
+	serr := f.Sync()
+	cerr := f.Close()
+	if werr != nil || serr != nil || cerr != nil {
+		os.Remove(tmp)
+		if werr != nil {
+			return werr
+		}
+		if serr != nil {
+			return serr
+		}
+		return cerr
+	}
+	return os.Rename(tmp, s.dirModePath())
 }
 
 func archiveLimit(r *http.Request) int64 {
@@ -389,6 +570,8 @@ func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64, 
 			return 0, 0, err
 		}
 		// Keep the directory writable until every child has been created.
+		// A later piece of the same replace can add children, so a partial
+		// import stores the mode and does not apply it yet.
 		if err := os.MkdirAll(full, 0o755); err != nil {
 			return 0, 0, err
 		}

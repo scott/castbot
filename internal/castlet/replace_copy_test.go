@@ -171,7 +171,7 @@ func TestArchiveBridgeLeavesLocalBehind(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if h.exports != 1 || h.imports != 1 {
+	if h.exports != 1 || h.imports < 2 {
 		t.Fatalf("archive calls export %d import %d", h.exports, h.imports)
 	}
 	got, err := os.ReadFile(filepath.Join(newDir, "workspace", "uploads", "hello.txt"))
@@ -428,32 +428,41 @@ func (c *castHost) WriteWorkspace(ctx context.Context, endpoint, _, name string,
 	return err
 }
 
-func (c *castHost) ExportState(ctx context.Context, endpoint, _ string) (io.ReadCloser, error) {
+func (c *castHost) ExportState(ctx context.Context, endpoint, token string) (io.ReadCloser, error) {
+	body, _, err := c.ExportArchive(ctx, endpoint, token)
+	return body, err
+}
+
+func (c *castHost) ExportArchive(ctx context.Context, endpoint, _ string) (io.ReadCloser, bool, error) {
 	if c.noArchive || (c.hideArchive && endpoint == c.oldURL) {
-		return nil, host.ErrNoArchive
+		return nil, false, host.ErrNoArchive
 	}
 	c.exports++
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/castlet/archive", nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if res.StatusCode == http.StatusNotFound {
 		res.Body.Close()
-		return nil, host.ErrNoArchive
+		return nil, false, host.ErrNoArchive
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, host.ErrGuest
+		return nil, false, host.ErrGuest
 	}
-	return res.Body, nil
+	return res.Body, res.Header.Get("X-Castbot-Archive-Partial") == "1", nil
 }
 
-func (c *castHost) ImportState(ctx context.Context, endpoint, _ string, body io.Reader, limit int64) (host.StateReceipt, error) {
+func (c *castHost) ImportState(ctx context.Context, endpoint, token string, body io.Reader, limit int64) (host.StateReceipt, error) {
+	return c.PutArchive(ctx, endpoint, token, body, limit, true)
+}
+
+func (c *castHost) PutArchive(ctx context.Context, endpoint, _ string, body io.Reader, limit int64, final bool) (host.StateReceipt, error) {
 	c.imports++
 	if c.badHash {
 		_, _ = io.Copy(io.Discard, body)
@@ -469,6 +478,9 @@ func (c *castHost) ImportState(ctx context.Context, endpoint, _ string, body io.
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if limit > 0 {
 		req.Header.Set("X-Castbot-Archive-Limit", strconv.FormatInt(limit, 10))
+	}
+	if !final {
+		req.Header.Set("X-Castbot-Archive-Final", "0")
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

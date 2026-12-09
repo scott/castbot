@@ -889,6 +889,66 @@ func TestArchiveUsesEdgeAuth(t *testing.T) {
 	})
 }
 
+func TestArchivePartialHeaders(t *testing.T) {
+	const machine = "do-token"
+	const agent = "agent-token"
+	sum := strings.Repeat("ab", 32)
+	t.Run("partial", func(t *testing.T) {
+		var mu sync.Mutex
+		var finals []string
+		edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+machine || r.Header.Get("X-Cast-Authorization") != "Bearer "+agent {
+				t.Errorf("Authorization %q X-Cast-Authorization %q", r.Header.Get("Authorization"), r.Header.Get("X-Cast-Authorization"))
+			}
+			if r.Method == http.MethodGet {
+				w.Header().Set("X-Castbot-Archive-Partial", "1")
+				io.WriteString(w, "archive")
+				return
+			}
+			mu.Lock()
+			finals = append(finals, r.Header.Get("X-Castbot-Archive-Final"))
+			mu.Unlock()
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"sha256":"`+sum+`","files":1,"memory":0,"bytes":5}`)
+		}))
+		t.Cleanup(edge.Close)
+		m := newTestClient(t, newScriptAPI(t, ""), machine)
+		body, partial, err := m.ExportArchive(context.Background(), edge.URL, agent)
+		if err != nil || !partial {
+			t.Fatalf("partial %v %v", partial, err)
+		}
+		got, err := io.ReadAll(body)
+		body.Close()
+		if err != nil || string(got) != "archive" {
+			t.Fatalf("body %q %v", got, err)
+		}
+		if _, err := m.PutArchive(context.Background(), edge.URL, agent, strings.NewReader("hello"), 99, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.ImportState(context.Background(), edge.URL, agent, strings.NewReader("hello"), 99); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(finals) != 2 || finals[0] != "0" || finals[1] != "" {
+			t.Fatalf("final headers %q", finals)
+		}
+	})
+	t.Run("whole", func(t *testing.T) {
+		edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "archive")
+		}))
+		t.Cleanup(edge.Close)
+		m := newTestClient(t, newScriptAPI(t, ""), machine)
+		body, partial, err := m.ExportArchive(context.Background(), edge.URL, agent)
+		if err != nil || partial {
+			t.Fatalf("partial %v %v", partial, err)
+		}
+		body.Close()
+	})
+}
+
 func TestGuestCallsUseEdgeAuth(t *testing.T) {
 	const machine = "do-token"
 	const agent = "agent-token"

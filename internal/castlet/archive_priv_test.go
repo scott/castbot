@@ -226,6 +226,48 @@ func importReadOnlyLocalDir(t *testing.T) {
 	}
 }
 
+func TestArchiveDefersReadOnlyLocalDir(t *testing.T) {
+	if os.Getenv("CASTBOT_PART_CHILD") == "1" {
+		dir := os.Getenv("CASTBOT_ARCHIVE_DIR")
+		sup := testSup(t, filepath.Join(dir, "agent"))
+		deferLocalDir(t, sup, dir)
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to drop privileges")
+	}
+	dir, err := os.MkdirTemp("", "castbot-dirpart-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "dirpart.test")
+	if err := copyTestBinary(bin); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run=^TestArchiveDefersReadOnlyLocalDir$", "-test.v")
+	cmd.Env = []string{
+		"CASTBOT_PART_CHILD=1",
+		"CASTBOT_ARCHIVE_DIR=" + dir,
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}},
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func copyTestBinary(dst string) error {
 	src, err := os.Executable()
 	if err != nil {

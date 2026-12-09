@@ -73,6 +73,7 @@ type Supervisor struct {
 	mu           sync.Mutex
 	reloadMu     sync.Mutex
 	journalMu    sync.Mutex
+	archiveMu    sync.Mutex
 	cliMu        sync.Mutex
 	cliTokens    []cliToken
 	cliLoaded    bool

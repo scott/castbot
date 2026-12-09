@@ -784,36 +784,44 @@ func (m *MicroVM) ReadWorkspace(ctx context.Context, endpoint, agentToken, name 
 // ExportState streams GET /castlet/archive. The caller closes the body.
 // A guest without the endpoint returns ErrNoArchive.
 func (m *MicroVM) ExportState(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, error) {
+	body, _, err := m.ExportArchive(ctx, endpoint, agentToken)
+	return body, err
+}
+
+// ExportArchive streams GET /castlet/archive. partial is true when the guest
+// can leave directory modes for a later piece. The caller closes the body.
+func (m *MicroVM) ExportArchive(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, bool, error) {
 	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/archive", nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	m.edgeAuth(req, agentToken)
 	resp, err := m.longClient().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		resp.Body.Close()
-		return nil, ErrGuest
+		return nil, false, ErrGuest
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		resp.Body.Close()
-		return nil, ErrNoArchive
+		return nil, false, ErrNoArchive
 	}
 	if resp.StatusCode == http.StatusConflict {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		resp.Body.Close()
-		return nil, &Unreadable{Path: unreadablePath(raw)}
+		return nil, false, &Unreadable{Path: unreadablePath(raw)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, ErrGuest
+		return nil, false, ErrGuest
 	}
-	return resp.Body, nil
+	partial := resp.Header.Get(archivePartialHeader) == "1"
+	return resp.Body, partial, nil
 }
 
 func unreadablePath(body []byte) string {
@@ -863,8 +871,14 @@ func (m *MicroVM) ShareGuestRead(ctx context.Context, id string) error {
 	return nil
 }
 
-// ImportState streams PUT /castlet/archive. limit is the destination disk.
+// ImportState streams one final PUT /castlet/archive. limit is the destination disk.
 func (m *MicroVM) ImportState(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64) (StateReceipt, error) {
+	return m.PutArchive(ctx, endpoint, agentToken, body, limit, true)
+}
+
+// PutArchive streams one PUT /castlet/archive. final is false while a later
+// piece may add files inside directories from this piece.
+func (m *MicroVM) PutArchive(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64, final bool) (StateReceipt, error) {
 	if err := m.checkEdge(endpoint, agentToken); err != nil {
 		return StateReceipt{}, err
 	}
@@ -877,6 +891,9 @@ func (m *MicroVM) ImportState(ctx context.Context, endpoint, agentToken string, 
 	}
 	m.edgeAuth(req, agentToken)
 	req.Header.Set(archiveLimitHeader, strconv.FormatInt(limit, 10))
+	if !final {
+		req.Header.Set(archiveFinalHeader, "0")
+	}
 	resp, err := m.longClient().Do(req)
 	if err != nil {
 		return StateReceipt{}, err
@@ -914,6 +931,8 @@ func (m *MicroVM) ImportState(ctx context.Context, endpoint, agentToken string, 
 }
 
 const archiveLimitHeader = "X-Castbot-Archive-Limit"
+const archivePartialHeader = "X-Castbot-Archive-Partial"
+const archiveFinalHeader = "X-Castbot-Archive-Final"
 
 func (m *MicroVM) longClient() *http.Client {
 	return &http.Client{
