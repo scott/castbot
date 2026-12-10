@@ -43,14 +43,46 @@ func TestProgressLogOnTheFinishedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(pageHTML, `class="step-log"`) || !strings.Contains(pageHTML, "2 steps") || strings.Contains(pageHTML, `class="step-log" open`) {
+	if !strings.Contains(pageHTML, `class="step-log"`) || !strings.Contains(pageHTML, "1 step") || strings.Contains(pageHTML, `class="step-log" open`) {
 		t.Fatalf("log %s", pageHTML)
 	}
-	if !strings.Contains(pageHTML, "Let me check the files.") || !strings.Contains(pageHTML, "The records are missing.") {
-		t.Fatalf("missing steps %s", pageHTML)
+	if !strings.Contains(pageHTML, "Let me check the files.") {
+		t.Fatalf("missing thinking %s", pageHTML)
+	}
+	if !strings.Contains(pageHTML, `class="beat-note-line"`) || !strings.Contains(pageHTML, "The records are missing.") {
+		t.Fatalf("useful note stayed hidden %s", pageHTML)
+	}
+	sum := strings.Index(pageHTML, `class="step-log"`)
+	note := strings.Index(pageHTML, "The records are missing.")
+	if sum < 0 || note < 0 || note < sum {
+		t.Fatalf("note order %s", pageHTML)
+	}
+	if strings.Contains(pageHTML[sum:note], "The records are missing.") {
+		t.Fatalf("useful note collapsed %s", pageHTML)
 	}
 	if strings.Contains(pageHTML, "files.The") || !strings.Contains(pageHTML, "Status") {
 		t.Fatalf("answer formatting %s", pageHTML)
+	}
+}
+
+func TestBeatsHTMLKeepsMarkdownNotesVisible(t *testing.T) {
+	mdLine := "The CRM is visible in the browser on the desktop at `http://127.0.0.1:8085/`, showing the Dashboard. ## Why it went blank, and the actual fix Last time I reported a black screen and worked around it."
+	html := string(beatsHTML([]string{"Let me check the files.", mdLine}, true))
+	if !strings.Contains(html, `class="step-log"`) || !strings.Contains(html, "1 step") || !strings.Contains(html, "Let me check the files.") {
+		t.Fatalf("thinking %s", html)
+	}
+	close := strings.Index(html, "</details>")
+	if close < 0 {
+		t.Fatalf("missing details %s", html)
+	}
+	if strings.Contains(html[:close], "Why it went blank") {
+		t.Fatalf("markdown collapsed %s", html)
+	}
+	if !strings.Contains(html, `class="md beat-note"`) || !strings.Contains(html, "Why it went blank") {
+		t.Fatalf("markdown note %s", html)
+	}
+	if !strings.Contains(html, "<h2>") {
+		t.Fatalf("heading not rendered %s", html)
 	}
 }
 
@@ -189,7 +221,7 @@ func TestStepLogCollapsesInTheBrowser(t *testing.T) {
 		if heading != "Status" {
 			t.Fatalf("viewport %d heading %q", vp[0], heading)
 		}
-		if !open || step != "Let me check the files." {
+		if !open || !strings.Contains(step, "Let me check the files.") {
 			t.Fatalf("viewport %d open %v step %q", vp[0], open, step)
 		}
 		if overflow {

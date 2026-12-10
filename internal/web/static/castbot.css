@@ -263,6 +263,8 @@ body.pane-drag { cursor: col-resize; user-select: none; }
 .step-log { min-width: 0; }
 .step-log summary { cursor: pointer; font-size: 12.5px; font-weight: 650; color: var(--tx3); }
 .step-log .beats { margin-top: 6px; }
+.beat-note { margin: 0 0 10px; min-width: 0; }
+.beat-note-line { margin: 0 0 8px; font-size: 13.5px; line-height: 1.45; color: var(--tx2); overflow-wrap: anywhere; }
 
 /* approval card */
 .appr { border: 1px solid var(--acc-line); background: linear-gradient(180deg, var(--acc-soft), transparent 70%), var(--surf); border-radius: var(--r2); padding: 16px; display: grid; gap: 12px; }

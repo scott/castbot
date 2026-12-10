@@ -153,7 +153,7 @@ func linkCount(agentDir, rel string) uint64 {
 	if !ok || st == nil {
 		return 0
 	}
-	return st.Nlink
+	return uint64(st.Nlink)
 }
 
 var streamSeq atomic.Uint64
