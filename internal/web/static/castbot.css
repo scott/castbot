@@ -353,6 +353,18 @@ body.pane-drag { cursor: col-resize; user-select: none; }
 .meta-grid .k { font-size: 12px; color: var(--tx3); }
 .meta-grid .v { font-weight: 600; }
 .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Space submit controls from the fields they belong to. */
+.field + .btn,
+.field + .acts,
+.field + .appr-f,
+.two + .btn,
+.glist + .btn,
+.up-modes + .btn,
+.fineprint + .btn,
+.check + .btn,
+.err + .appr-f,
+form > p + .btn { margin-top: 10px; }
+.field > noscript { display: block; margin-top: 10px; }
 .row-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 10px; font-size: 13.5px; min-height: 44px; }
 .row-item:hover { background: var(--hover); }
 .row-item .t1 { font-weight: 600; }

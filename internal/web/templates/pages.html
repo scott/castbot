@@ -377,8 +377,8 @@
 <div class="field"><span class="lab">Current password</span><div class="inp"><input type="password" name="current" autocomplete="current-password" aria-label="Current password" required></div></div>
 <div class="field"><span class="lab">New password</span><div class="inp"><input type="password" name="next" autocomplete="new-password" minlength="12" aria-label="New password" required></div></div>
 <div class="field"><span class="lab">New password again</span><div class="inp"><input type="password" name="again" autocomplete="new-password" minlength="12" aria-label="New password again" required></div></div>
-<button class="btn pri" type="submit" data-wait="Saving">Change password</button>
-<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
+<div class="acts"><button class="btn pri" type="submit" data-wait="Saving">Change password</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a></div>
 </form></div>
 {{end}}
 
@@ -397,15 +397,15 @@
 <form method="post" action="/settings/two-factor/confirm" hx-post="/settings/two-factor/confirm" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><span class="lab">Code</span><div class="inp"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="Authenticator code" required></div></div>
-<button class="btn pri" type="submit" data-wait="Checking">Turn on two-factor</button>
-<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
+<div class="acts"><button class="btn pri" type="submit" data-wait="Checking">Turn on two-factor</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a></div>
 </form>
 {{else}}
 <p>An authenticator adds a 6-digit code when you sign in on a new device. You can skip this and set it up later.</p>
 <form method="post" action="/settings/two-factor/start" hx-post="/settings/two-factor/start" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button class="btn pri" type="submit" data-wait="Starting">Set up authenticator</button>
-<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a>
+<div class="acts"><button class="btn pri" type="submit" data-wait="Starting">Set up authenticator</button>
+<a class="btn" href="/settings" hx-get="/settings" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings">Cancel</a></div>
 </form>
 {{end}}
 </div>
