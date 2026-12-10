@@ -222,12 +222,12 @@ func speakFrom(events []store.RunEvent, flush bool) (beats []string, answer stri
 	return sp.Beats(), sp.Answer()
 }
 
-// beatsHTML is the progress log. A finished reply collapses it.
+// beatsHTML is the progress log. A finished reply collapses obvious thinking
+// and keeps useful narration or markdown visible above the answer.
 func beatsHTML(lines []string, done bool) template.HTML {
 	var shown []string
 	for _, line := range lines {
-		line = strings.Join(strings.Fields(line), " ")
-		if line != "" {
+		if strings.TrimSpace(line) != "" {
 			shown = append(shown, line)
 		}
 	}
@@ -235,31 +235,61 @@ func beatsHTML(lines []string, done bool) template.HTML {
 		return ""
 	}
 	var b strings.Builder
-	if done {
-		b.WriteString(`<details class="step-log"><summary>`)
-		if len(shown) == 1 {
-			b.WriteString("1 step")
-		} else {
-			b.WriteString(strconv.Itoa(len(shown)))
-			b.WriteString(" steps")
+	var thinking []string
+	flushThinking := func() {
+		if len(thinking) == 0 {
+			return
 		}
-		b.WriteString(`</summary>`)
+		if done {
+			b.WriteString(`<details class="step-log"><summary>`)
+			if len(thinking) == 1 {
+				b.WriteString("1 step")
+			} else {
+				b.WriteString(strconv.Itoa(len(thinking)))
+				b.WriteString(" steps")
+			}
+			b.WriteString(`</summary>`)
+		}
+		b.WriteString(`<ol class="beats"`)
+		if !done {
+			b.WriteString(` aria-label="Progress"`)
+		}
+		b.WriteString(`>`)
+		for _, line := range thinking {
+			b.WriteString(`<li>`)
+			b.WriteString(html.EscapeString(strings.Join(strings.Fields(line), " ")))
+			b.WriteString(`</li>`)
+		}
+		b.WriteString(`</ol>`)
+		if done {
+			b.WriteString(`</details>`)
+		}
+		thinking = thinking[:0]
 	}
-	b.WriteString(`<ol class="beats"`)
-	if !done {
-		b.WriteString(` aria-label="Progress"`)
-	}
-	b.WriteString(`>`)
 	for _, line := range shown {
-		b.WriteString(`<li>`)
-		b.WriteString(html.EscapeString(line))
-		b.WriteString(`</li>`)
+		// Markdown is never collapsed, even mid-stream.
+		if !turn.HasMarkup(line) && turn.Thinking(line) {
+			thinking = append(thinking, line)
+			continue
+		}
+		flushThinking()
+		writeBeatNote(&b, line)
 	}
-	b.WriteString(`</ol>`)
-	if done {
-		b.WriteString(`</details>`)
-	}
+	flushThinking()
 	return template.HTML(b.String())
+}
+
+func writeBeatNote(b *strings.Builder, line string) {
+	raw := turn.RestoreMarkup(line)
+	if turn.HasMarkup(raw) || len(strings.TrimSpace(raw)) > 120 {
+		b.WriteString(`<div class="md beat-note">`)
+		b.WriteString(md.Render(raw))
+		b.WriteString(`</div>`)
+		return
+	}
+	b.WriteString(`<p class="beat-note-line">`)
+	b.WriteString(html.EscapeString(strings.Join(strings.Fields(raw), " ")))
+	b.WriteString(`</p>`)
 }
 
 func foldRun(events []store.RunEvent) (text string, last int, tools string, fact toolFact, errText string) {
