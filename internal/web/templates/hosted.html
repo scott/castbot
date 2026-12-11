@@ -14,16 +14,43 @@
 <h1>This page is not available.</h1>
 {{else}}
 <h1>{{.Title}}</h1>
-{{if .Owner}}
-<section class="hosted-owner">
 {{if .Notice}}<p class="hosted-note" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}<p class="hosted-note err" role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="/p/{{.Owner.Token}}/rename">
+{{template "hostedBody" .}}
+{{end}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "hostedBody"}}
+{{range .Blocks}}
+{{if eq .Kind "control"}}
+<fieldset class="hosted-control">
+<legend>{{.Label}}</legend>
+{{range .Options}}<label><input type="radio" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Value}}</label>{{end}}
+</fieldset>
+{{else}}
+<section class="hosted-block{{if eq .Kind "callout"}} callout {{.Tone}}{{end}}"{{if .When}} data-when="{{.When}}"{{end}}{{if .Hidden}} hidden{{end}}>
+{{if eq .Kind "markdown"}}{{.HTML}}{{end}}
+{{if eq .Kind "callout"}}<p>{{.Text}}</p>{{end}}
+{{if eq .Kind "stats"}}<ul class="hosted-stats">{{range .Items}}<li><span>{{.Label}}</span><strong>{{.Value}}</strong>{{if .Note}}<em>{{.Note}}</em>{{end}}</li>{{end}}</ul>{{end}}
+{{if eq .Kind "table"}}<div class="hosted-scroll">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}<table class="hosted-table"><thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr{{if .When}} data-when="{{.When}}"{{end}}{{if .Hidden}} hidden{{end}}>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
+{{if eq .Kind "chart"}}<div class="hosted-scroll hosted-chart">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}{{.SVG}}</div>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "hostedEditor"}}
+{{if .Owner}}
+<section class="hosted-owner" id="page-editor"{{if not .Editing}} hidden{{end}}>
+<form method="post" action="{{.Owner.Base}}/{{.Owner.Token}}/rename">
 <input type="hidden" name="csrf" value="{{.Owner.CSRF}}">
 <label>Title<input name="title" maxlength="80" value="{{.Owner.Title}}" required></label>
 <button class="btn sm" type="submit">Rename</button>
 </form>
-<form method="post" action="/p/{{.Owner.Token}}/share">
+<form method="post" action="{{.Owner.Base}}/{{.Owner.Token}}/share">
 <input type="hidden" name="csrf" value="{{.Owner.CSRF}}">
 <fieldset class="hosted-share">
 <legend>Who can view</legend>
@@ -46,7 +73,7 @@
 </div>
 <details class="hosted-delete">
 <summary>Delete</summary>
-<form method="post" action="/p/{{.Owner.Token}}/delete">
+<form method="post" action="{{.Owner.Base}}/{{.Owner.Token}}/delete">
 <input type="hidden" name="csrf" value="{{.Owner.CSRF}}">
 <p>This link will stop opening the page.</p>
 <input type="hidden" name="confirm" value="yes">
@@ -55,24 +82,4 @@
 </details>
 </section>
 {{end}}
-{{range .Blocks}}
-{{if eq .Kind "control"}}
-<fieldset class="hosted-control">
-<legend>{{.Label}}</legend>
-{{range .Options}}<label><input type="radio" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Value}}</label>{{end}}
-</fieldset>
-{{else}}
-<section class="hosted-block{{if eq .Kind "callout"}} callout {{.Tone}}{{end}}"{{if .When}} data-when="{{.When}}"{{end}}{{if .Hidden}} hidden{{end}}>
-{{if eq .Kind "markdown"}}{{.HTML}}{{end}}
-{{if eq .Kind "callout"}}<p>{{.Text}}</p>{{end}}
-{{if eq .Kind "stats"}}<ul class="hosted-stats">{{range .Items}}<li><span>{{.Label}}</span><strong>{{.Value}}</strong>{{if .Note}}<em>{{.Note}}</em>{{end}}</li>{{end}}</ul>{{end}}
-{{if eq .Kind "table"}}<div class="hosted-scroll">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}<table class="hosted-table"><thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr{{if .When}} data-when="{{.When}}"{{end}}{{if .Hidden}} hidden{{end}}>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
-{{if eq .Kind "chart"}}<div class="hosted-scroll hosted-chart">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}{{.SVG}}</div>{{end}}
-</section>
-{{end}}
-{{end}}
-{{end}}
-</main>
-</body>
-</html>
 {{end}}

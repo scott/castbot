@@ -197,6 +197,7 @@ type page struct {
 	AgentPages          []pageLinkView
 	OwnedPages          []pageLinkView
 	SharedPages         []pageLinkView
+	Doc                 hostedView
 	ModelTitle          string
 	ModelSub            string
 	ApprovalsWaiting    []cardView
@@ -354,7 +355,7 @@ func finish(p page) page {
 		if p.Replace.Confirm || p.Replace.RollbackConfirm {
 			p.BodyClass += " p-confirm"
 		}
-	case "settings", "password", "stub", "new", "edit", "connections", "group-new", "pages", "person":
+	case "settings", "password", "stub", "new", "edit", "connections", "group-new", "pages", "page", "person":
 		p.BodyClass = "p-main no-bnav"
 	case "group":
 		p.BodyClass = "p-chat"

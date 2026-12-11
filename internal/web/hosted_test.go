@@ -68,6 +68,16 @@ func TestHostedPageAccess(t *testing.T) {
 	if strings.Contains(body, "<script>alert") || strings.Contains(body, owner.Email) || strings.Contains(body, "Alex Rivera") {
 		t.Fatal("page leaked a script or the owner")
 	}
+	if !strings.Contains(body, "hosted-control") || !strings.Contains(body, "Range") || !strings.Contains(body, `name="range"`) {
+		t.Fatal("share link dropped the page control")
+	}
+	if strings.Contains(body, "data-page-edit") || strings.Contains(body, "page-editor") || strings.Contains(body, "hosted-owner") {
+		t.Fatal("share link offered editing")
+	}
+	code, body, _ = h.do(http.MethodGet, "/pages/"+made.Token, "", "203.0.113.22:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "hosted-control") || !strings.Contains(body, "Range") || !strings.Contains(body, "data-page-edit") || !strings.Contains(body, `id="page-editor" hidden`) {
+		t.Fatalf("app page %d", code)
+	}
 	if !strings.Contains(body, "Month view") || !strings.Contains(body, `data-when="{&#34;range&#34;:&#34;30 days&#34;}" hidden`) {
 		t.Fatal("default filter did not hide the other block")
 	}
@@ -80,6 +90,17 @@ func TestHostedPageAccess(t *testing.T) {
 	code, body, _ = h.do(http.MethodGet, "/p/"+made.Token, "", "203.0.113.23:4000", nil)
 	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
 		t.Fatalf("other user %d %s", code, body)
+	}
+	code, body, _ = h.do(http.MethodGet, "/pages/"+made.Token, "", "203.0.113.23:4000", nil)
+	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") || strings.Contains(body, "Week view") || strings.Contains(body, "data-page-edit") {
+		t.Fatalf("other user app %d", code)
+	}
+	code, _, _ = postForm(h, "/pages/"+made.Token+"/rename", "203.0.113.23:4000", map[string][]string{"title": {"Stolen"}})
+	if code != http.StatusNotFound {
+		t.Fatalf("other user rename %d", code)
+	}
+	if row, err := h.st.PageForUser(ctx, owner.ID, made.ID); err != nil || row.Title != "Trials" {
+		t.Fatal("other user renamed the page")
 	}
 
 	if _, err := h.st.SharePage(ctx, owner.ID, "", made.ID, store.PageWorkspace, nil, nil); err != nil {

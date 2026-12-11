@@ -22,13 +22,14 @@ type hostedView struct {
 	Notice  string
 	Error   string
 	Owner   *hostedOwner
+	Editing bool
 }
 
-// hostedOwner is the signed-in owner's controls. Visitors do not get this block.
+// hostedOwner is the signed-in owner's controls. The share link does not get this block.
 type hostedOwner struct {
-	Token, CSRF, Title, Link, Visibility, Workspace string
-	People                                          []hostedPick
-	Agents                                          []hostedPick
+	Token, CSRF, Title, Link, Visibility, Workspace, Base string
+	People                                                []hostedPick
+	Agents                                                []hostedPick
 }
 
 type hostedPick struct {
@@ -70,8 +71,8 @@ type hostedOption struct {
 func (s *Server) hostedPage(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	st := from(r)
-	// A link page is readable without an account. The owner, when signed in,
-	// still gets rename, share, and delete on that same response.
+	// A link page is readable without an account. This response is the share
+	// link, so it never includes rename, share, or delete.
 	if row, err := s.store.PageByLink(r.Context(), token); err == nil {
 		s.writeHosted(w, r, row, st.User, http.StatusOK, hostedNotice(r), "")
 		return
@@ -104,35 +105,69 @@ func (s *Server) hostedPage(w http.ResponseWriter, r *http.Request) {
 	s.writeHosted(w, r, row, st.User, http.StatusOK, hostedNotice(r), "")
 }
 
-func (s *Server) hostedRename(w http.ResponseWriter, r *http.Request) {
-	user, row, ok := s.ownerPage(w, r)
+func (s *Server) appPage(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
-	updated, err := s.store.RenamePage(r.Context(), user.ID, "", row.ID, r.FormValue("title"))
-	if errors.Is(err, store.ErrInvalid) {
-		s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", pageTitle)
-		return
-	}
+	row, err := s.store.PageForUser(r.Context(), user.ID, r.PathValue("token"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.renderHosted(w, http.StatusNotFound, hostedView{Title: "Page", Missing: true})
+		s.renderAppMissing(w, r, user)
 		return
 	}
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/p/"+updated.Token+"?notice=renamed", http.StatusSeeOther)
+	open := r.URL.Query().Get("edit") == "1" && user.ID == row.UserID
+	s.writeAppPage(w, r, user, row, http.StatusOK, hostedNotice(r), "", open)
+}
+
+func (s *Server) hostedRename(w http.ResponseWriter, r *http.Request) {
+	s.savePageTitle(w, r, false)
+}
+
+func (s *Server) appPageRename(w http.ResponseWriter, r *http.Request) {
+	s.savePageTitle(w, r, true)
+}
+
+func (s *Server) savePageTitle(w http.ResponseWriter, r *http.Request, inApp bool) {
+	user, row, ok := s.ownerPage(w, r)
+	if !ok {
+		return
+	}
+	updated, err := s.store.RenamePage(r.Context(), user.ID, "", row.ID, r.FormValue("title"))
+	if errors.Is(err, store.ErrInvalid) {
+		s.failPageEdit(w, r, user, row, pageTitle, inApp)
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		s.missingPageEdit(w, r, user, inApp)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	s.donePageEdit(w, r, updated.Token, "renamed", inApp)
 }
 
 func (s *Server) hostedShare(w http.ResponseWriter, r *http.Request) {
+	s.savePageShare(w, r, false)
+}
+
+func (s *Server) appPageShare(w http.ResponseWriter, r *http.Request) {
+	s.savePageShare(w, r, true)
+}
+
+func (s *Server) savePageShare(w http.ResponseWriter, r *http.Request, inApp bool) {
 	user, row, ok := s.ownerPage(w, r)
 	if !ok {
 		return
 	}
 	vis, visOK := pageVisStore(r.FormValue("visibility"))
 	if !visOK {
-		s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", "Choose who can view this page.")
+		s.failPageEdit(w, r, user, row, "Choose who can view this page.", inApp)
 		return
 	}
 	var userIDs, agentIDs []string
@@ -141,57 +176,92 @@ func (s *Server) hostedShare(w http.ResponseWriter, r *http.Request) {
 		var matched bool
 		userIDs, errText, matched = s.matchPagePeople(r.Context(), user.ID, r.Form["person"])
 		if !matched {
-			s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", errText)
+			s.failPageEdit(w, r, user, row, errText, inApp)
 			return
 		}
 		agentIDs, errText, matched = s.matchPageAgents(r.Context(), user.ID, r.Form["agent"])
 		if !matched {
-			s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", errText)
+			s.failPageEdit(w, r, user, row, errText, inApp)
 			return
 		}
 		if len(userIDs)+len(agentIDs) == 0 {
-			s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", pageWho)
+			s.failPageEdit(w, r, user, row, pageWho, inApp)
 			return
 		}
 	}
 	updated, err := s.store.SharePage(r.Context(), user.ID, "", row.ID, vis, userIDs, agentIDs)
 	if errors.Is(err, store.ErrInvalid) {
-		s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", pageWho)
+		s.failPageEdit(w, r, user, row, pageWho, inApp)
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		if _, look := s.store.PageForUser(r.Context(), user.ID, row.ID); errors.Is(look, store.ErrNotFound) {
-			s.renderHosted(w, http.StatusNotFound, hostedView{Title: "Page", Missing: true})
+			s.missingPageEdit(w, r, user, inApp)
 			return
 		}
-		s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", "Choose people in this workspace.")
+		s.failPageEdit(w, r, user, row, "Choose people in this workspace.", inApp)
 		return
 	}
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/p/"+updated.Token+"?notice=shared", http.StatusSeeOther)
+	s.donePageEdit(w, r, updated.Token, "shared", inApp)
 }
 
 func (s *Server) hostedDelete(w http.ResponseWriter, r *http.Request) {
+	s.deleteOwnedPage(w, r, false)
+}
+
+func (s *Server) appPageDelete(w http.ResponseWriter, r *http.Request) {
+	s.deleteOwnedPage(w, r, true)
+}
+
+func (s *Server) deleteOwnedPage(w http.ResponseWriter, r *http.Request, inApp bool) {
 	user, row, ok := s.ownerPage(w, r)
 	if !ok {
 		return
 	}
 	if r.FormValue("confirm") != "yes" {
-		s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", "Confirm the delete.")
+		s.failPageEdit(w, r, user, row, "Confirm the delete.", inApp)
 		return
 	}
 	if err := s.store.DeletePage(r.Context(), user.ID, "", row.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.renderHosted(w, http.StatusNotFound, hostedView{Title: "Page", Missing: true})
+			s.missingPageEdit(w, r, user, inApp)
 			return
 		}
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/p/"+row.Token, http.StatusSeeOther)
+	s.donePageEdit(w, r, row.Token, "", inApp)
+}
+
+func (s *Server) failPageEdit(w http.ResponseWriter, r *http.Request, user store.User, row store.Page, msg string, inApp bool) {
+	if inApp {
+		s.writeAppPage(w, r, user, row, http.StatusBadRequest, "", msg, true)
+		return
+	}
+	s.writeHosted(w, r, row, &user, http.StatusBadRequest, "", msg)
+}
+
+func (s *Server) missingPageEdit(w http.ResponseWriter, r *http.Request, user store.User, inApp bool) {
+	if inApp {
+		s.renderAppMissing(w, r, user)
+		return
+	}
+	s.renderHosted(w, http.StatusNotFound, hostedView{Title: "Page", Missing: true})
+}
+
+func (s *Server) donePageEdit(w http.ResponseWriter, r *http.Request, token, notice string, inApp bool) {
+	path := "/p/" + token
+	if inApp && notice != "" {
+		path = "/pages/" + token
+	}
+	if notice != "" {
+		path += "?notice=" + notice
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 // ownerPage loads a page and refuses anyone except its owner.
@@ -222,16 +292,52 @@ func (s *Server) writeHosted(w http.ResponseWriter, r *http.Request, row store.P
 	}
 	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc)}
 	if user != nil && user.ID == row.UserID {
-		owner, err := s.hostedOwner(r, *user, row)
+		v.Notice = notice
+		v.Error = formErr
+	}
+	s.renderHosted(w, status, v)
+}
+
+func (s *Server) writeAppPage(w http.ResponseWriter, r *http.Request, user store.User, row store.Page, status int, notice, formErr string, open bool) {
+	doc, err := pagedoc.Parse(row.Body)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	p, err := s.shell(r, user)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc), Notice: notice, Error: formErr}
+	if user.ID == row.UserID {
+		owner, err := s.hostedOwner(r, user, row)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
 		v.Owner = &owner
-		v.Notice = notice
-		v.Error = formErr
+		if formErr != "" {
+			open = true
+		}
+		v.Editing = open
 	}
-	s.renderHosted(w, status, v)
+	p.Page = "page"
+	p.Title = row.Title
+	p.Doc = v
+	_ = s.render(w, status, "app", finish(p))
+}
+
+func (s *Server) renderAppMissing(w http.ResponseWriter, r *http.Request, user store.User) {
+	p, err := s.shell(r, user)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	p.Page = "page"
+	p.Title = "Page"
+	p.Doc = hostedView{Title: "Page", Missing: true}
+	_ = s.render(w, http.StatusNotFound, "app", finish(p))
 }
 
 func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (hostedOwner, error) {
@@ -273,6 +379,7 @@ func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (
 	return hostedOwner{
 		Token: row.Token, CSRF: from(r).CSRF, Title: row.Title,
 		Link: pageURL(r, row.Token), Visibility: row.Visibility, Workspace: workspace,
+		Base:   "/pages",
 		People: people, Agents: agents,
 	}, nil
 }
