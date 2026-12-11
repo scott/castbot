@@ -65,7 +65,7 @@ func TestPageCardsInChatAndList(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID, "", "203.0.113.80:9", nil)
-	if code != http.StatusOK || !strings.Contains(body, "Updated below") || !strings.Contains(body, "/p/"+made.Token) || !strings.Contains(body, "Only you") {
+	if code != http.StatusOK || !strings.Contains(body, "Updated below") || !strings.Contains(body, "/pages/"+made.Token) || !strings.Contains(body, "Only you") {
 		t.Fatalf("stale card %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/p/"+made.Token, "", "203.0.113.80:9", nil)
@@ -154,7 +154,7 @@ func TestAgentPagePreview(t *testing.T) {
 }
 
 func pageCardShown(body, title, token string) bool {
-	return strings.Contains(body, title) && strings.Contains(body, `class="page-card"`) && strings.Contains(body, "Open") && strings.Contains(body, "/p/"+token) && strings.Contains(body, "Only you")
+	return strings.Contains(body, title) && strings.Contains(body, `class="page-card"`) && strings.Contains(body, "Open") && strings.Contains(body, "/pages/"+token) && strings.Contains(body, "Only you")
 }
 
 func samplePageText(text string) string {

@@ -55,7 +55,7 @@ func TestShotsPages(t *testing.T) {
 			if err := chromedp.Run(ctx, hostedOpen(t, page, vp.w, vp.h)...); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Run(ctx, shotPoll(t, "page", js(`(function(){var t=document.body.innerText||'';return t.indexOf('Trial results')>=0&&t.indexOf('Week view')>=0&&t.indexOf('Month view')<0&&t.indexOf('Trials by day')>=0&&document.querySelector('svg')&&document.querySelector('.hosted-table')&&document.querySelector('.hosted-control')&&t.indexOf('\u2014')<0;})()`))); err != nil {
+			if err := chromedp.Run(ctx, shotPoll(t, "page", js(`(function(){var t=document.body.innerText||'';return t.indexOf('Trial results')>=0&&t.indexOf('Week view')>=0&&t.indexOf('Month view')<0&&t.indexOf('Trials by day')>=0&&document.querySelector('svg')&&document.querySelector('.hosted-table')&&document.querySelector('.hosted-control')&&!document.querySelector('[data-page-edit]')&&!document.getElementById('page-editor')&&t.indexOf('\u2014')<0;})()`))); err != nil {
 				t.Fatal(err)
 			}
 			assertNoSideScroll(t, ctx)
@@ -232,11 +232,16 @@ func shootShare(t *testing.T, browser context.Context, dir string, width, height
 	tabCtx := tab(t, browser)
 	var ready string
 	if kind == "invited" {
-		ready = `(function(){var t=document.body.innerText||'';var invited=document.querySelector('input[name=visibility][value=invited]');var person=document.querySelector('input[name=person]:checked');var agent=document.querySelector('input[name=agent]:checked');var link=document.querySelector('.hosted-link input');return t.indexOf('North desk notes')>=0&&t.indexOf('Pip Lane')>=0&&t.indexOf('Moss')>=0&&t.indexOf('Who can view')>=0&&t.indexOf('Copy link')>=0&&invited&&invited.checked&&person&&agent&&link&&link.value.indexOf('/p/')>=0&&t.indexOf('Nora Hale')<0&&t.indexOf('only_you')<0&&t.indexOf('\u2014')<0;})()`
+		ready = `(function(){var t=document.body.innerText||'';var invited=document.querySelector('input[name=visibility][value=invited]');var person=document.querySelector('input[name=person]:checked');var agent=document.querySelector('input[name=agent]:checked');var link=document.querySelector('.hosted-link input');var edit=document.querySelector('[data-page-edit]');return t.indexOf('North desk notes')>=0&&t.indexOf('Pip Lane')>=0&&t.indexOf('Moss')>=0&&t.indexOf('Who can view')>=0&&t.indexOf('Copy link')>=0&&invited&&invited.checked&&person&&agent&&link&&link.value.indexOf('/p/')>=0&&edit&&edit.getAttribute('aria-expanded')==='true'&&t.indexOf('only_you')<0&&t.indexOf('\u2014')<0;})()`
 	} else {
-		ready = `(function(){var t=document.body.innerText||'';var linkRadio=document.querySelector('input[name=visibility][value=link]');var link=document.querySelector('.hosted-link input');return t.indexOf('North desk notes')>=0&&t.indexOf('Anyone with the link')>=0&&t.indexOf('Copy link')>=0&&linkRadio&&linkRadio.checked&&link&&link.value.indexOf('/p/')>=0&&t.indexOf('Nora Hale')<0&&t.indexOf('only_you')<0&&t.indexOf('\u2014')<0;})()`
+		ready = `(function(){var t=document.body.innerText||'';var linkRadio=document.querySelector('input[name=visibility][value=link]');var link=document.querySelector('.hosted-link input');var edit=document.querySelector('[data-page-edit]');return t.indexOf('North desk notes')>=0&&t.indexOf('Anyone with the link')>=0&&t.indexOf('Copy link')>=0&&linkRadio&&linkRadio.checked&&link&&link.value.indexOf('/p/')>=0&&edit&&edit.getAttribute('aria-expanded')==='true'&&t.indexOf('only_you')<0&&t.indexOf('\u2014')<0;})()`
 	}
-	steps := append(signedOpen(t, ts.URL, sessionToken(t, h, owner.ID), ts.URL+"/p/"+made.Token, width, height),
+	// The signed-in name is in the app sidebar. The share link must not show it.
+	closed := `(function(){var t=document.body.innerText||'';var edit=document.querySelector('[data-page-edit]');var editor=document.getElementById('page-editor');return t.indexOf('North desk notes')>=0&&t.indexOf('Notes from the north desk.')>=0&&t.indexOf('Who can view')<0&&edit&&edit.getAttribute('aria-expanded')==='false'&&editor&&editor.hasAttribute('hidden');})()`
+	shared := `(function(){var t=document.body.innerText||'';return t.indexOf('North desk notes')>=0&&t.indexOf('Notes from the north desk.')>=0&&t.indexOf('Who can view')<0&&t.indexOf('Nora Hale')<0&&!document.querySelector('[data-page-edit]')&&!document.getElementById('page-editor')&&t.indexOf('\u2014')<0;})()`
+	steps := append(signedOpen(t, ts.URL, sessionToken(t, h, owner.ID), ts.URL+"/pages/"+made.Token, width, height),
+		shotPoll(t, "closed", js(closed)),
+		chromedp.Click(`[data-page-edit]`, chromedp.ByQuery),
 		shotPoll(t, kind, js(ready)),
 	)
 	if err := chromedp.Run(tabCtx, steps...); err != nil {
@@ -245,6 +250,14 @@ func shootShare(t *testing.T, browser context.Context, dir string, width, height
 	assertNoSideScroll(t, tabCtx)
 	assertShotClean(t, tabCtx)
 	saveHosted(t, tabCtx, filepath.Join(dir, "share-"+kind+"-"+name+".png"))
+	if err := chromedp.Run(tabCtx,
+		chromedp.Navigate(ts.URL+"/p/"+made.Token),
+		pageReady(t),
+		shotPoll(t, "share-link", js(shared)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	assertNoSideScroll(t, tabCtx)
 }
 
 func hostedOpen(t *testing.T, page string, width, height int) []chromedp.Action {

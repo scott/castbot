@@ -658,6 +658,8 @@ textarea.ta { width: 100%; min-height: 92px; border-radius: 10px; border: 1px so
   .page-h h1 { font-size: 22px; }
   .page-h .right { margin-left: 0; width: 100%; }
   .page-h .right .btn { flex: 1; }
+  .page-view-h { position: sticky; top: 0; z-index: 5; background: var(--bg); }
+  .page-view-h .btn { flex: none; width: auto; }
   .group-intro { padding: 10px 14px 0; }
   .sec h4 button.fold { width: 44px; height: 44px; }
   .page-b { padding: 0 12px 20px; }
@@ -1630,9 +1632,15 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
     color-scheme: light;
   }
 }
+.page-view-h { flex-wrap: nowrap; }
+.page-view-h .grow { min-width: 0; }
+.page-view-h h1 { overflow-wrap: anywhere; }
+.page-view { width: 100%; max-width: 760px; min-width: 0; display: grid; gap: 20px; }
+.page-view .hosted-owner { margin-bottom: 0; }
 .hosted-page { width: 100%; max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; min-width: 0; }
 .hosted-page h1 { font-size: 32px; line-height: 1.15; margin-bottom: 20px; }
 .hosted-owner { display: grid; gap: 16px; min-width: 0; margin: 0 0 28px; }
+.hosted-owner[hidden] { display: none !important; }
 .hosted-owner form { display: grid; gap: 10px; min-width: 0; }
 .hosted-owner > form > label, .hosted-link label { display: grid; gap: 4px; min-width: 0; color: var(--tx2); font-size: 13px; }
 .hosted-owner input:not([type=radio]):not([type=checkbox]):not([type=hidden]) { width: 100%; min-width: 0; height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--surf); color: var(--tx); padding: 0 12px; font: inherit; }

@@ -42,11 +42,28 @@ func TestPageShareRenameDelete(t *testing.T) {
 	if code != http.StatusSeeOther || hdr.Get("Location") != "/login" || hdr.Get("Set-Cookie") != "" {
 		t.Fatalf("anon %d %s", code, hdr.Get("Location"))
 	}
+	appPath := "/pages/" + token
+	code, _, hdr = h.do(http.MethodGet, appPath, "", "203.0.113.90:4000", nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/login" {
+		t.Fatalf("anon app %d %s", code, hdr.Get("Location"))
+	}
 
 	h.login(owner.Email, "correct-horse-1", secret, "203.0.113.91:4000", false)
 	code, body, _ := h.do(http.MethodGet, path, "", "203.0.113.91:4000", nil)
 	if code != http.StatusOK || !strings.Contains(body, "North desk notes") || !strings.Contains(body, "Hello from the north desk.") {
 		t.Fatalf("owner page %d", code)
+	}
+	for _, banned := range []string{"data-page-edit", `id="page-editor"`, "hosted-owner", ">Rename<", "Who can view", "Save sharing", "Delete page", `name="csrf"`, "Nora Hale", owner.Email} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("share link offered editing %q", banned)
+		}
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.91:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "North desk notes") || !strings.Contains(body, "Hello from the north desk.") {
+		t.Fatalf("app page %d", code)
+	}
+	if !strings.Contains(body, "data-page-edit") || !strings.Contains(body, `id="page-editor" hidden`) || !strings.Contains(body, `aria-expanded="false"`) {
+		t.Fatal("editor is not hidden")
 	}
 	for _, want := range []string{"Rename", "Who can view", "Only you", "People you invite", "Anyone with the link", "Save sharing", "Copy link", "Delete page", "This link will stop opening the page.", "Pip Lane", "Moss", "Atlas", ">Personal</span>", `value="private" checked`} {
 		if !strings.Contains(body, want) {
@@ -56,12 +73,12 @@ func TestPageShareRenameDelete(t *testing.T) {
 	if !strings.Contains(body, "http://example.com/p/"+token) {
 		t.Fatal("copy field is not this page")
 	}
-	for _, banned := range []string{"Nora Hale", owner.Email, "only_you", "<script>alert"} {
+	for _, banned := range []string{owner.Email, "only_you", "<script>alert"} {
 		if strings.Contains(body, banned) {
 			t.Fatalf("owner page leaked %q", banned)
 		}
 	}
-	code, body, hdr = h.do(http.MethodGet, path, "", "203.0.113.91:4000", map[string]string{"X-Forwarded-Proto": "https"})
+	code, body, hdr = h.do(http.MethodGet, appPath, "", "203.0.113.91:4000", map[string]string{"X-Forwarded-Proto": "https"})
 	if code != http.StatusOK || !strings.Contains(body, "https://example.com/p/"+token) {
 		t.Fatal("forwarded link")
 	}
@@ -73,8 +90,13 @@ func TestPageShareRenameDelete(t *testing.T) {
 
 	before := currentPage(t, h, owner.ID, made.ID)
 	code, body, _ = postForm(h, path+"/rename", "203.0.113.91:4000", map[string][]string{"title": {""}})
-	if code != http.StatusBadRequest || !strings.Contains(body, "Enter a title up to 80 characters.") {
+	if code != http.StatusBadRequest || !strings.Contains(body, "Enter a title up to 80 characters.") || strings.Contains(body, "hosted-owner") || strings.Contains(body, "data-page-edit") {
 		t.Fatalf("empty title %d", code)
+	}
+	before.same(t, h, owner.ID, made.ID)
+	code, body, _ = postForm(h, appPath+"/rename", "203.0.113.91:4000", map[string][]string{"title": {""}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "Enter a title up to 80 characters.") || !strings.Contains(body, `id="page-editor"`) || strings.Contains(body, `id="page-editor" hidden`) {
+		t.Fatalf("app empty title %d", code)
 	}
 	before.same(t, h, owner.ID, made.ID)
 	code, _, _ = postForm(h, path+"/rename", "203.0.113.91:4000", map[string][]string{"title": {"Line\nbreak"}})
@@ -89,17 +111,21 @@ func TestPageShareRenameDelete(t *testing.T) {
 	}
 	before.same(t, h, owner.ID, made.ID)
 
-	code, _, hdr = postForm(h, path+"/rename", "203.0.113.91:4000", map[string][]string{"title": {"Desk notes"}})
-	if code != http.StatusSeeOther || hdr.Get("Location") != path+"?notice=renamed" {
-		t.Fatalf("rename %d", code)
+	code, _, hdr = postForm(h, appPath+"/rename", "203.0.113.91:4000", map[string][]string{"title": {"Desk notes"}})
+	if code != http.StatusSeeOther || hdr.Get("Location") != appPath+"?notice=renamed" {
+		t.Fatalf("rename %d %s", code, hdr.Get("Location"))
 	}
 	renamed := currentPage(t, h, owner.ID, made.ID)
 	if renamed.title != "Desk notes" || renamed.token != token || renamed.rev != before.rev {
 		t.Fatal("rename did not keep the token")
 	}
-	code, body, _ = h.do(http.MethodGet, path+"?notice=renamed", "", "203.0.113.91:4000", nil)
-	if code != http.StatusOK || !strings.Contains(body, "Title saved.") || !strings.Contains(body, "<h1>Desk notes</h1>") || strings.Contains(body, "<h1>North desk notes</h1>") {
+	code, body, _ = h.do(http.MethodGet, appPath+"?notice=renamed", "", "203.0.113.91:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "Title saved.") || !strings.Contains(body, "<h1>Desk notes</h1>") || strings.Contains(body, "<h1>North desk notes</h1>") || !strings.Contains(body, `id="page-editor" hidden`) {
 		t.Fatal("renamed page")
+	}
+	code, body, _ = h.do(http.MethodGet, path, "", "203.0.113.91:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "<h1>Desk notes</h1>") || strings.Contains(body, "data-page-edit") || strings.Contains(body, "hosted-owner") {
+		t.Fatal("share link after rename")
 	}
 
 	code, body, _ = postForm(h, path+"/share", "203.0.113.91:4000", map[string][]string{"visibility": {"invited"}})
@@ -130,7 +156,11 @@ func TestPageShareRenameDelete(t *testing.T) {
 		t.Fatal("workspace visibility")
 	}
 	code, body, _ = h.do(http.MethodGet, path+"?notice=shared", "", "203.0.113.91:4000", nil)
-	if code != http.StatusOK || !strings.Contains(body, "Sharing saved.") || !strings.Contains(body, `value="workspace" checked`) || strings.Contains(body, `value="private" checked`) {
+	if code != http.StatusOK || !strings.Contains(body, "Sharing saved.") || strings.Contains(body, "hosted-owner") || strings.Contains(body, "data-page-edit") {
+		t.Fatal("share notice")
+	}
+	code, body, _ = h.do(http.MethodGet, appPath+"?notice=shared", "", "203.0.113.91:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "Sharing saved.") || !strings.Contains(body, `value="workspace" checked`) || strings.Contains(body, `value="private" checked`) || !strings.Contains(body, `id="page-editor" hidden`) {
 		t.Fatal("workspace form")
 	}
 	code, body, _ = h.do(http.MethodGet, "/pages", "", "203.0.113.91:4000", nil)
@@ -160,8 +190,12 @@ func TestPageShareRenameDelete(t *testing.T) {
 	advance()
 	h.switchUser(member.Email, "correct-horse-1", member.secret, "203.0.113.92:4000")
 	code, body, _ = h.do(http.MethodGet, path, "", "203.0.113.92:4000", nil)
-	if code != http.StatusOK || !strings.Contains(body, "Hello from the north desk.") || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") {
+	if code != http.StatusOK || !strings.Contains(body, "Hello from the north desk.") || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") || strings.Contains(body, "data-page-edit") {
 		t.Fatalf("member read %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.92:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "Hello from the north desk.") || strings.Contains(body, "hosted-owner") || strings.Contains(body, "data-page-edit") || strings.Contains(body, ">Rename<") {
+		t.Fatalf("member app %d", code)
 	}
 	advance()
 	h.switchUser(outsider.Email, "correct-horse-1", outsider.secret, "203.0.113.93:4000")
@@ -188,11 +222,19 @@ func TestPageShareRenameDelete(t *testing.T) {
 	if code != http.StatusNotFound {
 		t.Fatalf("old invite %d", code)
 	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.92:4000", nil)
+	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") || strings.Contains(body, "Desk notes") || strings.Contains(body, "data-page-edit") {
+		t.Fatalf("old invite app %d", code)
+	}
 	advance()
 	h.switchUser(outsider.Email, "correct-horse-1", outsider.secret, "203.0.113.93:4000")
 	code, _, _ = h.do(http.MethodGet, path, "", "203.0.113.93:4000", nil)
 	if code != http.StatusOK {
 		t.Fatalf("new invite %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.93:4000", nil)
+	if code != http.StatusOK || strings.Contains(body, "data-page-edit") || strings.Contains(body, "hosted-owner") || !strings.Contains(body, "Hello from the north desk.") {
+		t.Fatalf("new invite app %d", code)
 	}
 
 	advance()
@@ -212,14 +254,18 @@ func TestPageShareRenameDelete(t *testing.T) {
 		t.Fatal("link subtitle")
 	}
 	code, body, _ = h.do(http.MethodGet, path, "", "203.0.113.91:4000", nil)
-	if code != http.StatusOK || !strings.Contains(body, "hosted-owner") || !strings.Contains(body, `value="link" checked`) {
+	if code != http.StatusOK || strings.Contains(body, "hosted-owner") || strings.Contains(body, "data-page-edit") || strings.Contains(body, `value="link"`) {
+		t.Fatal("share link still edits")
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.91:4000", nil)
+	if code != http.StatusOK || !strings.Contains(body, "hosted-owner") || !strings.Contains(body, `value="link" checked`) || !strings.Contains(body, "data-page-edit") || !strings.Contains(body, `id="page-editor" hidden`) {
 		t.Fatal("owner of a link page")
 	}
 
 	h.jar = map[string]*http.Cookie{}
 	h.csrf = ""
 	code, body, hdr = h.do(http.MethodGet, path, "", "203.0.113.94:4000", nil)
-	if code != http.StatusOK || hdr.Get("Set-Cookie") != "" || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") || strings.Contains(body, "Nora Hale") || strings.Contains(body, owner.Email) || strings.Contains(body, `name="csrf"`) {
+	if code != http.StatusOK || hdr.Get("Set-Cookie") != "" || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") || strings.Contains(body, "data-page-edit") || strings.Contains(body, "Nora Hale") || strings.Contains(body, owner.Email) || strings.Contains(body, `name="csrf"`) {
 		t.Fatalf("public %d", code)
 	}
 	if !strings.Contains(body, "Hello from the north desk.") {
@@ -229,8 +275,12 @@ func TestPageShareRenameDelete(t *testing.T) {
 	advance()
 	h.switchUser(other.Email, "correct-horse-1", otherSecret, "203.0.113.95:4000")
 	code, body, _ = h.do(http.MethodGet, path, "", "203.0.113.95:4000", nil)
-	if code != http.StatusOK || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") || !strings.Contains(body, "Hello from the north desk.") {
+	if code != http.StatusOK || strings.Contains(body, "hosted-owner") || strings.Contains(body, "Rename") || strings.Contains(body, "data-page-edit") || !strings.Contains(body, "Hello from the north desk.") {
 		t.Fatalf("other visitor %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.95:4000", nil)
+	if code != http.StatusOK || strings.Contains(body, "hosted-owner") || strings.Contains(body, "data-page-edit") || strings.Contains(body, ">Rename<") || !strings.Contains(body, "Hello from the north desk.") {
+		t.Fatalf("other visitor app %d", code)
 	}
 	held := currentPage(t, h, owner.ID, made.ID)
 	for _, spec := range []struct {
@@ -241,11 +291,13 @@ func TestPageShareRenameDelete(t *testing.T) {
 		{"/share", map[string][]string{"visibility": {"private"}}},
 		{"/delete", map[string][]string{"confirm": {"yes"}}},
 	} {
-		code, body, _ = postForm(h, path+spec.suffix, "203.0.113.95:4000", spec.vals)
-		if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
-			t.Fatalf("other %s %d", spec.suffix, code)
+		for _, target := range []string{path + spec.suffix, appPath + spec.suffix} {
+			code, body, _ = postForm(h, target, "203.0.113.95:4000", spec.vals)
+			if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
+				t.Fatalf("other %s %d", target, code)
+			}
+			held.same(t, h, owner.ID, made.ID)
 		}
-		held.same(t, h, owner.ID, made.ID)
 	}
 
 	advance()
@@ -257,13 +309,22 @@ func TestPageShareRenameDelete(t *testing.T) {
 	advance()
 	h.switchUser(member.Email, "correct-horse-1", member.secret, "203.0.113.92:4000")
 	code, body, _ = h.do(http.MethodGet, path, "", "203.0.113.92:4000", nil)
-	if code != http.StatusOK || strings.Contains(body, "Rename") {
+	if code != http.StatusOK || strings.Contains(body, "Rename") || strings.Contains(body, "data-page-edit") {
 		t.Fatalf("workspace member %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.92:4000", nil)
+	if code != http.StatusOK || strings.Contains(body, "data-page-edit") || strings.Contains(body, "hosted-owner") || !strings.Contains(body, "Hello from the north desk.") {
+		t.Fatalf("workspace member app %d", code)
 	}
 	held = currentPage(t, h, owner.ID, made.ID)
 	code, body, _ = postForm(h, path+"/share", "203.0.113.92:4000", map[string][]string{"visibility": {"link"}})
 	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
 		t.Fatalf("member share %d", code)
+	}
+	held.same(t, h, owner.ID, made.ID)
+	code, body, _ = postForm(h, appPath+"/share", "203.0.113.92:4000", map[string][]string{"visibility": {"link"}})
+	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
+		t.Fatalf("member app share %d", code)
 	}
 	held.same(t, h, owner.ID, made.ID)
 	code, _, _ = postForm(h, path+"/rename", "203.0.113.92:4000", map[string][]string{"title": {"Stolen"}})
@@ -281,6 +342,10 @@ func TestPageShareRenameDelete(t *testing.T) {
 	code, _, _ = h.do(http.MethodGet, path, "", "203.0.113.95:4000", nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("other workspace %d", code)
+	}
+	code, body, _ = h.do(http.MethodGet, appPath, "", "203.0.113.95:4000", nil)
+	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") || strings.Contains(body, "Desk notes") || strings.Contains(body, "data-page-edit") {
+		t.Fatalf("other workspace app %d", code)
 	}
 	code, _, _ = postForm(h, path+"/share", "203.0.113.95:4000", map[string][]string{"visibility": {"link"}})
 	if code != http.StatusNotFound {

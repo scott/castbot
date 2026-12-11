@@ -41,6 +41,20 @@
   document.addEventListener("click", function (ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
+    var edit = t.closest("[data-page-edit]");
+    if (edit) {
+      var editor = document.getElementById("page-editor");
+      if (!editor) return;
+      var open = editor.hasAttribute("hidden");
+      if (open) editor.removeAttribute("hidden");
+      else editor.setAttribute("hidden", "");
+      edit.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        var title = editor.querySelector("input[name=title]");
+        if (title) title.focus();
+      }
+      return;
+    }
     var btn = t.closest("[data-copy]");
     if (!btn) return;
     var text = btn.getAttribute("data-copy") || "";
