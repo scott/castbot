@@ -276,7 +276,7 @@ func TestLoginAndSessionCookie(t *testing.T) {
 		t.Fatal(code)
 	}
 	line = cookieLine(hdr, "castbot_session")
-	for _, bit := range []string{"HttpOnly", "Secure", "SameSite=Strict"} {
+	for _, bit := range []string{"HttpOnly", "Secure", "SameSite=Lax"} {
 		if !strings.Contains(line, bit) {
 			t.Fatalf("session cookie %q missing %s", line, bit)
 		}

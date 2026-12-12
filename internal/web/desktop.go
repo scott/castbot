@@ -19,6 +19,10 @@ const (
 )
 
 func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "same-site" {
+		writeText(w, http.StatusForbidden, "Forbidden\n")
+		return
+	}
 	user, _, ok := s.requireUser(w, r)
 	if !ok {
 		return
