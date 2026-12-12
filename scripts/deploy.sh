@@ -835,7 +835,7 @@ upload_binary() {
     remote_bash "rm -r -- $(q "$tmp")" || true
     die "upload failed"
   fi
-  if ! remote_root "mkdir -p -- $(q "$dir") && install -o castbot -g castbot -m 0755 -- $(q "$tmp/castbot") $(q "$dest")"; then
+  if ! remote_root "mkdir -p -- $(q "$dir") && install -o root -g root -m 0755 -- $(q "$tmp/castbot") $(q "$dest")"; then
     remote_bash "rm -r -- $(q "$tmp")" || true
     die "could not install the binary"
   fi

@@ -693,7 +693,7 @@ happy() {
   grep -q 'flock -n' "$dir/state/ssh.log"
   grep -q '/run/lock/castbot-deploy.lock' "$dir/state/ssh.log"
   grep -q 'exec cat >/dev/null' "$dir/state/ssh.log"
-  grep -q 'install -o castbot -g castbot -m 0755' "$dir/state/ssh.log"
+  grep -q 'install -o root -g root -m 0755' "$dir/state/ssh.log"
   grep -q 'systemctl is-active caddy' "$dir/state/ssh.log"
   grep -q 'systemctl is-active fail2ban' "$dir/state/ssh.log"
   grep -q 'journalctl -u castbot _PID=' "$dir/state/ssh.log"
