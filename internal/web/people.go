@@ -126,13 +126,16 @@ func (s *Server) personRemove(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, personPath(r.PathValue("id"))+"?remove=1", http.StatusSeeOther)
 		return
 	}
-	err := s.store.RemoveMember(r.Context(), user.ID, r.PathValue("id"))
+	movedBots, err := s.store.RemoveMemberReturningBots(r.Context(), user.ID, r.PathValue("id"))
 	if errors.Is(err, store.ErrConflict) {
 		s.renderPerson(w, r, user, sess, http.StatusConflict, "Make this person a member before removing them.")
 		return
 	}
 	if s.missing(w, err) {
 		return
+	}
+	for _, agentID := range movedBots {
+		s.pushCLITokens(r.Context(), user.ID, agentID)
 	}
 	if wantsFragment(r) {
 		p, perr := s.settingsView(r, user, sess)
