@@ -343,3 +343,67 @@ func inviteMember(t *testing.T, s *Store, owner User, email, name string) User {
 	}
 	return member
 }
+
+func TestPageShareableAgentsScopedByAuthorization(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "ps-owner@example.com", "Alex Owner")
+	coOwner := inviteMember(t, s, owner, "ps-coowner@example.com", "Blair CoOwner")
+	if err := s.SetMemberRole(ctx, owner.ID, coOwner.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	member := inviteMember(t, s, owner, "ps-member@example.com", "Pip Member")
+	peer := inviteMember(t, s, owner, "ps-peer@example.com", "Sam Peer")
+
+	ownerBot := makeReadyAgent(t, s, owner, "OwnerPrivateBot")
+	coOwnerBot := makeReadyAgent(t, s, coOwner, "CoOwnerPrivateBot")
+	memberBot := makeReadyAgent(t, s, member, "MemberOwnBot")
+	peerBot := makeReadyAgent(t, s, peer, "PeerPrivateBot")
+
+	memberPage, err := s.CreatePage(ctx, member.ID, memberBot.ID, "Member Notes", pageBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Regular member sees only their own agent until another is shared with them.
+	list, err := s.PageShareableAgents(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != memberBot.ID {
+		t.Fatalf("member saw unauthorized agents: %+v", list)
+	}
+	// Member cannot target owner's or peer's private agents in SharePage.
+	if _, err := s.SharePage(ctx, member.ID, "", memberPage.ID, PageInvited, nil, []string{ownerBot.ID}); err != ErrNotFound {
+		t.Fatalf("member targeted owner private bot: %v", err)
+	}
+	if _, err := s.SharePage(ctx, member.ID, "", memberPage.ID, PageInvited, nil, []string{peerBot.ID}); err != ErrNotFound {
+		t.Fatalf("member targeted peer private bot: %v", err)
+	}
+
+	// Sharing ownerBot with member makes it visible and targetable.
+	if err := s.ShareAgent(ctx, owner.ID, ownerBot.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SharePage(ctx, member.ID, "", memberPage.ID, PageInvited, nil, []string{ownerBot.ID}); err != nil {
+		t.Fatalf("member failed to target shared bot: %v", err)
+	}
+
+	// Workspace owner sees their own and stewarded member bots, but NOT a co-owner's private bot.
+	ownerList, err := s.PageShareableAgents(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range ownerList {
+		if a.ID == coOwnerBot.ID {
+			t.Fatalf("owner enumerated co-owner private bot %s", a.Name)
+		}
+	}
+	ownerPage, err := s.CreatePage(ctx, owner.ID, ownerBot.ID, "Owner Notes", pageBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SharePage(ctx, owner.ID, "", ownerPage.ID, PageInvited, nil, []string{coOwnerBot.ID}); err != ErrNotFound {
+		t.Fatalf("owner targeted co-owner private bot: %v", err)
+	}
+}

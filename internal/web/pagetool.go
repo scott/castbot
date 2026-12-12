@@ -285,17 +285,9 @@ func (s *Server) matchPageAgents(ctx context.Context, userID string, names []str
 	if len(names) == 0 {
 		return nil, "", true
 	}
-	members, err := s.store.ListMembers(ctx, userID)
+	agents, err := s.store.PageShareableAgents(ctx, userID)
 	if err != nil {
 		return nil, pageShare, false
-	}
-	var agents []store.Agent
-	for _, member := range members {
-		rows, err := s.store.ListAgents(ctx, member.ID)
-		if err != nil {
-			return nil, pageShare, false
-		}
-		agents = append(agents, rows...)
 	}
 	var ids []string
 	for _, name := range names {

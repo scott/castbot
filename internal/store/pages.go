@@ -218,11 +218,16 @@ func (s *Store) SharePage(ctx context.Context, userID, agentID, key, visibility 
 	if err != nil {
 		return Page{}, err
 	}
+	var caller User
 	if visibility == PageInvited {
 		userIDs = dropID(userIDs, current.UserID)
 		agentIDs = dropID(agentIDs, current.AgentID)
 		if len(userIDs)+len(agentIDs) == 0 {
 			return Page{}, ErrInvalid
+		}
+		caller, err = s.GetUser(ctx, current.UserID)
+		if err != nil {
+			return Page{}, err
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -242,13 +247,12 @@ func (s *Store) SharePage(ctx context.Context, userID, agentID, key, visibility 
 			}
 		}
 		for _, id := range agentIDs {
-			var got string
-			err := tx.QueryRowContext(ctx, `SELECT id FROM agents WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`, id, current.WorkspaceID).Scan(&got)
-			if errors.Is(err, sql.ErrNoRows) {
-				return Page{}, ErrNotFound
-			}
+			ok, err := s.agentVisibleForPageShare(ctx, tx, caller, id)
 			if err != nil {
 				return Page{}, err
+			}
+			if !ok {
+				return Page{}, ErrNotFound
 			}
 		}
 	}
@@ -755,4 +759,71 @@ func dropID(ids []string, skip string) []string {
 		}
 	}
 	return out
+}
+
+// PageShareableAgents lists non-deleted agents in the caller's workspace that
+// the caller is authorized to see and grant page access to: their own agents,
+// agents explicitly shared with them, and (when the caller is a workspace
+// owner) agents owned by active non-owner members of the same workspace.
+func (s *Store) PageShareableAgents(ctx context.Context, userID string) ([]Agent, error) {
+	caller, err := s.GetUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if caller.Disabled {
+		return nil, ErrNotFound
+	}
+	isOwner := 0
+	if caller.Role == "owner" {
+		isOwner = 1
+	}
+	rows, err := s.db.QueryContext(ctx, agentSelect+`
+		JOIN users u ON u.id = a.user_id AND u.workspace_id = a.workspace_id
+		WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND u.disabled_at IS NULL
+		  AND (
+			a.user_id = ?
+			OR EXISTS (
+				SELECT 1 FROM agent_shares sh
+				WHERE sh.agent_id = a.id AND sh.member_id = ? AND sh.workspace_id = a.workspace_id
+			)
+			OR (? = 1 AND u.role = 'member')
+		  )
+		ORDER BY a.name COLLATE NOCASE, a.id`,
+		caller.WorkspaceID, caller.ID, caller.ID, isOwner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAgents(rows)
+}
+
+func (s *Store) agentVisibleForPageShare(ctx context.Context, tx *sql.Tx, caller User, agentID string) (bool, error) {
+	if caller.Disabled {
+		return false, nil
+	}
+	isOwner := 0
+	if caller.Role == "owner" {
+		isOwner = 1
+	}
+	var got string
+	err := tx.QueryRowContext(ctx, `
+		SELECT a.id FROM agents a
+		JOIN users u ON u.id = a.user_id AND u.workspace_id = a.workspace_id
+		WHERE a.id = ? AND a.workspace_id = ? AND a.deleted_at IS NULL AND u.disabled_at IS NULL
+		  AND (
+			a.user_id = ?
+			OR EXISTS (
+				SELECT 1 FROM agent_shares sh
+				WHERE sh.agent_id = a.id AND sh.member_id = ? AND sh.workspace_id = a.workspace_id
+			)
+			OR (? = 1 AND u.role = 'member')
+		  )`,
+		agentID, caller.WorkspaceID, caller.ID, caller.ID, isOwner).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return got != "", nil
 }
