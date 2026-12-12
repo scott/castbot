@@ -41,8 +41,8 @@ func (s *Server) attachPageCards(job run.Job) {
 	}
 }
 
-func (s *Server) fillPageCards(ctx context.Context, workspaceID string, views []msgView) {
-	if workspaceID == "" || len(views) == 0 {
+func (s *Server) fillPageCards(ctx context.Context, viewerID, workspaceID string, views []msgView) {
+	if viewerID == "" || workspaceID == "" || len(views) == 0 {
 		return
 	}
 	var ids []string
@@ -51,7 +51,7 @@ func (s *Server) fillPageCards(ctx context.Context, workspaceID string, views []
 			ids = append(ids, view.ID)
 		}
 	}
-	rows, err := s.store.PageCardsForMessages(ctx, workspaceID, ids)
+	rows, err := s.store.PageCardsForMessages(ctx, viewerID, workspaceID, ids)
 	if err != nil {
 		return
 	}

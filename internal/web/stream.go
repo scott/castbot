@@ -527,8 +527,10 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 		agent = presentAgent(row, false, userLocation(viewer.Timezone))
 	}
 	views := presentMessages([]store.Message{msg}, agent, s.store.Now(), userLocation(viewer.Timezone))
-	s.linkMentionedFiles(ctx, account.ID, runRow.AgentID, views)
-	s.fillPageCards(ctx, account.WorkspaceID, views)
+	if !shared {
+		s.linkMentionedFiles(ctx, account.ID, runRow.AgentID, views)
+		s.fillPageCards(ctx, viewer.ID, account.WorkspaceID, views)
+	}
 	if len(views) == 0 {
 		return fw.write("done", "")
 	}
