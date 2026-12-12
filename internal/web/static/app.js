@@ -234,6 +234,11 @@
         if (pre) copyText(pre.innerText, codeBtn);
         return;
       }
+      var linkBtn = t.closest("[data-copy-link]");
+      if (linkBtn) {
+        copyText(linkBtn.getAttribute("data-copy-link"), linkBtn);
+        return;
+      }
       var msgBtn = t.closest("[aria-label='Copy message as markdown']");
       if (msgBtn && msgBtn.getAttribute("data-md")) {
         copyText(decodeMd(msgBtn.getAttribute("data-md")), msgBtn);

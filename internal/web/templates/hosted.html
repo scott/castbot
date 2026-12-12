@@ -13,7 +13,7 @@
 {{if .Missing}}
 <h1>This page is not available.</h1>
 {{else}}
-<h1>{{.Title}}</h1>
+<h1 class="visually-hidden">{{.Title}}</h1>
 {{if .Notice}}<p class="hosted-note" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}<p class="hosted-note err" role="alert">{{.Error}}</p>{{end}}
 {{template "hostedBody" .}}
@@ -44,12 +44,11 @@
 
 {{define "hostedEditor"}}
 {{if .Owner}}
-<section class="hosted-owner" id="page-editor"{{if not .Editing}} hidden{{end}}>
-<form method="post" action="{{.Owner.Base}}/{{.Owner.Token}}/rename">
-<input type="hidden" name="csrf" value="{{.Owner.CSRF}}">
-<label>Title<input name="title" maxlength="80" value="{{.Owner.Title}}" required></label>
-<button class="btn sm" type="submit">Rename</button>
-</form>
+<div class="page-drawer" id="page-editor"{{if not .Editing}} hidden{{end}}>
+<div class="scrim" data-page-edit-close aria-hidden="true"></div>
+<aside class="drawer hosted-owner" role="dialog" aria-modal="true" aria-labelledby="page-editor-title">
+<div class="drawer-h"><h2 id="page-editor-title">Edit page</h2><button class="ibtn" type="button" data-page-edit-close aria-label="Close">{{template "xsvg" .}}</button></div>
+<div class="drawer-b">
 <form method="post" action="{{.Owner.Base}}/{{.Owner.Token}}/share">
 <input type="hidden" name="csrf" value="{{.Owner.CSRF}}">
 <fieldset class="hosted-share">
@@ -80,6 +79,8 @@
 <button class="btn sm" type="submit">Delete page</button>
 </form>
 </details>
-</section>
+</div>
+</aside>
+</div>
 {{end}}
 {{end}}

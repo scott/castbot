@@ -1,14 +1,13 @@
 {{define "pageView"}}
 <div class="page-h page-view-h">
 <a class="ibtn ph-only" href="/pages" aria-label="Back">{{template "backsvg" .}}</a>
-<div class="grow"><h1>{{if .Doc.Missing}}This page is not available.{{else}}{{.Doc.Title}}{{end}}</h1><p class="sub dt-only"><a class="link" href="/pages">Pages</a></p></div>
+<div class="grow">{{if .Doc.Missing}}<h1>This page is not available.</h1>{{else}}<h1 class="visually-hidden">{{.Doc.Title}}</h1>{{end}}<p class="sub dt-only"><a class="link" href="/pages">Pages</a></p></div>
 {{if .Doc.Owner}}<button class="btn sm" type="button" data-page-edit aria-controls="page-editor" aria-expanded="{{if .Doc.Editing}}true{{else}}false{{end}}">Edit</button>{{end}}
 </div>
 {{if not .Doc.Missing}}
 <div class="page-b"><div class="page-view">
 {{if .Doc.Notice}}<p class="hosted-note" role="status">{{.Doc.Notice}}</p>{{end}}
 {{if .Doc.Error}}<p class="hosted-note err" role="alert">{{.Doc.Error}}</p>{{end}}
-{{template "hostedEditor" .Doc}}
 {{template "hostedBody" .Doc}}
 </div></div>
 {{end}}
@@ -21,8 +20,10 @@
 {{if and (not .OwnedPages) (not .SharedPages)}}
 <div class="pempty"><b>No pages yet.</b><span>A page appears when an agent makes one.</span></div>
 {{else}}
-{{if .OwnedPages}}<section class="plist"><div class="psec-h"><h4>Yours</h4></div>{{range .OwnedPages}}<a class="page-row" href="/pages/{{.Token}}"><span class="grow"><span class="t1">{{.Title}}</span><span class="t2">{{.Sub}}</span></span><span class="open">Open</span></a>{{end}}</section>{{end}}
-{{if .SharedPages}}<section class="plist"><div class="psec-h"><h4>Shared with you</h4></div>{{range .SharedPages}}<a class="page-row" href="/pages/{{.Token}}"><span class="grow"><span class="t1">{{.Title}}</span><span class="t2">{{.Sub}}</span></span><span class="open">Open</span></a>{{end}}</section>{{end}}
+{{if .OwnedPages}}<section class="plist"><div class="psec-h"><h4>Yours</h4></div>{{range .OwnedPages}}{{template "pageLibRow" .}}{{end}}</section>{{end}}
+{{if .SharedPages}}<section class="plist"><div class="psec-h"><h4>Shared with you</h4></div>{{range .SharedPages}}{{template "pageLibRow" .}}{{end}}</section>{{end}}
 {{end}}
 </div>
 {{end}}
+
+{{define "pageLibRow"}}<div class="page-row"><a class="grow" href="/pages/{{.Token}}"><span class="t1">{{.Title}}</span><span class="t2">{{.Sub}}</span></a><a class="open" href="/pages/{{.Token}}" tabindex="-1" aria-hidden="true">Open</a><button class="btn sm" type="button" data-copy-link="{{.Link}}" title="{{.Link}}" aria-label="Copy link to {{.Title}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span>Share</span></button></div>{{end}}

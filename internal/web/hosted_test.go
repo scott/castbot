@@ -95,14 +95,6 @@ func TestHostedPageAccess(t *testing.T) {
 	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") || strings.Contains(body, "Week view") || strings.Contains(body, "data-page-edit") {
 		t.Fatalf("other user app %d", code)
 	}
-	code, _, _ = postForm(h, "/pages/"+made.Token+"/rename", "203.0.113.23:4000", map[string][]string{"title": {"Stolen"}})
-	if code != http.StatusNotFound {
-		t.Fatalf("other user rename %d", code)
-	}
-	if row, err := h.st.PageForUser(ctx, owner.ID, made.ID); err != nil || row.Title != "Trials" {
-		t.Fatal("other user renamed the page")
-	}
-
 	if _, err := h.st.SharePage(ctx, owner.ID, "", made.ID, store.PageWorkspace, nil, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -366,11 +366,9 @@ func (s *Server) keepaliveEvery() time.Duration {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /p/{token}", s.hostedPage)
-	mux.HandleFunc("POST /p/{token}/rename", s.hostedRename)
 	mux.HandleFunc("POST /p/{token}/share", s.hostedShare)
 	mux.HandleFunc("POST /p/{token}/delete", s.hostedDelete)
 	mux.HandleFunc("GET /pages/{token}", s.appPage)
-	mux.HandleFunc("POST /pages/{token}/rename", s.appPageRename)
 	mux.HandleFunc("POST /pages/{token}/share", s.appPageShare)
 	mux.HandleFunc("POST /pages/{token}/delete", s.appPageDelete)
 	mux.HandleFunc("GET /pages", s.pageLibrary)

@@ -1381,6 +1381,10 @@ a.vmchip { display: inline-flex; align-items: center; text-decoration: none; col
 .page-card .t1, .page-row .t1 { font-weight: 650; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-card .t2, .page-row .t2 { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-card .open, .page-row .open { flex: none; font-weight: 650; font-size: 13px; color: var(--acc); }
+.plist .page-row { padding: 0 6px 0 0; }
+.plist .page-row > a.grow { padding: 8px 10px; text-decoration: none; color: inherit; }
+.plist .page-row > a.open { padding: 8px 4px; text-decoration: none; }
+.plist .page-row > .btn { flex: none; }
 .plist { display: grid; gap: 2px; margin: 0 0 18px; min-width: 0; }
 .plist .psec-h h4 { font: 700 11.5px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); }
 .tbadge { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 18px; height: 18px; border-radius: 9px; padding: 0 5px; font: 750 11px var(--ui); background: var(--acc); color: var(--acc-ink); display: inline-flex; align-items: center; justify-content: center; }
@@ -1636,11 +1640,15 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 .page-view-h .grow { min-width: 0; }
 .page-view-h h1 { overflow-wrap: anywhere; }
 .page-view { width: 100%; max-width: 760px; min-width: 0; display: grid; gap: 20px; }
-.page-view .hosted-owner { margin-bottom: 0; }
 .hosted-page { width: 100%; max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; min-width: 0; }
 .hosted-page h1 { font-size: 32px; line-height: 1.15; margin-bottom: 20px; }
-.hosted-owner { display: grid; gap: 16px; min-width: 0; margin: 0 0 28px; }
-.hosted-owner[hidden] { display: none !important; }
+.page-drawer[hidden] { display: none !important; }
+.page-drawer .drawer { max-width: 100%; }
+.page-drawer .drawer-b { min-height: 0; }
+@media (max-width: 760px) {
+  .page-drawer .drawer { position: fixed; inset: 0; width: auto; min-height: 0; }
+  .page-drawer .drawer-b { overflow: auto; }
+}
 .hosted-owner form { display: grid; gap: 10px; min-width: 0; }
 .hosted-owner > form > label, .hosted-link label { display: grid; gap: 4px; min-width: 0; color: var(--tx2); font-size: 13px; }
 .hosted-owner input:not([type=radio]):not([type=checkbox]):not([type=hidden]) { width: 100%; min-width: 0; height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--surf); color: var(--tx); padding: 0 12px; font: inherit; }

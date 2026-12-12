@@ -151,6 +151,9 @@ func TestAgentPagePreview(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, oldest) || !strings.Contains(body, newest) || strings.Count(body, `class="page-row"`) != 6 {
 		t.Fatalf("library %d rows %d", code, strings.Count(body, `class="page-row"`))
 	}
+	if strings.Count(body, `data-copy-link="http://`) != 6 || !strings.Contains(body, "/p/") {
+		t.Fatalf("library share buttons missing")
+	}
 }
 
 func pageCardShown(body, title, token string) bool {

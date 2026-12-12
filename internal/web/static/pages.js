@@ -38,21 +38,39 @@
     apply();
   });
 
+  function setEditor(open) {
+    var editor = document.getElementById("page-editor");
+    if (!editor) return;
+    var edit = document.querySelector("[data-page-edit]");
+    if (open) editor.removeAttribute("hidden");
+    else editor.setAttribute("hidden", "");
+    if (edit) edit.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      var first = editor.querySelector("input[name=visibility]:checked") || editor.querySelector("[data-page-edit-close]");
+      if (first) first.focus();
+    } else if (edit) {
+      edit.focus();
+    }
+  }
+
+  function editorOpen() {
+    var editor = document.getElementById("page-editor");
+    return !!editor && !editor.hasAttribute("hidden");
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && editorOpen()) setEditor(false);
+  });
+
   document.addEventListener("click", function (ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
-    var edit = t.closest("[data-page-edit]");
-    if (edit) {
-      var editor = document.getElementById("page-editor");
-      if (!editor) return;
-      var open = editor.hasAttribute("hidden");
-      if (open) editor.removeAttribute("hidden");
-      else editor.setAttribute("hidden", "");
-      edit.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open) {
-        var title = editor.querySelector("input[name=title]");
-        if (title) title.focus();
-      }
+    if (t.closest("[data-page-edit]")) {
+      setEditor(!editorOpen());
+      return;
+    }
+    if (t.closest("[data-page-edit-close]")) {
+      setEditor(false);
       return;
     }
     var btn = t.closest("[data-copy]");

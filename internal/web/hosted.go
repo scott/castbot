@@ -27,9 +27,9 @@ type hostedView struct {
 
 // hostedOwner is the signed-in owner's controls. The share link does not get this block.
 type hostedOwner struct {
-	Token, CSRF, Title, Link, Visibility, Workspace, Base string
-	People                                                []hostedPick
-	Agents                                                []hostedPick
+	Token, CSRF, Link, Visibility, Workspace, Base string
+	People                                         []hostedPick
+	Agents                                         []hostedPick
 }
 
 type hostedPick struct {
@@ -72,7 +72,7 @@ func (s *Server) hostedPage(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	st := from(r)
 	// A link page is readable without an account. This response is the share
-	// link, so it never includes rename, share, or delete.
+	// link, so it never includes share or delete.
 	if row, err := s.store.PageByLink(r.Context(), token); err == nil {
 		s.writeHosted(w, r, row, st.User, http.StatusOK, hostedNotice(r), "")
 		return
@@ -121,35 +121,6 @@ func (s *Server) appPage(w http.ResponseWriter, r *http.Request) {
 	}
 	open := r.URL.Query().Get("edit") == "1" && user.ID == row.UserID
 	s.writeAppPage(w, r, user, row, http.StatusOK, hostedNotice(r), "", open)
-}
-
-func (s *Server) hostedRename(w http.ResponseWriter, r *http.Request) {
-	s.savePageTitle(w, r, false)
-}
-
-func (s *Server) appPageRename(w http.ResponseWriter, r *http.Request) {
-	s.savePageTitle(w, r, true)
-}
-
-func (s *Server) savePageTitle(w http.ResponseWriter, r *http.Request, inApp bool) {
-	user, row, ok := s.ownerPage(w, r)
-	if !ok {
-		return
-	}
-	updated, err := s.store.RenamePage(r.Context(), user.ID, "", row.ID, r.FormValue("title"))
-	if errors.Is(err, store.ErrInvalid) {
-		s.failPageEdit(w, r, user, row, pageTitle, inApp)
-		return
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		s.missingPageEdit(w, r, user, inApp)
-		return
-	}
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
-	s.donePageEdit(w, r, updated.Token, "renamed", inApp)
 }
 
 func (s *Server) hostedShare(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +348,7 @@ func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (
 		workspace = "Workspace"
 	}
 	return hostedOwner{
-		Token: row.Token, CSRF: from(r).CSRF, Title: row.Title,
+		Token: row.Token, CSRF: from(r).CSRF,
 		Link: pageURL(r, row.Token), Visibility: row.Visibility, Workspace: workspace,
 		Base:   "/pages",
 		People: people, Agents: agents,
@@ -406,8 +377,6 @@ func pageURL(r *http.Request, token string) string {
 
 func hostedNotice(r *http.Request) string {
 	switch r.URL.Query().Get("notice") {
-	case "renamed":
-		return "Title saved."
 	case "shared":
 		return "Sharing saved."
 	default:
