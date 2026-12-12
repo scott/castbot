@@ -166,7 +166,25 @@ func LoadFile(path string) (Config, error) {
 			cfg.UpdateMode = mode
 		}
 	}
+	// Propagate documented env-file keys that downstream packages read via
+	// os.Getenv (such as CASTBOT_OAUTH_* and CASTBOT_PROVIDER_KEY_*), keeping
+	// any explicitly set process environment value as higher priority.
+	for k, v := range vals {
+		if v == "" || !isPassthroughEnvKey(k) {
+			continue
+		}
+		if _, exists := os.LookupEnv(k); !exists {
+			_ = os.Setenv(k, v)
+		}
+	}
 	return cfg, nil
+}
+
+func isPassthroughEnvKey(k string) bool {
+	if strings.HasPrefix(k, "CASTBOT_OAUTH_") || strings.HasPrefix(k, "CASTBOT_PROVIDER_KEY_") {
+		return true
+	}
+	return k == "OLLAMA_BASE_URL"
 }
 
 // RejectDevEcho reports when the echo flag is set on a public https URL.
