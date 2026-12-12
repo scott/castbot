@@ -730,6 +730,9 @@ func (s *Server) writeLiveCards(ctx context.Context, w http.ResponseWriter, user
 }
 
 func writeSSE(w io.Writer, id, event, data string) error {
+	if strings.ContainsAny(id, "\r\n") || strings.ContainsAny(event, "\r\n") {
+		return errors.New("invalid sse header")
+	}
 	var b strings.Builder
 	if id != "" && id != "0" {
 		b.WriteString("id: ")
@@ -744,7 +747,9 @@ func writeSSE(w io.Writer, id, event, data string) error {
 	if data == "" {
 		b.WriteString("data: \n")
 	} else {
-		for _, line := range strings.Split(data, "\n") {
+		norm := strings.ReplaceAll(data, "\r\n", "\n")
+		norm = strings.ReplaceAll(norm, "\r", "\n")
+		for _, line := range strings.Split(norm, "\n") {
 			b.WriteString("data: ")
 			b.WriteString(line)
 			b.WriteByte('\n')
