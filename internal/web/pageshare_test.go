@@ -412,3 +412,62 @@ func grantSet(t *testing.T, h *harness, userID, pageID string) map[string]bool {
 	}
 	return out
 }
+
+func TestMemberPageSharePickerDoesNotLeakPrivateAgents(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ip := "203.0.113.94:4000"
+	const password = "correct-horse-1"
+
+	owner, _ := h.account("picker-owner@example.com", "Alex Owner", password)
+	member := acceptHostedInvite(t, h, owner, "picker-member@example.com", "Pip Member")
+	peer := acceptHostedInvite(t, h, owner, "picker-peer@example.com", "Sam Peer")
+
+	ownerBot := hostedAgent(t, h.st, owner, "SecretOwnerBot")
+	peerBot := hostedAgent(t, h.st, peer.User, "SecretPeerBot")
+	memberBot := hostedAgent(t, h.st, member.User, "PipOwnBot")
+
+	made := settleOwnedPage(t, h, member.User.ID, memberBot, "Pip Page", samplePageText("Hello"))
+
+	h.login(member.User.Email, password, member.secret, ip, false)
+	code, body, _ := h.do(http.MethodGet, "/pages/"+made.Token, "", ip, nil)
+	if code != http.StatusOK {
+		t.Fatalf("member page %d", code)
+	}
+	if !strings.Contains(body, "PipOwnBot") {
+		t.Fatal("member own bot missing from picker")
+	}
+	for _, leaked := range []string{"SecretOwnerBot", ownerBot.ID, "SecretPeerBot", peerBot.ID} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("page share picker leaked private agent %q", leaked)
+		}
+	}
+
+	// Submitting another user's private agent ID directly to /share must fail.
+	code, _, _ = postForm(h, "/pages/"+made.Token+"/share", ip, map[string][]string{
+		"visibility": {store.PageInvited},
+		"agent":      {ownerBot.ID},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when targeting private owner bot, got %d", code)
+	}
+	if len(grantSet(t, h, member.User.ID, made.ID)) != 0 {
+		t.Fatal("unauthorized agent grant was created")
+	}
+
+	// Once ownerBot is shared with member, it appears in the picker and can be granted.
+	if err := h.st.ShareAgent(ctx, owner.ID, ownerBot.ID, member.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ = h.do(http.MethodGet, "/pages/"+made.Token, "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, "SecretOwnerBot") {
+		t.Fatalf("shared bot missing after ShareAgent: %d", code)
+	}
+	code, _, hdr := postForm(h, "/pages/"+made.Token+"/share", ip, map[string][]string{
+		"visibility": {store.PageInvited},
+		"agent":      {ownerBot.ID},
+	})
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/pages/"+made.Token+"?notice=shared" {
+		t.Fatalf("expected redirect after sharing with shared bot, got %d %s", code, hdr.Get("Location"))
+	}
+}
