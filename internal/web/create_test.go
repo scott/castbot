@@ -750,11 +750,16 @@ func assertRunsWith(t *testing.T, h *harness, userID, agentID, ip, envName, want
 	if code != http.StatusOK {
 		t.Fatalf("secrets pull %d", code)
 	}
-	if !strings.Contains(body, envName) || !strings.Contains(body, want) {
-		t.Fatal("pull did not include the key the agent runs with")
+	if strings.Contains(body, want) || (other != "" && strings.Contains(body, other)) {
+		t.Fatal("pull exposed a raw model key to a proxy-enabled VM")
 	}
-	if other != "" && strings.Contains(body, other) {
-		t.Fatal("pull included the other key")
+	agentRow, err := h.st.GetAgent(context.Background(), userID, agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotName, gotVal, missing := h.srv.effectiveModelSecret(context.Background(), userID, agentRow.Model)
+	if missing != "" || gotName != envName || gotVal != want {
+		t.Fatalf("effective model secret = (%q, %q, %q), want (%q, %q, \"\")", gotName, gotVal, missing, envName, want)
 	}
 	bundle, err := h.st.LatestBundle(context.Background(), userID, agentID)
 	if err != nil {

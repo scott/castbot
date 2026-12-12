@@ -677,8 +677,8 @@ func (s *Store) SwitchReplacement(ctx context.Context, userID, id, token, health
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(
   id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure,
-  agent_token, agent_token_hash, created_at, last_wake_at, created_running_at, observe_boot, state_gen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, 1)`,
+  agent_token, agent_token_hash, created_at, last_wake_at, created_running_at, observe_boot, state_gen, model_proxy)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, 1, 1)`,
 		row.NewVMID, row.WorkspaceID, userID, row.AgentID, row.NewMicro, row.NewName, row.NewEndpoint, row.NewImage, vmState,
 		token, hash, stamp, stamp, stamp); err != nil {
 		return err
