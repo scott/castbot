@@ -19,19 +19,33 @@ import (
 
 const maxSettledRuns = 4096
 
+type settleLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 func (s *Server) lockSettle(runID string) func() {
 	s.settleMu.Lock()
 	if s.settleAt == nil {
-		s.settleAt = map[string]*sync.Mutex{}
+		s.settleAt = map[string]*settleLock{}
 	}
-	mu := s.settleAt[runID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.settleAt[runID] = mu
+	entry := s.settleAt[runID]
+	if entry == nil {
+		entry = &settleLock{}
+		s.settleAt[runID] = entry
 	}
+	entry.refs++
 	s.settleMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.settleMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && s.settleAt[runID] == entry {
+			delete(s.settleAt, runID)
+		}
+		s.settleMu.Unlock()
+	}
 }
 
 func (s *Server) claimSettle(runID string) bool {
@@ -45,7 +59,6 @@ func (s *Server) claimSettle(runID string) bool {
 	}
 	if len(s.settledRuns) >= maxSettledRuns {
 		clear(s.settledRuns)
-		clear(s.settleAt)
 	}
 	s.settledRuns[runID] = struct{}{}
 	return true

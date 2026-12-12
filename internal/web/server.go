@@ -113,7 +113,7 @@ type Server struct {
 	createMu    sync.Mutex
 	createAt    map[string]*sync.Mutex
 	settleMu    sync.Mutex
-	settleAt    map[string]*sync.Mutex
+	settleAt    map[string]*settleLock
 	settledRuns map[string]struct{}
 	busyMu      sync.Mutex
 	busy        map[string]struct{}

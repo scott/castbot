@@ -664,8 +664,10 @@ func (r *Runner) finish(job Job, text string, offset int) error {
 	if _, _, err := r.store.FinishRun(ctx, job.UserID, job.RunID, text, offset); err != nil {
 		return err
 	}
-	r.Hub.Notify(job.RunID)
+	// Run post-run settlement hooks before notifying SSE subscribers so
+	// clients never race with fence execution or delivery link updates.
 	r.notifyAfter(job, "done")
+	r.Hub.Notify(job.RunID)
 	return nil
 }
 
