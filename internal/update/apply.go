@@ -50,6 +50,7 @@ type ApplyConfig struct {
 	HealthURL string
 	HealthFor time.Duration
 	Unit      string
+	LockFile  string
 	Checker   Checker
 	Now       func() time.Time
 	Inflight  func(context.Context) (int, error)
@@ -70,6 +71,11 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	if cfg.Version == "" || cfg.Version == "dev" {
 		return failApply("", "refused")
 	}
+	unlock, err := acquireApplyLock(cfg.LockFile)
+	if err != nil {
+		return failApply("", "refused")
+	}
+	defer unlock()
 	envBody, image, err := readEnvImage(cfg.EnvFile)
 	if err != nil {
 		return failApply("", "refused")
@@ -221,6 +227,13 @@ func (cfg ApplyConfig) defaults() ApplyConfig {
 	}
 	if cfg.Unit == "" {
 		cfg.Unit = "castbot"
+	}
+	if cfg.LockFile == "" {
+		if cfg.Root == "/opt/castbot" {
+			cfg.LockFile = "/run/lock/castbot-deploy.lock"
+		} else {
+			cfg.LockFile = filepath.Join(cfg.Root, ".deploy.lock")
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -539,6 +552,27 @@ func lookupOwner(owner, group string) (int, int, error) {
 	return uid, gid, nil
 }
 
+func acquireApplyLock(path string) (func(), error) {
+	if path == "" {
+		return nil, errors.New("lock path missing")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 func installBinary(src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -548,11 +582,11 @@ func installBinary(src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	part := dest + ".part"
-	out, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	out, err := os.CreateTemp(filepath.Dir(dest), ".castbot-part-*")
 	if err != nil {
 		return err
 	}
+	part := out.Name()
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
 		os.Remove(part)
@@ -734,12 +768,18 @@ func switchTo(root, sha, version string) error {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		return err
 	}
-	next := link + ".next"
+	tmp, err := os.CreateTemp(filepath.Dir(link), ".castbot-link-*")
+	if err != nil {
+		return err
+	}
+	next := tmp.Name()
+	tmp.Close()
 	os.Remove(next)
 	if err := os.Symlink(bin, next); err != nil {
 		return err
 	}
 	if err := os.Rename(next, link); err != nil {
+		os.Remove(next)
 		return err
 	}
 	if err := writeNext(filepath.Join(root, "RELEASE"), sha+"\n", 0o644); err != nil {
