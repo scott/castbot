@@ -802,10 +802,10 @@ take_backup() {
   local db dest sum ver check
   db=$(db_path)
   BACKUP_ID=$(TZ=America/Denver date '+%Y-%m-%d_%H%M')
-  dest="$DEPLOY_APP_DIR/backups/$BACKUP_ID"
+  dest="$DEPLOY_APP_DIR/data/backups/$BACKUP_ID"
   remote_root "test -f $(q "$db")" || die "database is missing"
-  remote_root "mkdir -p -- $(q "$DEPLOY_APP_DIR/backups") && mkdir -- $(q "$dest") && chmod 0700 $(q "$dest")" || die "backup directory already exists"
-  remote_root "sqlite3 -readonly $(q "$db") $(q ".backup ${dest}/castbot.db")" || die "sqlite backup failed"
+  remote_root "mkdir -p -- $(q "$DEPLOY_APP_DIR/data/backups") && mkdir -- $(q "$dest") && chmod 0700 $(q "$dest")" || die "backup directory already exists"
+  remote_root "sqlite3 -readonly $(q "$db") $(q ".backup ${dest}/castbot.db") && chmod 0600 $(q "$dest/castbot.db")" || die "sqlite backup failed"
   check=$(remote_root "sqlite3 -readonly $(q "$dest/castbot.db") $(q "PRAGMA integrity_check;")") || die "integrity check failed"
   check=$(trim_spaces "$check")
   [[ "$check" == "ok" ]] || die "integrity check failed"
@@ -815,7 +815,7 @@ take_backup() {
   sum=${sum%% *}
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the backup"
   backup_files "$dest"
-  remote_root "printf '%s\n' $(q "sha256 ${sum}") $(q "schema_version ${ver}") $(q "integrity ok") $(q "files ${FILES_N}") $(q "files_sha256 ${FILES_SHA}") > $(q "$dest/RECORD")" || die "could not record the backup"
+  remote_root "printf '%s\n' $(q "sha256 ${sum}") $(q "schema_version ${ver}") $(q "integrity ok") $(q "files ${FILES_N}") $(q "files_sha256 ${FILES_SHA}") > $(q "$dest/RECORD") && chmod 0600 $(q "$dest/RECORD")" || die "could not record the backup"
   printf 'backup %s sha256=%s schema_version=%s files=%s\n' "$BACKUP_ID" "$sum" "$ver" "$FILES_N"
 }
 
@@ -1230,7 +1230,7 @@ app ${DEPLOY_APP_DIR}
 public ${DEPLOY_PUBLIC_URL%/}/login
 local ${DEPLOY_LOCAL_HEALTH_URL}
 binary ${BIN_SHA}
-would backup ${DEPLOY_APP_DIR}/backups/${when}
+would backup ${DEPLOY_APP_DIR}/data/backups/${when}
 would copy data/files into that backup when the directory exists
 would install ${DEPLOY_APP_DIR}/releases/${SHA}/castbot
 would link ${DEPLOY_APP_DIR}/bin/castbot
