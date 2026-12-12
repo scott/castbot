@@ -367,3 +367,68 @@ func tarBytes(t *testing.T, parts ...any) []byte {
 	}
 	return buf.Bytes()
 }
+
+func TestArchiveRejectsIntermediateSymlinkChmodAndWrite(t *testing.T) {
+	root := t.TempDir()
+	agent := filepath.Join(root, "agent")
+	outside := filepath.Join(root, "sealed")
+	if err := os.MkdirAll(filepath.Join(outside, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sup := testSup(t, agent)
+
+	// Piece 1 imports a normal local directory with mode 0777 recorded for finalization.
+	piece1 := tarBytes(t,
+		&tar.Header{Name: "local/dir/", Mode: 0o755, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+		&tar.Header{Name: "local/dir/sub/", Mode: 0o777, Typeflag: tar.TypeDir, Format: tar.FormatPAX}, nil,
+	)
+	req1 := httptest.NewRequest(http.MethodPut, "/castlet/archive", bytes.NewReader(piece1))
+	req1.Header.Set("X-Cast-Authorization", "Bearer agent-token")
+	req1.Header.Set(archiveFinalHeader, "0")
+	rec1 := httptest.NewRecorder()
+	sup.ServeHTTP(rec1, req1)
+	if rec1.Code != 200 {
+		t.Fatalf("piece 1 failed: %d %s", rec1.Code, rec1.Body.String())
+	}
+
+	// Simulate an unprivileged process swapping intermediate local/dir with a symlink to outside.
+	localDir := filepath.Join(root, ".local", "dir")
+	if err := os.RemoveAll(localDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, localDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Piece 2 finalizes dir modes; chmodDirUnder must reject the intermediate symlink.
+	piece2 := tarBytes(t,
+		&tar.Header{Name: "local/other.txt", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("ok"),
+	)
+	req2 := httptest.NewRequest(http.MethodPut, "/castlet/archive", bytes.NewReader(piece2))
+	req2.Header.Set("X-Cast-Authorization", "Bearer agent-token")
+	req2.Header.Set(archiveFinalHeader, "1")
+	rec2 := httptest.NewRecorder()
+	sup.ServeHTTP(rec2, req2)
+	if rec2.Code == 200 {
+		t.Fatal("final piece succeeded despite intermediate symlink swap")
+	}
+	info, err := os.Stat(filepath.Join(outside, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("intermediate symlink chmod escaped: outside/sub mode became %o", info.Mode().Perm())
+	}
+
+	// Direct write or symlink through local/dir/sub must also be rejected.
+	writeAttempt := tarBytes(t,
+		&tar.Header{Name: "local/dir/sub/pwn", Mode: 0o644, Size: 3, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("bad"),
+	)
+	rec3 := authed(t, sup, "PUT", "/castlet/archive", bytes.NewReader(writeAttempt))
+	if rec3.Code == 200 {
+		t.Fatal("write through intermediate symlink accepted")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "sub", "pwn")); !os.IsNotExist(err) {
+		t.Fatal("file written through intermediate symlink")
+	}
+}

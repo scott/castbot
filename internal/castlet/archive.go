@@ -347,9 +347,14 @@ type archivedDir struct {
 	mode os.FileMode
 }
 
-func restoreDirModes(dirs []archivedDir) error {
+func restoreDirModes(root string, dirs []archivedDir) error {
+	root = filepath.Clean(root)
 	for _, dir := range dirs {
-		if err := chmodOpenedDir(dir.path, dir.mode); err != nil {
+		rel, err := filepath.Rel(root, filepath.Clean(dir.path))
+		if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return errors.New("dir mode")
+		}
+		if err := chmodDirUnder(root, rel, dir.mode); err != nil {
 			return err
 		}
 	}
@@ -402,7 +407,7 @@ func (s *Supervisor) finishDirModes(dirs []archivedDir) error {
 		}
 	}
 	deeperFirst(all)
-	if err := restoreDirModes(all); err != nil {
+	if err := restoreDirModes(s.localRoot(), all); err != nil {
 		return err
 	}
 	err = os.Remove(s.dirModePath())
@@ -566,15 +571,14 @@ func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64, 
 			return 0, 0, nil
 		}
 		mode := dirMode(hdr.Mode)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return 0, 0, err
-		}
 		// Keep the directory writable until every child has been created.
 		// A later piece of the same replace can add children, so a partial
 		// import stores the mode and does not apply it yet.
-		if err := os.MkdirAll(full, 0o755); err != nil {
+		fd, err := openDirUnder(root, rel, true, 0o755)
+		if err != nil {
 			return 0, 0, err
 		}
+		_ = syscall.Close(fd)
 		if dirs != nil {
 			*dirs = append(*dirs, archivedDir{path: full, mode: mode})
 		}
@@ -583,14 +587,7 @@ func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64, 
 		if strings.ContainsRune(hdr.Linkname, 0) || hdr.Linkname == "" {
 			return 0, 0, errOutside
 		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return 0, 0, err
-		}
-		if err := ensureParent(root, full); err != nil {
-			return 0, 0, err
-		}
-		_ = os.Remove(full)
-		return 0, 0, os.Symlink(hdr.Linkname, full)
+		return 0, 0, symlinkUnder(root, rel, hdr.Linkname)
 	case tar.TypeReg, tar.TypeRegA:
 		if err := existingLink(full); err != nil {
 			return 0, 0, err
@@ -620,14 +617,8 @@ func (s *Supervisor) extractEntry(tr *tar.Reader, hdr *tar.Header, limit int64, 
 			}
 			return files, memory, nil
 		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return 0, 0, err
-		}
-		if err := ensureParent(root, full); err != nil {
-			return 0, 0, err
-		}
 		mode := fileMode(hdr.Mode)
-		n, err := writeFreshStream(filepath.Dir(full), filepath.Base(full), tr, mode, hdr.Size)
+		n, err := writeFreshStreamUnder(root, rel, tr, mode, hdr.Size)
 		if err != nil || n != hdr.Size {
 			if err == nil {
 				err = io.ErrUnexpectedEOF

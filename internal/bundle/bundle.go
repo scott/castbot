@@ -165,24 +165,27 @@ func Install(dir string, raw []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	rootFD, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(rootFD)
 	for name, body := range files {
-		if err := writeUnder(dir, name, body, 0o640); err != nil {
+		if err := writeUnderFD(rootFD, name, body, 0o640); err != nil {
 			return err
 		}
 	}
 	for _, sub := range []string{"workspace", "memory"} {
-		path := filepath.Join(dir, sub)
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			if err := os.Mkdir(path, 0o770); err != nil {
-				return err
-			}
-		} else if err != nil {
+		if err := unix.Mkdirat(rootFD, sub, 0o770); err != nil && !errors.Is(err, syscall.EEXIST) {
 			return err
-		} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		}
+		subFD, err := unix.Openat(rootFD, sub, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
 			return errors.New("bundle path")
 		}
-		if err := fchmodOwned(path, 0o2770); err != nil {
+		err = fchmodOwnedFD(subFD, 0o2770)
+		_ = unix.Close(subFD)
+		if err != nil {
 			return err
 		}
 	}
@@ -216,48 +219,53 @@ func Files(raw []byte) (map[string][]byte, error) {
 	}
 }
 
-func writeUnder(root, name string, body []byte, mode os.FileMode) error {
+// writeUnderFD traverses every directory segment relative to rootFD using
+// O_DIRECTORY|O_NOFOLLOW so an intermediate symlink cannot redirect writes or
+// chmods outside the bundle directory.
+func writeUnderFD(rootFD int, name string, body []byte, mode os.FileMode) error {
 	name = filepath.Clean(name)
 	if name == "." || name == "" || filepath.IsAbs(name) || strings.HasPrefix(name, "..") {
 		return errors.New("bundle path")
 	}
-	cur := root
 	parts := strings.Split(name, string(os.PathSeparator))
-	for _, part := range parts[:len(parts)-1] {
+	curFD := rootFD
+	closeCur := false
+	defer func() {
+		if closeCur {
+			_ = unix.Close(curFD)
+		}
+	}()
+	for i, part := range parts[:len(parts)-1] {
 		if part == "" || part == "." || part == ".." {
 			return errors.New("bundle path")
 		}
-		next := filepath.Join(cur, part)
-		info, err := os.Lstat(next)
-		mode := bundleDirMode(root, next)
-		if os.IsNotExist(err) {
-			if err := os.Mkdir(next, mode); err != nil {
-				return err
-			}
-			if err := fchmodOwned(next, uint32(mode)); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return errors.New("bundle path")
-		} else if err := fchmodOwned(next, uint32(mode)); err != nil {
+		rel := strings.Join(parts[:i+1], string(os.PathSeparator))
+		dirMode := bundleDirModeRel(rel)
+		if err := unix.Mkdirat(curFD, part, uint32(dirMode)); err != nil && !errors.Is(err, syscall.EEXIST) {
 			return err
 		}
-		cur = next
+		nextFD, err := unix.Openat(curFD, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return errors.New("bundle path")
+		}
+		if err := fchmodOwnedFD(nextFD, uint32(dirMode)); err != nil {
+			_ = unix.Close(nextFD)
+			return err
+		}
+		if closeCur {
+			_ = unix.Close(curFD)
+		}
+		curFD = nextFD
+		closeCur = true
 	}
 	part := parts[len(parts)-1]
 	if part == "" || part == "." || part == ".." {
 		return errors.New("bundle path")
 	}
-	return writeNoFollow(filepath.Join(cur, part), body, mode)
+	return writeNoFollowFD(curFD, part, body, mode)
 }
 
-func bundleDirMode(root, path string) os.FileMode {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return 0o700
-	}
+func bundleDirModeRel(rel string) os.FileMode {
 	if rel == "skills" || strings.HasPrefix(rel, "skills"+string(os.PathSeparator)) {
 		return 0o750
 	}
@@ -266,74 +274,54 @@ func bundleDirMode(root, path string) os.FileMode {
 
 var writeSeq atomic.Uint64
 
-// writeNoFollow writes body to a new inode and renames it onto path.
-// An existing inode is not modified. The final name is not followed.
-func writeNoFollow(path string, body []byte, mode os.FileMode) error {
-	dir, name := filepath.Split(path)
-	if dir == "" {
-		dir = "."
-	}
-	name = strings.TrimSuffix(name, "/")
+// writeNoFollowFD writes body to a new inode in parentFD and renames it onto
+// name. An existing inode is not modified and name is not followed.
+func writeNoFollowFD(parentFD int, name string, body []byte, mode os.FileMode) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return errors.New("path")
 	}
-	parent, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
 	tmp := fmt.Sprintf(".castbot-%d-%d", os.Getpid(), writeSeq.Add(1))
-	fd, err := unix.Openat(int(parent.Fd()), tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
+	fd, err := unix.Openat(parentFD, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
 	if err != nil {
 		return err
 	}
 	f := os.NewFile(uintptr(fd), tmp)
 	if _, werr := f.Write(body); werr != nil {
 		f.Close()
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return werr
 	}
 	if err := syscall.Fchmod(int(f.Fd()), uint32(mode.Perm())); err != nil {
 		f.Close()
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return err
 	}
 	shareCastwork(int(f.Fd()))
 	if err := f.Close(); err != nil {
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return err
 	}
-	if err := unix.Renameat(int(parent.Fd()), tmp, int(parent.Fd()), name); err != nil {
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+	if err := unix.Renameat(parentFD, tmp, parentFD, name); err != nil {
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return err
 	}
 	return nil
 }
 
-// fchmodOwned changes a directory this process owns. A directory owned by
-// someone else, or a path that cannot be opened without following a link,
-// is left as it is. That does not fail the install.
-func fchmodOwned(path string, mode uint32) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-			return nil
-		}
-		return err
-	}
-	defer f.Close()
+// fchmodOwnedFD changes an open directory descriptor this process owns.
+func fchmodOwnedFD(fd int, mode uint32) error {
 	var st syscall.Stat_t
-	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
+	if err := syscall.Fstat(fd, &st); err != nil {
 		return err
 	}
 	if int(st.Uid) != os.Getuid() {
 		return nil
 	}
-	shareCastwork(int(f.Fd()))
+	shareCastwork(fd)
 	if uint32(st.Mode)&0o7777 == mode&0o7777 {
 		return nil
 	}
-	if err := syscall.Fchmod(int(f.Fd()), mode); err != nil && !errors.Is(err, syscall.EPERM) {
+	if err := syscall.Fchmod(fd, mode); err != nil && !errors.Is(err, syscall.EPERM) {
 		return err
 	}
 	return nil

@@ -158,33 +158,105 @@ func linkCount(agentDir, rel string) uint64 {
 
 var streamSeq atomic.Uint64
 
-// chmodOpenedDir sets a directory mode without following a symlink.
-func chmodOpenedDir(path string, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+// openDirUnder opens rel inside root by walking every path segment with
+// O_DIRECTORY|O_NOFOLLOW so an intermediate symlink can never be followed.
+// When create is true, missing segments are created with mode.
+func openDirUnder(root, rel string, create bool, mode uint32) (int, error) {
+	if create {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return -1, err
+		}
+	}
+	curFD, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." || rel == "" {
+		return curFD, nil
+	}
+	if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
+		_ = unix.Close(curFD)
+		return -1, errors.New("path")
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			_ = unix.Close(curFD)
+			return -1, errors.New("path")
+		}
+		if create {
+			if err := unix.Mkdirat(curFD, seg, mode); err != nil && !errors.Is(err, syscall.EEXIST) {
+				_ = unix.Close(curFD)
+				return -1, err
+			}
+		}
+		nextFD, err := unix.Openat(curFD, seg, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		_ = unix.Close(curFD)
+		if err != nil {
+			return -1, err
+		}
+		curFD = nextFD
+	}
+	return curFD, nil
+}
+
+// chmodDirUnder sets a directory mode under root without following any
+// intermediate or final symlink.
+func chmodDirUnder(root, rel string, mode os.FileMode) error {
+	fd, err := openDirUnder(root, rel, false, 0)
 	if err != nil {
 		return err
 	}
-	err = f.Chmod(mode)
-	cerr := f.Close()
+	err = unix.Fchmod(fd, uint32(mode.Perm()))
+	cerr := unix.Close(fd)
 	if err != nil {
 		return err
 	}
 	return cerr
 }
 
-// writeFreshStream writes r to a new inode and renames it onto name in dir.
-// An existing inode is not modified. name is not followed.
-func writeFreshStream(dir, name string, r io.Reader, mode os.FileMode, limit int64) (int64, error) {
+// symlinkUnder creates or replaces a symlink at rel inside root without
+// following any intermediate symlink.
+func symlinkUnder(root, rel, linkname string) error {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
+		return errors.New("path")
+	}
+	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+	base := filepath.Base(filepath.FromSlash(rel))
+	if base == "" || base == "." || base == ".." || strings.Contains(base, "/") {
+		return errors.New("path")
+	}
+	parentFD, err := openDirUnder(root, parentRel, true, 0o755)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	if err := unix.Unlinkat(parentFD, base, 0); err != nil && !errors.Is(err, syscall.ENOENT) {
+		return err
+	}
+	return unix.Symlinkat(linkname, parentFD, base)
+}
+
+// writeFreshStreamUnder writes r to a new inode under root/rel and renames it
+// onto the leaf name without following any intermediate or final symlink.
+func writeFreshStreamUnder(root, rel string, r io.Reader, mode os.FileMode, limit int64) (int64, error) {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
+		return 0, errors.New("path")
+	}
+	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+	name := filepath.Base(filepath.FromSlash(rel))
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return 0, errors.New("path")
 	}
-	parent, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	parentFD, err := openDirUnder(root, parentRel, true, 0o755)
 	if err != nil {
 		return 0, err
 	}
-	defer parent.Close()
+	defer unix.Close(parentFD)
 	tmp := fmt.Sprintf(".castbot-%d-%d", os.Getpid(), streamSeq.Add(1))
-	fd, err := unix.Openat(int(parent.Fd()), tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
+	fd, err := unix.Openat(parentFD, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
 	if err != nil {
 		return 0, err
 	}
@@ -192,20 +264,20 @@ func writeFreshStream(dir, name string, r io.Reader, mode os.FileMode, limit int
 	n, copyErr := io.Copy(f, io.LimitReader(r, limit))
 	if copyErr != nil {
 		f.Close()
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return n, copyErr
 	}
 	if err := syscall.Fchmod(int(f.Fd()), uint32(mode.Perm())); err != nil {
 		f.Close()
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return n, err
 	}
 	if err := f.Close(); err != nil {
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return n, err
 	}
-	if err := unix.Renameat(int(parent.Fd()), tmp, int(parent.Fd()), name); err != nil {
-		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
+	if err := unix.Renameat(parentFD, tmp, parentFD, name); err != nil {
+		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return n, err
 	}
 	return n, nil
