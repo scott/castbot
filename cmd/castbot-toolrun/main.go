@@ -125,7 +125,7 @@ func supervise(args []string) int {
 		return 126
 	}
 	env := tooliso.CommandEnv(os.Environ())
-	if os.Getenv("CASTBOT_TOOLRUN_TEST") == "1" {
+	if tooliso.TestBypass() {
 		env = append(env, "CASTBOT_TOOLRUN_TEST=1")
 	}
 	path := tooliso.Resolve(env, args[0])
