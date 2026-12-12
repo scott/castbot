@@ -53,6 +53,7 @@ type chromeDriver struct {
 	booted        bool
 	closed        bool
 	display       string
+	xauth         string
 	opt           OpenOpt
 	shell         *desk
 	cmd           *exec.Cmd
@@ -69,22 +70,24 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	if _, err := exec.LookPath("Xvfb"); err != nil {
 		return errNotInstalled
 	}
-	display, cmd, err := startXvfb()
+	display, xauth, cmd, err := startXvfb()
 	if err != nil {
 		return errNotInstalled
 	}
 	c.display = display
+	c.xauth = xauth
 	c.xvfb = cmd
 	c.opt = opt
+	_ = os.Setenv("XAUTHORITY", xauth)
 	root := filepath.Dir(opt.Downloads)
 	session := false
-	if wm, home := startDesktopWM(display, root); wm != nil {
+	if wm, home := startDesktopWM(display, xauth, root); wm != nil {
 		c.wm = wm
 		c.home = home
 		session = true
 	} else if bin, err := exec.LookPath("openbox"); err == nil {
 		w := exec.Command(bin)
-		w.Env = append(os.Environ(), "DISPLAY="+display)
+		w.Env = append(os.Environ(), "DISPLAY="+display, "XAUTHORITY="+xauth)
 		w.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := w.Start(); err == nil {
 			c.wm = w
@@ -93,7 +96,7 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sh, err := startDesk(display, root, c.showBrowser, session)
+	sh, err := startDesk(display, xauth, root, c.showBrowser, session)
 	if err != nil {
 		return err
 	}
@@ -156,7 +159,7 @@ func (c *chromeDriver) startChromeLocked(ctx context.Context) error {
 		chromedp.Flag("window-position", "200,36"),
 		chromedp.Flag("window-size", "1000,700"),
 		chromedp.UserDataDir(c.opt.Profile),
-		chromedp.Env("DISPLAY="+c.display),
+		chromedp.Env("DISPLAY="+c.display, "XAUTHORITY="+c.xauth),
 		chromedp.WSURLReadTimeout(45*time.Second),
 		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
 			if cmd.SysProcAttr == nil {
@@ -333,6 +336,10 @@ func (c *chromeDriver) Close() {
 		_ = os.RemoveAll(c.home)
 		c.home = ""
 	}
+	if c.xauth != "" {
+		_ = os.Remove(c.xauth)
+		c.xauth = ""
+	}
 	c.cmd = nil
 	c.wm = nil
 	c.xvfb = nil
@@ -368,10 +375,10 @@ func (c *chromeDriver) run(ctx context.Context, actions ...chromedp.Action) erro
 	return chromedp.Run(runCtx, actions...)
 }
 
-func startXvfb() (string, *exec.Cmd, error) {
+func startXvfb() (string, string, *exec.Cmd, error) {
 	bin, err := exec.LookPath("Xvfb")
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	for n := 0; n < 20; n++ {
 		d := 40 + (os.Getpid()+n)%200
@@ -379,10 +386,15 @@ func startXvfb() (string, *exec.Cmd, error) {
 		if _, err := os.Stat(sock); err == nil {
 			continue
 		}
-		cmd := exec.Command(bin, fmt.Sprintf(":%d", d), "-screen", "0", fmt.Sprintf("%dx%dx24", Width, Height), "-nolisten", "tcp", "-ac")
+		xauth, err := createXAuth(d)
+		if err != nil {
+			return "", "", nil, err
+		}
+		cmd := exec.Command(bin, fmt.Sprintf(":%d", d), "-screen", "0", fmt.Sprintf("%dx%dx24", Width, Height), "-nolisten", "tcp", "-auth", xauth)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
-			return "", nil, err
+			_ = os.Remove(xauth)
+			return "", "", nil, err
 		}
 		ready := false
 		for i := 0; i < 50; i++ {
@@ -393,11 +405,12 @@ func startXvfb() (string, *exec.Cmd, error) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		if ready {
-			return fmt.Sprintf(":%d", d), cmd, nil
+			return fmt.Sprintf(":%d", d), xauth, cmd, nil
 		}
 		killGroup(cmd)
+		_ = os.Remove(xauth)
 	}
-	return "", nil, errors.New("xvfb")
+	return "", "", nil, errors.New("xvfb")
 }
 
 func killGroup(cmd *exec.Cmd) {
