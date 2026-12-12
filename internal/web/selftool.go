@@ -44,6 +44,9 @@ func (s *Server) maybeSelf(job run.Job) {
 	if job.UserID == "" || job.RunID == "" || job.AgentID == "" {
 		return
 	}
+	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
+		return
+	}
 	unlock := s.lockCreate(job.RunID)
 	defer unlock()
 	reply, err := s.store.LatestAgentReply(ctx, job.UserID, job.RunID)

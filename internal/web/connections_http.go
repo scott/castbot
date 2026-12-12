@@ -163,6 +163,7 @@ func (s *Server) connectionSave(w http.ResponseWriter, r *http.Request) {
 			s.renderConnections(w, r, user, connPage{Phone: panel.Title, Back: true, Detail: detail, Error: "That token cannot be saved."}, http.StatusBadRequest)
 			return
 		}
+		s.mcpPool().Evict(user.ID, panel.ID)
 	}
 	if err := s.store.SaveConnectionLevels(r.Context(), user.ID, panel.ID, levels); err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -210,6 +211,7 @@ func (s *Server) connectionDisconnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	s.mcpPool().Evict(user.ID, panel.ID)
 	if err := s.projectConnection(r.Context(), user, panel.ID, false); err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return

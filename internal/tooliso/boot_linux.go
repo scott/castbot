@@ -48,6 +48,11 @@ func PrepareApp(agentDir string) error {
 	if err := ensureDir(int(app.Fd()), base, int(cred.Uid), int(cred.Gid), 0o2770); err != nil {
 		return err
 	}
+	if dcred, err := credential(DesktopUser); err == nil {
+		if err := ensureDir(int(app.Fd()), ".desktop", int(dcred.Uid), int(dcred.Gid), 0o700); err != nil {
+			return err
+		}
+	}
 	NoteLinkSysctl()
 	return nil
 }

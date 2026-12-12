@@ -25,8 +25,8 @@ apt-get install -y --no-install-recommends \
   xfwm4='4.18.0-1' \
   thunar='4.18.4-1' \
   xfce4-terminal='1.0.4-1' \
-  chromium='156.0.8078.129-1~deb12u1' \
-  chromium-common='156.0.8078.129-1~deb12u1' \
+  chromium='156.0.8078.149-1~deb12u1' \
+  chromium-common='156.0.8078.149-1~deb12u1' \
   fonts-liberation='1:1.07.4-11'
 rm -rf /var/lib/apt/lists/*
 

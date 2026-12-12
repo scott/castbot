@@ -14,6 +14,9 @@ import (
 // RuntimeUser is the account that runs the Cast runtime.
 const RuntimeUser = "nobody"
 
+// DesktopUser is the isolated account that runs the desktop session.
+const DesktopUser = "desktop"
+
 func credential(name string) (*syscall.Credential, error) {
 	account, err := user.Lookup(name)
 	if err != nil {
@@ -80,6 +83,40 @@ func ApplyTool(cmd *exec.Cmd) error {
 	cmd.SysProcAttr.Credential = cred
 	cmd.SysProcAttr.Setpgid = true
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+	return nil
+}
+
+// desktopCredential returns the isolated desktop account, falling back to the
+// tool account when the container image does not define a separate desktop user.
+// It never returns the runtime account.
+func desktopCredential() (*syscall.Credential, error) {
+	if cred, err := credential(DesktopUser); err == nil {
+		groups := []uint32{cred.Gid}
+		if g, err := user.LookupGroup("castwork"); err == nil {
+			if gid, err := strconv.Atoi(g.Gid); err == nil && gid >= 0 && uint32(gid) != cred.Gid {
+				groups = append(groups, uint32(gid))
+			}
+		}
+		cred.Groups = groups
+		return cred, nil
+	}
+	return credential(ToolUser)
+}
+
+// ApplyDesktop starts cmd as the isolated desktop account when this process is root.
+func ApplyDesktop(cmd *exec.Cmd) error {
+	if cmd == nil || os.Geteuid() != 0 {
+		return nil
+	}
+	cred, err := desktopCredential()
+	if err != nil {
+		return err
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Credential = cred
+	cmd.SysProcAttr.Setsid = true
 	return nil
 }
 

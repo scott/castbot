@@ -813,6 +813,16 @@ install_owned() {
   fi
 }
 
+# install_root sets root ownership for executables and directories run by the
+# root update helper. A non-root test cannot chown.
+install_root() {
+  if [[ "$(id -u)" -eq 0 ]]; then
+    install -o 0 -g 0 "$@"
+  else
+    install "$@"
+  fi
+}
+
 # release_kind is "latest", "tag", or "source".
 # An empty ref downloads the latest signed release. A vMAJOR.MINOR.PATCH
 # tag downloads that release. Any other ref is cloned and built.
@@ -1011,9 +1021,9 @@ install_binary() {
   if [[ -z "${REL_VERSION:-}" ]]; then
     REL_VERSION=$(release_label_for "$SHA" "")
   fi
-  install -d -m 0755 "$APP_DIR" "$APP_DIR/bin" "$APP_DIR/releases/${SHA}"
+  install_root -d -m 0755 "$APP_DIR" "$APP_DIR/bin" "$APP_DIR/releases/${SHA}"
   install_owned -d -m 0700 "$APP_DIR/data"
-  install_owned -m 0755 "$built" "$APP_DIR/releases/${SHA}/castbot"
+  install_root -m 0755 "$built" "$APP_DIR/releases/${SHA}/castbot"
   ln -sfn "$APP_DIR/releases/${SHA}/castbot" "$APP_DIR/bin/castbot"
   printf '%s\n' "$SHA" > "$APP_DIR/RELEASE"
   printf '%s\n' "$REL_VERSION" > "$APP_DIR/VERSION"
@@ -1044,7 +1054,7 @@ write_update_helper() {
 # Arguments are ignored. The helper installs the latest signed release.
 exec ${APP_DIR}/bin/castbot update apply
 EOF
-  install -m 0755 "$tmp" "$helper"
+  install_root -m 0755 "$tmp" "$helper"
   rm -f "$tmp"
   tmp=$(mktemp)
   cat > "$tmp" <<EOF
@@ -1053,7 +1063,7 @@ Defaults:castbot env_reset
 Defaults:castbot secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
 castbot ALL=(root) NOPASSWD: ${helper}
 EOF
-  install -m 0440 "$tmp" "$sudoers"
+  install_root -m 0440 "$tmp" "$sudoers"
   rm -f "$tmp"
 }
 

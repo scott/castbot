@@ -515,16 +515,9 @@ func (s *Server) writeDone(ctx context.Context, fw *frameWriter, user store.User
 }
 
 func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, viewer store.User, shared bool, runRow store.Run, messageID, csrf string) error {
-	s.maybeCreate(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSecret(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSelf(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeGroup(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeMachine(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeChat(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	s.maybeSettings(run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID})
-	pageJob := run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID}
-	s.maybePage(pageJob)
-	s.attachPageCards(pageJob)
+	job := run.Job{UserID: account.ID, ThreadID: runRow.ThreadID, AgentID: runRow.AgentID, RunID: runRow.ID}
+	s.settleReplyFences(job)
+	s.attachPageCards(job)
 	msg, err := s.store.GetMessage(ctx, account.ID, messageID)
 	if err != nil {
 		return err

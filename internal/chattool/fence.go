@@ -2,8 +2,9 @@ package chattool
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
+
+	"github.com/scott/castbot/internal/fence"
 )
 
 // Fields is one chat action. Thread empty means the only match.
@@ -12,23 +13,17 @@ type Fields struct {
 	Thread string
 }
 
-var fenceRE = regexp.MustCompile("(?s)```castbot-chat\\s*\\n?(.*?)\\n?```")
-
 // Parse returns the reply without one usable fence. ok is false when the
 // text has no usable fence. An invalid fence, or a fence that still has the
 // sample thread, is left in place.
 func Parse(body string) (visible string, fields Fields, ok bool) {
-	matches := fenceRE.FindAllStringSubmatchIndex(body, -1)
-	for _, loc := range matches {
-		if len(loc) < 4 {
-			continue
-		}
-		raw := strings.TrimSpace(body[loc[2]:loc[3]])
+	for _, blk := range fence.Find(body, Fence) {
+		raw := strings.TrimSpace(blk.Body)
 		parsed, good := decodeFence(raw)
 		if !good {
 			continue
 		}
-		visible = strings.TrimSpace(body[:loc[0]] + body[loc[1]:])
+		visible = strings.TrimSpace(body[:blk.Start] + body[blk.End:])
 		return visible, parsed, true
 	}
 	return body, Fields{}, false

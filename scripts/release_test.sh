@@ -66,4 +66,9 @@ if bash -x "$REL" next-version >/dev/null 2>&1; then
   fail "xtrace accepted"
 fi
 
+wf="$ROOT/.github/workflows/release.yml"
+grep -Fq "github.event.workflow_run.event == 'push'" "$wf" || fail "workflow_run push check missing"
+grep -Fq "github.event.workflow_run.head_repository.full_name == github.repository" "$wf" || fail "workflow_run repo check missing"
+grep -Fq "git merge-base --is-ancestor HEAD refs/remotes/origin/main" "$wf" || fail "main ancestry check missing"
+
 printf 'release tests passed\n'

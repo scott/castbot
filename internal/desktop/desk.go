@@ -54,6 +54,7 @@ type desk struct {
 	mu         sync.Mutex
 	X          *xgb.Conn
 	display    string
+	xauth      string
 	root       xproto.Window
 	win        xproto.Window
 	files      xproto.Window
@@ -78,7 +79,10 @@ type desk struct {
 	onBrowser  func()
 }
 
-func startDesk(display, rootDir string, onBrowser func(), session bool) (*desk, error) {
+func startDesk(display, xauth, rootDir string, onBrowser func(), session bool) (*desk, error) {
+	if xauth != "" {
+		_ = os.Setenv("XAUTHORITY", xauth)
+	}
 	waitForWM(display)
 	conn, err := xgb.NewConnDisplay(display)
 	if err != nil {
@@ -97,6 +101,7 @@ func startDesk(display, rootDir string, onBrowser func(), session bool) (*desk, 
 	d := &desk{
 		X:         conn,
 		display:   display,
+		xauth:     xauth,
 		root:      screen.Root,
 		rootDir:   filepath.Clean(rootDir),
 		cwd:       filepath.Clean(rootDir),
@@ -476,7 +481,7 @@ func (d *desk) spawnTerm() {
 	}
 	cmd := exec.Command(bin, "-geometry", "80x24+220+64")
 	cmd.Dir = d.rootDir
-	cmd.Env = append(os.Environ(), "DISPLAY="+d.display)
+	cmd.Env = append(os.Environ(), "DISPLAY="+d.display, "XAUTHORITY="+d.xauth)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return

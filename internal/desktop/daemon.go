@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,8 +20,10 @@ import (
 
 // Daemon serves the tool call and the owner's live socket on loopback.
 type Daemon struct {
-	session *Session
-	hub     liveHub
+	session     *Session
+	token       string
+	launchToken string
+	hub         liveHub
 }
 
 type liveHub struct {
@@ -41,13 +45,26 @@ func (h *liveHub) claim(parent context.Context) context.Context {
 
 // Serve listens until ctx is cancelled. It does not log frames or tool text.
 func Serve(ctx context.Context, ln net.Listener, s *Session) error {
-	d := &Daemon{session: s}
+	return ServeWithToken(ctx, ln, s, "")
+}
+
+// ServeWithToken listens until ctx is cancelled and enforces mutual HMAC
+// authentication with token on every endpoint when token is non-empty.
+func ServeWithToken(ctx context.Context, ln net.Listener, s *Session, token string) error {
+	launchToken := ""
+	if token != "" {
+		if tok, err := NewToken(); err == nil {
+			launchToken = tok
+			s.SetLaunchToken(tok)
+		}
+	}
+	d := &Daemon{session: s, token: token, launchToken: launchToken}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", d.health)
-	mux.HandleFunc("POST /call", d.call)
-	mux.HandleFunc("POST /held", d.held)
+	mux.HandleFunc("GET /health", d.requireAuth(d.health))
+	mux.HandleFunc("POST /call", d.requireAuth(d.call))
+	mux.HandleFunc("POST /held", d.requireAuth(d.held))
 	mux.HandleFunc("POST /launch", d.launch)
-	mux.HandleFunc("GET /live", d.live)
+	mux.HandleFunc("GET /live", d.requireAuth(d.live))
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -64,6 +81,21 @@ func Serve(ctx context.Context, ln net.Listener, s *Session) error {
 		return nil
 	}
 	return err
+}
+
+func (d *Daemon) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if d.token != "" {
+			nonce, ok := VerifyClientAuth(r, d.token)
+			if !ok {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set(HeaderServerAuth, SignAuth(d.token, "server", r.Method, r.URL.Path, nonce))
+		}
+		next(w, r)
+	}
 }
 
 func (d *Daemon) health(w http.ResponseWriter, _ *http.Request) {
@@ -89,6 +121,17 @@ func (d *Daemon) call(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) launch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if d.token != "" {
+		if nonce, ok := VerifyClientAuth(r, d.token); ok {
+			w.Header().Set(HeaderServerAuth, SignAuth(d.token, "server", r.Method, r.URL.Path, nonce))
+		} else {
+			got := strings.TrimSpace(r.Header.Get(HeaderLaunchToken))
+			if d.launchToken == "" || got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(d.launchToken)) != 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
+	}
 	if r.URL.Query().Get("name") != "browser" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -306,15 +349,19 @@ func desktopCommand(argv0, exe string) (string, []string, error) {
 
 // Main is the detached session. A second start exits when one is already up.
 func Main() error {
-	if Ping(context.Background()) == nil {
+	token := strings.TrimSpace(os.Getenv("CASTBOT_DESKTOP_TOKEN"))
+	// Remove the desktop IPC token immediately so Chromium, Xfce, and terminal
+	// children never inherit it.
+	_ = os.Unsetenv("CASTBOT_DESKTOP_TOKEN")
+	if token == "" && Ping(context.Background()) == nil {
 		return nil
 	}
 	ln, err := net.Listen("tcp", Addr())
 	if err != nil {
-		if Ping(context.Background()) == nil {
+		if token == "" && Ping(context.Background()) == nil {
 			return nil
 		}
 		return err
 	}
-	return Serve(context.Background(), ln, NewSession())
+	return ServeWithToken(context.Background(), ln, NewSession(), token)
 }

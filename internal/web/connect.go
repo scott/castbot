@@ -421,11 +421,12 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 		writeEgressFail(w, "not_connected")
 		return
 	}
-	var msg connect.RPC
-	if json.Unmarshal(body.Message, &msg) != nil {
+	msg, canon, err := connect.CanonicalizeRPC(body.Message)
+	if err != nil {
 		writeEgressFail(w, "bad_request")
 		return
 	}
+	body.Message = canon
 	if msg.Method == "tools/call" && connect.RetiredTool(server, rpcTool(msg)) {
 		_ = s.store.RecordConnectAudit(r.Context(), userID, "connection.mcp", agentID, map[string]string{
 			"connection": server, "outcome": connect.OutcomeBad, "tool": clipAudit(rpcTool(msg)),
@@ -451,11 +452,13 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if next != nil {
-			body.Message = next
-			if json.Unmarshal(body.Message, &msg) != nil {
+			var cerr error
+			msg, canon, cerr = connect.CanonicalizeRPC(next)
+			if cerr != nil {
 				writeMCPFail(w, msg.ID, "bad_request", "")
 				return
 			}
+			body.Message = canon
 		}
 	}
 	if gate != "allow" && connectNeedsApproval(server, msg) {
@@ -522,7 +525,7 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if s.mcpPool().Has(server) {
-		out, err = s.mcpPool().RoundTrip(r.Context(), server, token, body.Message)
+		out, err = s.mcpPool().RoundTripFor(r.Context(), userID, server, token, body.Message)
 		if err != nil {
 			writeMCPFail(w, msg.ID, "bad_request", token)
 			return
@@ -561,6 +564,10 @@ func (s *Server) machineSecretRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agentID := r.PathValue("id")
+	if !s.agentAllowsOwnerTools(r.Context(), userID, agentID) {
+		writeEgressFail(w, "rejected")
+		return
+	}
 	var body struct {
 		Connection string `json:"connection"`
 		Reason     string `json:"reason"`

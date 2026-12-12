@@ -34,6 +34,9 @@ func main() {
 		RuntimeURL: env("CASTLET_RUNTIME_URL", "http://127.0.0.1:8081"),
 		RuntimeCmd: strings.Fields(env("CASTLET_RUNTIME", "/usr/local/bin/cast-standin --addr 127.0.0.1:8081 --agent /app/agent")),
 	}
+	// Remove the bootstrap token from the process environment so no child
+	// process can inherit it.
+	_ = os.Unsetenv("CASTBOT_BOOTSTRAP_TOKEN")
 	if cfg.ControlURL == "" || cfg.AgentID == "" || cfg.Bootstrap == "" {
 		log.Fatal("castlet needs CASTBOT_URL, CASTBOT_AGENT_ID, and CASTBOT_BOOTSTRAP_TOKEN")
 	}

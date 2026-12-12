@@ -106,13 +106,9 @@ func (s Schedule) Next(t time.Time, loc *time.Location) (time.Time, bool) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	local := t.In(loc)
-	y, m, d := local.Date()
-	hh, mm, _ := local.Clock()
-	cursor := time.Date(y, m, d, hh, mm, 0, 0, loc)
-	if !cursor.After(t) {
-		cursor = cursor.Add(time.Minute)
-	}
+	// Advance monotonically in UTC so ambiguous wall-clock times during a DST
+	// fall-back hour cannot move the cursor backwards to <= t.
+	cursor := t.UTC().Truncate(time.Minute).Add(time.Minute).In(loc)
 	limit := cursor.AddDate(2, 0, 0)
 	for !cursor.After(limit) {
 		if s.matches(cursor) {
@@ -150,7 +146,7 @@ func (s Schedule) Between(after, until time.Time, loc *time.Location) []time.Tim
 	cur := after
 	for len(out) < 5000 {
 		next, ok := s.Next(cur, loc)
-		if !ok || next.After(until) {
+		if !ok || !next.After(cur) || next.After(until) {
 			break
 		}
 		out = append(out, next)

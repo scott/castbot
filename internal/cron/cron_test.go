@@ -114,6 +114,52 @@ func TestNextAcrossSpringForward(t *testing.T) {
 	}
 }
 
+func TestNextAndBetweenAcrossFallBackDST(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2026-11-01 is fall-back day in America/New_York:
+	// 05:00Z = 01:00 EDT, 06:00Z = 01:00 EST, 07:00Z = 02:00 EST.
+	hourly, err := Parse("0 * * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny) // 01:00 EST (second pass)
+	next, ok := hourly.Next(t0, ny)
+	if !ok || !next.After(t0) {
+		t.Fatalf("Next at fall-back returned non-advancing time %v for %v", next, t0)
+	}
+	want := time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)
+	if !next.Equal(want) {
+		t.Fatalf("got %v, want %v", next.UTC(), want)
+	}
+
+	// Between across the fall-back window must return exactly 4 hourly fires, not 5000.
+	after := time.Date(2026, 11, 1, 3, 59, 0, 0, time.UTC)
+	until := time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)
+	fires := hourly.Between(after, until, ny)
+	if len(fires) != 4 {
+		t.Fatalf("expected 4 hourly fires across fall-back, got %d", len(fires))
+	}
+	for i := 1; i < len(fires); i++ {
+		if !fires[i].After(fires[i-1]) {
+			t.Fatalf("non-monotonic fire %d: %v <= %v", i, fires[i], fires[i-1])
+		}
+	}
+
+	// Valid daily schedules in the 01:00-01:59 fall-back hour must not be rejected by TooFrequent.
+	for _, expr := range []string{"0 1 * * *", "30 1 * * *"} {
+		sched, err := Parse(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if TooFrequent(sched, ny) {
+			t.Fatalf("TooFrequent falsely rejected %q in America/New_York", expr)
+		}
+	}
+}
+
 func ints(vals []int) string {
 	out := ""
 	for i, v := range vals {

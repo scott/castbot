@@ -10,7 +10,7 @@ import (
 // startDesktopWM starts an Xfce session on display. It returns nil when the
 // session is not installed, so the caller can start the smaller window manager.
 // The home directory holds the desktop icons and is removed by the caller.
-func startDesktopWM(display, workspace string) (*exec.Cmd, string) {
+func startDesktopWM(display, xauth, workspace, launchToken string) (*exec.Cmd, string) {
 	session, err := exec.LookPath("xfce4-session")
 	if err != nil {
 		return nil, ""
@@ -40,10 +40,19 @@ func startDesktopWM(display, workspace string) (*exec.Cmd, string) {
 			return nil, ""
 		}
 	}
-	writeLaunchers(filepath.Join(home, "Desktop"), workspace)
+	curlCfg := ""
+	if launchToken != "" {
+		curlCfg = filepath.Join(home, ".launch-curl")
+		body := "header = \"" + HeaderLaunchToken + ": " + launchToken + "\"\n"
+		if err := os.WriteFile(curlCfg, []byte(body), 0o600); err != nil {
+			return nil, ""
+		}
+	}
+	writeLaunchers(filepath.Join(home, "Desktop"), workspace, curlCfg)
 	cmd := exec.Command(dbus, "--", session)
 	cmd.Env = append(os.Environ(),
 		"DISPLAY="+display,
+		"XAUTHORITY="+xauth,
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
@@ -61,8 +70,11 @@ func startDesktopWM(display, workspace string) (*exec.Cmd, string) {
 	return cmd, home
 }
 
-func writeLaunchers(dir, workspace string) {
+func writeLaunchers(dir, workspace, curlCfg string) {
 	browser := "curl -fsS -m 5 -X POST " + shellQuote("http://"+Addr()+"/launch?name=browser")
+	if curlCfg != "" {
+		browser = "curl -fsS -m 5 -K " + shellQuote(curlCfg) + " -X POST " + shellQuote("http://"+Addr()+"/launch?name=browser")
+	}
 	term := "xterm"
 	if _, err := exec.LookPath("xfce4-terminal"); err == nil {
 		term = "xfce4-terminal --working-directory=" + shellQuote(workspace)

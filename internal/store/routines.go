@@ -520,7 +520,22 @@ func (s *Store) claimOne(ctx context.Context, conn *sql.Conn, routine Routine, n
 	outageTo := s.stamp(now)
 	if routine.MissedPolicy == MissedSkip {
 		var out []RoutineRun
-		for _, fire := range fires {
+		for i, fire := range fires {
+			last := i == len(fires)-1
+			if last && now.Sub(fire) <= OnTimeWindow {
+				status, detail, launch := s.slotDisposition(ctx, conn, routine, fire, false, now, busy)
+				row, inserted, err := s.insertSlot(ctx, conn, routine, fire, status, detail, RoutineSourceSchedule, false, outageFrom, outageTo, launch)
+				if err != nil {
+					return nil, err
+				}
+				if inserted {
+					if launch {
+						busy[routine.UserID+"/"+routine.AgentID] = true
+					}
+					out = append(out, row)
+				}
+				continue
+			}
 			row, inserted, err := s.insertSlot(ctx, conn, routine, fire, RoutineSkipped, "castbot was offline · skipped, as set", RoutineSourceSchedule, false, outageFrom, outageTo, false)
 			if err != nil {
 				return nil, err

@@ -20,8 +20,9 @@ var refPattern = regexp.MustCompile(`^e[1-9][0-9]{0,2}$`)
 // The profile lives under /app/.local so a replace keeps cookies.
 // Downloads land in the workspace the Files panel already lists.
 type OpenOpt struct {
-	Profile   string
-	Downloads string
+	Profile     string
+	Downloads   string
+	LaunchToken string
 }
 
 // Driver is one browser. The chrome driver is used when none is set.
@@ -43,14 +44,15 @@ type Driver interface {
 // Session is the computer for one agent. Tool calls and the owner's
 // pointer share one lock, so a tool cannot click while the person holds it.
 type Session struct {
-	mu        sync.Mutex
-	driver    Driver
-	mem       func() int
-	profile   string
-	downloads string
-	opened    bool
-	held      bool
-	why       string
+	mu          sync.Mutex
+	driver      Driver
+	mem         func() int
+	profile     string
+	downloads   string
+	launchToken string
+	opened      bool
+	held        bool
+	why         string
 }
 
 // NewSession reads the machine size from MemTotal and starts no browser.
@@ -85,6 +87,13 @@ func (s *Session) SetProfile(dir string) {
 func (s *Session) SetDownloads(dir string) {
 	s.mu.Lock()
 	s.downloads = dir
+	s.mu.Unlock()
+}
+
+// SetLaunchToken configures the dedicated token for the Browser launcher icon.
+func (s *Session) SetLaunchToken(token string) {
+	s.mu.Lock()
+	s.launchToken = token
 	s.mu.Unlock()
 }
 
@@ -319,7 +328,7 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		s.why = TooSmall
 		return TooSmall, true
 	}
-	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir()}
+	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir(), LaunchToken: s.launchToken}
 	if err := os.MkdirAll(opt.Profile, 0o700); err != nil {
 		s.why = CouldNot
 		return CouldNot, true
@@ -368,6 +377,9 @@ func (s *Session) profileDir() string {
 	}
 	if p := strings.TrimSpace(os.Getenv("CASTBOT_DESKTOP_PROFILE")); p != "" {
 		return p
+	}
+	if info, err := os.Stat("/app/.desktop"); err == nil && info.IsDir() {
+		return "/app/.desktop/profile"
 	}
 	return "/app/.local/share/castbot-desktop"
 }

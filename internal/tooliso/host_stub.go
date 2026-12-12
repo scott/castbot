@@ -30,5 +30,10 @@ func (h *RuntimeHost) Start(env []string) (<-chan struct{}, error) {
 // Stop is a no-op off Linux.
 func (h *RuntimeHost) Stop() error { return nil }
 
+// StartDesktop is refused off Linux.
+func (h *RuntimeHost) StartDesktop(env []string) error {
+	return errors.New("supervisor")
+}
+
 // Close is a no-op off Linux.
 func (h *RuntimeHost) Close() {}
