@@ -158,136 +158,150 @@ func (s *Store) SetMemberRole(ctx context.Context, actorID, memberID, role strin
 // The bots land in a section named with BotsSectionName.
 // An owner is ErrConflict until they are a member. The caller is ErrNotFound.
 func (s *Store) RemoveMember(ctx context.Context, actorID, memberID string) error {
+	_, err := s.RemoveMemberReturningBots(ctx, actorID, memberID)
+	return err
+}
+
+// RemoveMemberReturningBots disables a member, revokes their active CLI tokens,
+// moves their bots to the caller, and returns the reassigned agent IDs.
+func (s *Store) RemoveMemberReturningBots(ctx context.Context, actorID, memberID string) ([]string, error) {
 	actor, member, err := s.ownerAndPerson(ctx, actorID, memberID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if member.Role != "member" {
-		return ErrConflict
+		return nil, ErrConflict
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
-	if err := s.moveMemberBots(ctx, tx, actor, member); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `UPDATE cli_tokens SET revoked_at = ? WHERE user_id = ? AND workspace_id = ? AND revoked_at IS NULL`, s.stamp(s.Now()), member.ID, actor.WorkspaceID); err != nil {
+		return nil, err
+	}
+	moved, err := s.moveMemberBots(ctx, tx, actor, member)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE member_id = ? AND workspace_id = ?`, member.ID, actor.WorkspaceID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE user_id = ? AND workspace_id = ?`, member.ID, actor.WorkspaceID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM thread_members WHERE member_id = ? AND workspace_id = ?`, member.ID, actor.WorkspaceID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, member.ID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM trusted_devices WHERE user_id = ?`, member.ID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM login_challenges WHERE user_id = ?`, member.ID); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM login_limits WHERE scope = ? AND subject = ?`, scopeEmail, member.Email); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM invites WHERE workspace_id = ? AND email = ? AND accepted_user_id = ''`, actor.WorkspaceID, member.Email); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM invites WHERE user_id = ? AND accepted_user_id = ''`, member.ID); err != nil {
-		return err
+		return nil, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE users SET disabled_at = ? WHERE id = ? AND workspace_id = ? AND disabled_at IS NULL`, s.stamp(s.Now()), member.ID, actor.WorkspaceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := rowsAffected(res); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return moved, nil
 }
 
-func (s *Store) moveMemberBots(ctx context.Context, tx *sql.Tx, actor, member User) error {
+func (s *Store) moveMemberBots(ctx context.Context, tx *sql.Tx, actor, member User) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM agents WHERE user_id = ? AND workspace_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, member.ID, member.WorkspaceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var agents []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		agents = append(agents, id)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(agents) == 0 {
-		return nil
+		return nil, nil
 	}
 	threads, err := s.idsFor(ctx, tx, `SELECT id FROM threads WHERE user_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{member.ID}, stringsToAny(agents)...)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	runs, err := s.idsFor(ctx, tx, `SELECT id FROM runs WHERE user_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{member.ID}, stringsToAny(agents)...)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pages, err := s.idsFor(ctx, tx, `SELECT id FROM pages WHERE user_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{member.ID}, stringsToAny(agents)...)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	secrets, err := s.idsFor(ctx, tx, `SELECT DISTINCT secret_id FROM agent_secret_grants WHERE user_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{member.ID}, stringsToAny(agents)...)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "thread_id", threads, true); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "run_id", runs, true); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "page_id", pages, true); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "agent_id", agents, false); err != nil {
-		return err
+		return nil, err
 	}
 	sectionID, err := s.botsSection(ctx, tx, actor, BotsSectionName(member.DisplayName))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var pos int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), -1) FROM agents WHERE user_id = ? AND section_id = ?`, actor.ID, sectionID).Scan(&pos); err != nil {
-		return err
+		return nil, err
 	}
 	for _, id := range agents {
 		pos++
 		res, err := tx.ExecContext(ctx, `UPDATE agents SET user_id = ?, section_id = ?, position = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, actor.ID, sectionID, pos, id, member.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := rowsAffected(res); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := s.moveGrantedSecrets(ctx, tx, member.ID, actor.ID, secrets); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_shares WHERE workspace_id = ? AND member_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{actor.WorkspaceID, actor.ID}, stringsToAny(agents)...)...); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_share_places WHERE workspace_id = ? AND user_id = ? AND agent_id IN (`+sqlIn(len(agents))+`)`, append([]any{actor.WorkspaceID, actor.ID}, stringsToAny(agents)...)...); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return agents, nil
 }
 
 func (s *Store) botsSection(ctx context.Context, tx *sql.Tx, actor User, name string) (string, error) {

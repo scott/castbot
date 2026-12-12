@@ -406,3 +406,36 @@ func joinPerson(t *testing.T, s *Store, owner User, email, name, password, totp 
 	}
 	return user
 }
+
+func TestRemoveMemberRevokesCLITokens(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "cli-owner@example.com", "Alex Owner")
+	pip := joinPerson(t, s, owner, "cli-pip@example.com", "Pip Lane", "correct-horse-1", "SECRET2")
+	sec, err := s.SystemSection(ctx, pip.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, _, err := s.CreateAgent(ctx, pip.ID, AgentInput{SectionID: sec.ID, Name: "CliBot", Title: "Helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokID, _, err := s.IssueCLIToken(ctx, pip.ID, bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := s.RemoveMemberReturningBots(ctx, owner.ID, pip.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 1 || moved[0] != bot.ID {
+		t.Fatalf("moved bots = %v, want [%s]", moved, bot.ID)
+	}
+	hashes, err := s.ListCLITokenHashes(ctx, owner.ID, bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hashes) != 1 || hashes[0].ID != tokID || !hashes[0].Revoked {
+		t.Fatalf("expected revoked CLI token after removal, got %+v", hashes)
+	}
+}
