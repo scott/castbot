@@ -421,11 +421,12 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 		writeEgressFail(w, "not_connected")
 		return
 	}
-	var msg connect.RPC
-	if json.Unmarshal(body.Message, &msg) != nil {
+	msg, canon, err := connect.CanonicalizeRPC(body.Message)
+	if err != nil {
 		writeEgressFail(w, "bad_request")
 		return
 	}
+	body.Message = canon
 	if msg.Method == "tools/call" && connect.RetiredTool(server, rpcTool(msg)) {
 		_ = s.store.RecordConnectAudit(r.Context(), userID, "connection.mcp", agentID, map[string]string{
 			"connection": server, "outcome": connect.OutcomeBad, "tool": clipAudit(rpcTool(msg)),
@@ -451,11 +452,13 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if next != nil {
-			body.Message = next
-			if json.Unmarshal(body.Message, &msg) != nil {
+			var cerr error
+			msg, canon, cerr = connect.CanonicalizeRPC(next)
+			if cerr != nil {
 				writeMCPFail(w, msg.ID, "bad_request", "")
 				return
 			}
+			body.Message = canon
 		}
 	}
 	if gate != "allow" && connectNeedsApproval(server, msg) {
