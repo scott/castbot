@@ -653,14 +653,8 @@ func (s *Server) savePassword(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, cookieSession, seal("session", nextSess.ID, s.key), "/", maxAge)
 	clearCookie(w, cookieDevice, "/")
 	if wantsFragment(r) {
-		p, viewErr := s.settingsView(r, user, nextSess)
-		if viewErr != nil {
-			http.Error(w, "Error", http.StatusInternalServerError)
-			return
-		}
-		p.Notice = notices["password"]
-		w.Header().Set("HX-Push-Url", "/settings")
-		s.writePage(w, r, http.StatusOK, "settingsMainHX", p)
+		w.Header().Set("HX-Redirect", "/settings?notice=password")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	http.Redirect(w, r, "/settings?notice=password", http.StatusSeeOther)
