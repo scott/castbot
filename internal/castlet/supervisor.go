@@ -353,12 +353,21 @@ func blockedEnv(name string) bool {
 	if connect.BlocksGuest(name) {
 		return true
 	}
-	switch strings.ToUpper(name) {
-	case "PATH", "HOME", "HOSTNAME", "CASTBOT_BOOTSTRAP_TOKEN", "CASTBOT_CA_FILE", "CASTLET_SECRET_COUNT":
+	upper := strings.ToUpper(name)
+	switch upper {
+	case "PATH", "HOME", "HOSTNAME", "CASTBOT_BOOTSTRAP_TOKEN", "CASTBOT_CA_FILE", "CASTLET_SECRET_COUNT",
+		"BASH_ENV", "ENV", "IFS", "CDPATH", "ZDOTDIR", "PROMPT_COMMAND",
+		"NODE_OPTIONS", "NODE_PATH", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+		"GCONV_PATH", "HOSTALIASES", "LOCALDOMAIN", "RES_OPTIONS",
+		"GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_TEMPLATE_DIR":
 		return true
-	default:
-		return strings.HasPrefix(strings.ToUpper(name), "CASTLET_") || strings.HasPrefix(strings.ToUpper(name), "CASTBOT_")
 	}
+	for _, prefix := range []string{"CASTLET_", "CASTBOT_", "CAST_", "LD_", "DYLD_", "PYTHON"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Supervisor) api(suffix string) string {

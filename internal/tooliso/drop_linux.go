@@ -72,8 +72,19 @@ func RequireToolGroups() error {
 	return requireGroups(gid)
 }
 
+var testBypassHook func() bool
+
+// TestBypass reports whether the test-only CASTBOT_TOOLRUN_TEST bypass is
+// active. Production binaries do not register a hook and always return false.
+func TestBypass() bool {
+	return testBypass()
+}
+
 func testBypass() bool {
-	return os.Getenv("CASTBOT_TOOLRUN_TEST") == "1" && os.Getuid() == os.Geteuid() && os.Geteuid() != 0
+	if testBypassHook == nil {
+		return false
+	}
+	return testBypassHook()
 }
 
 func toolIDs() (int, int, error) {

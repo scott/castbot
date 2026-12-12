@@ -89,11 +89,17 @@ func DeniedToolName(name string) bool {
 	}
 	upper := strings.ToUpper(name)
 	switch upper {
-	case "PATH", "HOME", "HOSTNAME", "AUTH_TOKEN", "CASTBOT_BOOTSTRAP_TOKEN", "CASTBOT_CA_FILE", "CASTLET_SECRET_COUNT":
+	case "PATH", "HOME", "HOSTNAME", "AUTH_TOKEN", "CASTBOT_BOOTSTRAP_TOKEN", "CASTBOT_CA_FILE", "CASTLET_SECRET_COUNT",
+		"BASH_ENV", "ENV", "IFS", "CDPATH", "ZDOTDIR", "PROMPT_COMMAND",
+		"NODE_OPTIONS", "NODE_PATH", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+		"GCONV_PATH", "HOSTALIASES", "LOCALDOMAIN", "RES_OPTIONS",
+		"GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_TEMPLATE_DIR":
 		return true
 	}
-	if strings.HasPrefix(upper, "CASTLET_") || strings.HasPrefix(upper, "CASTBOT_") {
-		return true
+	for _, prefix := range []string{"CASTLET_", "CASTBOT_", "CAST_", "LD_", "DYLD_", "PYTHON"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
 	}
 	for _, env := range castcfg.GuestEnvVars() {
 		if strings.EqualFold(name, env) {
@@ -228,6 +234,15 @@ func toolEnv(parent []string, extra []string) []string {
 	put("TMPDIR", AgentTmp)
 	put("TMP", AgentTmp)
 	put("TEMP", AgentTmp)
+	if envValue(parent, "PYTHONUSERBASE") == "/app/.local" {
+		put("PYTHONUSERBASE", "/app/.local")
+	}
+	if envValue(parent, "PYTHONUNBUFFERED") == "1" {
+		put("PYTHONUNBUFFERED", "1")
+	}
+	if envValue(parent, "PYTHONDONTWRITEBYTECODE") == "1" {
+		put("PYTHONDONTWRITEBYTECODE", "1")
+	}
 	var out []string
 	for _, key := range order {
 		out = append(out, key+"="+vals[key])

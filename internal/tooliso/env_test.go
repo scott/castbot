@@ -81,3 +81,27 @@ func TestRewriteRuntimePath(t *testing.T) {
 		t.Fatal(path)
 	}
 }
+
+func TestToolEnvPreservesFixedPythonUserBaseOnly(t *testing.T) {
+	parent := []string{
+		"PYTHONUSERBASE=/app/.local",
+		"PYTHONDONTWRITEBYTECODE=1",
+		"PYTHONPATH=/tmp/evil",
+		"PYTHONSTARTUP=/tmp/evil.py",
+	}
+	got := strings.Join(ToolEnv(parent, nil), "\n")
+	if !strings.Contains(got, "PYTHONUSERBASE=/app/.local") || !strings.Contains(got, "PYTHONDONTWRITEBYTECODE=1") {
+		t.Fatalf("missing fixed python runtime defaults:\n%s", got)
+	}
+	if strings.Contains(got, "PYTHONPATH=") || strings.Contains(got, "PYTHONSTARTUP=") {
+		t.Fatalf("dangerous python hook leaked:\n%s", got)
+	}
+	tampered := []string{
+		"PYTHONUSERBASE=/tmp/evil",
+		"PYTHONPATH=/tmp/evil",
+	}
+	gotTampered := strings.Join(ToolEnvExplicit(tampered, nil), "\n")
+	if strings.Contains(gotTampered, "/tmp/evil") {
+		t.Fatalf("tampered python var leaked:\n%s", gotTampered)
+	}
+}

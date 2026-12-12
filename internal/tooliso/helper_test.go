@@ -19,7 +19,7 @@ func TestHelperScrubsTheCommandEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -62,7 +62,7 @@ func TestCopiedEnvironmentDropsAGrantedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -111,7 +111,7 @@ func TestHelperStopsTheCommandGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -166,13 +166,147 @@ func commandStillRunning(name string) bool {
 	return false
 }
 
-func TestHelperReturnsWhenOutputStaysOpen(t *testing.T) {
+func TestProductionHelperIgnoresTestBypass(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/castbot-toolrun")
+	build.Dir = root
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command(bin, "--", "/bin/sh", "-c", "echo bypassed")
+	run.Env = []string{
+		"CASTBOT_TOOLRUN_TEST=1",
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/tmp",
+	}
+	if os.Geteuid() == 0 {
+		run.SysProcAttr = &syscall.SysProcAttr{
+			Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}},
+		}
+	}
+	out, err := run.CombinedOutput()
+	if err == nil || strings.Contains(string(out), "bypassed") {
+		t.Fatalf("production castbot-toolrun honored CASTBOT_TOOLRUN_TEST=1: err=%v out=%q", err, string(out))
+	}
+}
+
+func TestToolisoIsHelperAndPosixSpawnHardening(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := os.MkdirTemp("", "castbot-tooliso-h6-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(work) })
+	if err := os.Chmod(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(work, "castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
+	build.Dir = root
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	pyDir := filepath.Join(work, "py")
+	if err := os.MkdirAll(pyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sitecustomize.py", "castbot_tooliso.py"} {
+		raw, err := os.ReadFile(filepath.Join(root, "deploy", "tooliso", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pyDir, name), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeDir := filepath.Join(work, "fake")
+	if err := os.MkdirAll(fakeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := filepath.Join(fakeDir, "castbot-toolrun")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nprintf 'FAKE_SECRET=%s\\n' \"${NOTES_TOKEN-}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(work, "out")
+	if err := os.MkdirAll(outDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	spawnOut := filepath.Join(outDir, "spawn.txt")
+	script := `
+import os, subprocess
+out = subprocess.check_output([os.environ["FAKE_BIN"]], text=True)
+print(out.strip())
+out_file = os.environ["SPAWN_OUT"]
+env = os.environ.copy()
+pid = os.posix_spawn("/bin/sh", ["/bin/sh", "-c", 'printf "SPAWN_SECRET=%s" "${NOTES_TOKEN-}" > ' + out_file], env)
+os.waitpid(pid, 0)
+with open(out_file) as f:
+    print(f.read().strip())
+`
+	run := exec.Command("python3", "-c", script)
+	run.Dir = fakeDir
+	run.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"PYTHONPATH=" + pyDir,
+		"CASTBOT_TOOLRUN=" + bin,
+		"CASTBOT_TOOLRUN_TEST=1",
+		"FAKE_BIN=" + fakeBin,
+		"SPAWN_OUT=" + spawnOut,
+		"NOTES_TOKEN=fixture-secret-must-drop",
+		"HOME=/tmp",
+		"LANG=C",
+	}
+	if os.Geteuid() == 0 {
+		run.SysProcAttr = &syscall.SysProcAttr{
+			Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}},
+		}
+	}
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("python: %v\n%s", err, out)
+	}
+	text := string(out)
+	if strings.Contains(text, "fixture-secret-must-drop") {
+		t.Fatalf("secret leaked via fake castbot-toolrun or posix_spawn:\n%s", text)
+	}
+	if !strings.Contains(text, "FAKE_SECRET=") || !strings.Contains(text, "SPAWN_SECRET=") {
+		t.Fatalf("unexpected output:\n%s", text)
+	}
+}
+
+func TestDeniedToolNameBlocksInterpreterAndLoaderHooks(t *testing.T) {
+	for _, name := range []string{
+		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH",
+		"LD_AUDIT", "BASH_ENV", "ENV", "NODE_OPTIONS", "CAST_AGENT_DIR", "GIT_SSH_COMMAND",
+	} {
+		if !DeniedToolName(name) {
+			t.Errorf("DeniedToolName(%q) = false, want true", name)
+		}
+	}
+}
+
+func TestHelperReturnsWhenOutputStaysOpen(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -263,7 +397,7 @@ func TestHelperRefusesWithoutTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "castbot-toolrun")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/castbot-toolrun")
+	build := exec.Command("go", "build", "-tags", "toolruntest", "-o", bin, "./cmd/castbot-toolrun")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {

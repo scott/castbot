@@ -122,7 +122,15 @@ def _helper():
 def _is_helper(argv0):
     if not isinstance(argv0, str) or argv0 == "":
         return False
-    return os.path.basename(argv0) == "castbot-toolrun" or argv0 == _helper()
+    helper = _helper()
+    if argv0 == helper:
+        return True
+    if not os.path.isabs(argv0):
+        return False
+    try:
+        return os.path.realpath(argv0) == os.path.realpath(helper)
+    except OSError:
+        return False
 
 
 def _in_spawn():
@@ -200,7 +208,8 @@ def _wrap_spawn(real):
         helper = _helper()
         tail = list(argv[1:]) if argv else []
         new_argv = [helper, "--", path, *tail]
-        return real(helper, new_argv, env, *args, **kwargs)
+        clean_env = _explicit_env(env) if env is not None else env
+        return real(helper, new_argv, clean_env, *args, **kwargs)
 
     return wrapped
 

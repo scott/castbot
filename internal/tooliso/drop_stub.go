@@ -12,3 +12,6 @@ func RequireToolGroups() error { return errors.New("tool user is linux only") }
 
 // DirectRun is false off Linux.
 func DirectRun() bool { return false }
+
+// TestBypass is false off Linux.
+func TestBypass() bool { return false }
