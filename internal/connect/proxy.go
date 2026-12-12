@@ -144,6 +144,7 @@ func Do(ctx context.Context, token string, call Call, tr *Dial) (Result, error) 
 		applyAuth(req, call.Connection, token)
 	}
 	client := clientFor(call.Connection, token, tr, call.PublicURL)
+	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
@@ -177,6 +178,8 @@ func clientFor(connection, token string, tr *Dial, public bool) *http.Client {
 	}
 	transport := &http.Transport{
 		Proxy:               nil,
+		DisableKeepAlives:   true,
+		IdleConnTimeout:     10 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 		ForceAttemptHTTP2:   false,
 		TLSClientConfig:     tlsConf,
