@@ -673,7 +673,7 @@ happy() {
   [[ "$(readlink -f "$app/bin/castbot")" == "$app/releases/$sha/castbot" ]]
   [[ "$(stat -c '%a' "$app/releases/$sha/castbot")" == "755" ]]
   local backup record
-  backup=$(find "$app/backups" -mindepth 1 -maxdepth 1 -type d -print -quit)
+  backup=$(find "$app/data/backups" -mindepth 1 -maxdepth 1 -type d -print -quit)
   [[ -f "$backup/castbot.db" && -f "$backup/RECORD" ]]
   record=$(cat "$backup/RECORD")
   printf '%s\n' "$record" | grep -q '^sha256 [0-9a-f]\{64\}$'
@@ -724,7 +724,7 @@ dry_run() {
   grep -q 'free_kb ' "$dir/stdout"
   grep -q 'would prune none' "$dir/stdout"
   grep -q 'sudo -n' "$dir/state/ssh.log"
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   [[ ! -e "$app/RELEASE" ]]
   if [[ -f "$dir/state/ssh.log" ]] && grep -q 'flock -n' "$dir/state/ssh.log"; then
     printf 'dry-run took the lock\n' >&2
@@ -750,7 +750,7 @@ ci_red() {
   fi
   grep -q 'shots=failure' "$dir/stderr"
   [[ ! -d "$app/releases/$sha" ]]
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   assert_no_secrets "$dir"
 }
 
@@ -822,7 +822,7 @@ inflight() {
     return 1
   fi
   grep -q 'abort: 1 runs are queued, streaming, or waiting for approval' "$dir/stderr"
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   assert_no_secrets "$dir"
 }
 
@@ -849,7 +849,7 @@ inflight_after_backup() {
     return 1
   fi
   grep -q 'abort: 1 runs are queued, streaming, or waiting for approval' "$dir/stderr"
-  [[ -n "$(find "$app/backups" -mindepth 1 -maxdepth 1 -type d)" ]]
+  [[ -n "$(find "$app/data/backups" -mindepth 1 -maxdepth 1 -type d)" ]]
   assert_no_secrets "$dir"
 }
 
@@ -871,7 +871,7 @@ rollback() {
   fi
   [[ "$(tr -d '[:space:]' <"$app/RELEASE")" == "$old" ]]
   [[ "$(readlink -f "$app/bin/castbot")" == "$app/releases/$old/castbot" ]]
-  [[ -n "$(find "$app/backups" -mindepth 1 -maxdepth 1 -type d)" ]]
+  [[ -n "$(find "$app/data/backups" -mindepth 1 -maxdepth 1 -type d)" ]]
   grep -q 'result=rolled-back$' "$dir/deploy.log"
   grep -q 'journal matches: 1' "$dir/stderr"
   grep -q 'rolled back to' "$dir/stderr"
@@ -1021,14 +1021,14 @@ prune() {
   touch -d '2024-01-01 00:00:00' "$app/releases/$ancient"
   printf '%s\n' "$old" >"$app/RELEASE"
   ln -sfn "$app/releases/$old/castbot" "$app/bin/castbot"
-  mkdir -p "$app/backups/manual"
-  printf 'keep\n' >"$app/backups/manual/keep.txt"
+  mkdir -p "$app/data/backups/manual"
+  printf 'keep\n' >"$app/data/backups/manual/keep.txt"
   DEPLOY_KEEP_RELEASES=1 run_deploy "$dir"
   [[ -d "$app/releases/$sha" ]]
   [[ -d "$app/releases/$old" ]]
   [[ ! -d "$app/releases/$ancient" ]]
-  [[ -f "$app/backups/manual/keep.txt" ]]
-  [[ -n "$(find "$app/backups" -mindepth 1 -maxdepth 1 -type d ! -name manual)" ]]
+  [[ -f "$app/data/backups/manual/keep.txt" ]]
+  [[ -n "$(find "$app/data/backups" -mindepth 1 -maxdepth 1 -type d ! -name manual)" ]]
   assert_no_secrets "$dir"
 }
 
@@ -1115,7 +1115,7 @@ already_live() {
   grep -q 'sha is already live' "$dir/stderr"
   after=$(sha256sum "$app/releases/$sha/castbot")
   [[ "$before" == "$after" ]]
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   assert_no_secrets "$dir"
   flock -n "$dir/state/castbot-deploy.lock" true
 }
@@ -1257,7 +1257,7 @@ dry_prune() {
     return 1
   fi
   [[ -d "$app/releases/$old" && -d "$app/releases/$mid" && -d "$app/releases/$ancient" ]]
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   assert_no_secrets "$dir"
 }
 
@@ -1283,7 +1283,7 @@ downgrade() {
     printf 'restart ran for a refused downgrade\n' >&2
     return 1
   fi
-  [[ ! -d "$app/backups" ]]
+  [[ ! -d "$app/data/backups" ]]
   run_deploy "$dir" --allow-downgrade "$old"
   [[ "$(tr -d '[:space:]' <"$app/RELEASE")" == "$old" ]]
   [[ "$(readlink -f "$app/bin/castbot")" == "$app/releases/$old/castbot" ]]

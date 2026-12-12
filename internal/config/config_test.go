@@ -29,6 +29,49 @@ func TestRejectsLoosePermissions(t *testing.T) {
 	}
 }
 
+func TestLoadFileAccepts0640AndExportsOAuthAndProviderKeys(t *testing.T) {
+	t.Setenv("CASTBOT_OAUTH_GITHUB_CLIENT_ID", "")
+	os.Unsetenv("CASTBOT_OAUTH_GITHUB_CLIENT_ID")
+	t.Setenv("CASTBOT_OAUTH_GITHUB_CLIENT_SECRET", "already-set")
+	t.Setenv("CASTBOT_PROVIDER_KEY_OPENAI", "")
+	os.Unsetenv("CASTBOT_PROVIDER_KEY_OPENAI")
+	t.Setenv("OLLAMA_BASE_URL", "")
+	os.Unsetenv("OLLAMA_BASE_URL")
+	t.Cleanup(func() {
+		os.Unsetenv("CASTBOT_OAUTH_GITHUB_CLIENT_ID")
+		os.Unsetenv("CASTBOT_PROVIDER_KEY_OPENAI")
+		os.Unsetenv("OLLAMA_BASE_URL")
+	})
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "castbot.env")
+	body := "" +
+		"CASTBOT_SESSION_KEY=" + fakeSessionKey() + "\n" +
+		"CASTBOT_SECRETS_KEY=" + fakeSecretsKey() + "\n" +
+		"CASTBOT_OAUTH_GITHUB_CLIENT_ID=demo-client-id\n" +
+		"CASTBOT_OAUTH_GITHUB_CLIENT_SECRET=from-file\n" +
+		"CASTBOT_PROVIDER_KEY_OPENAI=demo-openai-key\n" +
+		"OLLAMA_BASE_URL=http://127.0.0.1:11434\n"
+	if err := os.WriteFile(path, []byte(body), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err != nil {
+		t.Fatalf("LoadFile 0640 failed: %v", err)
+	}
+	if got := os.Getenv("CASTBOT_OAUTH_GITHUB_CLIENT_ID"); got != "demo-client-id" {
+		t.Fatalf("CASTBOT_OAUTH_GITHUB_CLIENT_ID = %q", got)
+	}
+	if got := os.Getenv("CASTBOT_OAUTH_GITHUB_CLIENT_SECRET"); got != "already-set" {
+		t.Fatalf("process env overridden: %q", got)
+	}
+	if got := os.Getenv("CASTBOT_PROVIDER_KEY_OPENAI"); got != "demo-openai-key" {
+		t.Fatalf("CASTBOT_PROVIDER_KEY_OPENAI = %q", got)
+	}
+	if got := os.Getenv("OLLAMA_BASE_URL"); got != "http://127.0.0.1:11434" {
+		t.Fatalf("OLLAMA_BASE_URL = %q", got)
+	}
+}
+
 func TestLoadKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "castbot.env")
