@@ -82,7 +82,7 @@ func writeModelConfig(agentDir, base string) error {
 		}
 		fmt.Fprintf(&b, "  %s:\n    base_url: %q\n", name, base)
 	}
-	return tooliso.WriteFresh(dir, "config.yaml", []byte(b.String()), 0o600)
+	return tooliso.WriteFresh(dir, "config.yaml", []byte(b.String()), 0o640)
 }
 
 func configSection(configKey string) string {

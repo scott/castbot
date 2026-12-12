@@ -187,9 +187,9 @@ fi
 status=$(/opt/cast/bin/python -c 'from cast.tools.git import git_status; print(git_status.invoke({}))')
 printf '%s\n' "$status" | grep -F 'Current branch: main'
 printf '%s\n' "$status" | grep -F 'Working tree is clean.'
-printf 'protocol=https\nhost=github.com\n\n' | /usr/local/bin/castbot-git-credential get >/app/cred.out 2>/app/cred.err || true
-grep -F 'Connections are not available on this machine.' /app/cred.err
-if grep -F 'fixture-should-not-appear' /app/cred.out /app/cred.err; then
+printf 'protocol=https\nhost=github.com\n\n' | /usr/local/bin/castbot-git-credential get >/tmp/cred.out 2>/tmp/cred.err || true
+grep -F 'Connections are not available on this machine.' /tmp/cred.err
+if grep -F 'fixture-should-not-appear' /tmp/cred.out /tmp/cred.err; then
   echo 'credential helper echoed the env value' >&2
   exit 1
 fi

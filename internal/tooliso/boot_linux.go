@@ -36,16 +36,25 @@ func PrepareApp(agentDir string) error {
 	if err := unix.Fchmod(int(app.Fd()), 0o755); err != nil {
 		return err
 	}
-	cred, err := credential(RuntimeUser)
+	cred, err := castletCredential()
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{".cast", ".castlet"} {
-		if err := ensureDir(int(app.Fd()), name, int(cred.Uid), int(cred.Gid), 0o700); err != nil {
-			return err
-		}
+	sealGID := int(cred.Gid)
+	if g, ok := lookupGroupID(SealGroup); ok {
+		sealGID = int(g)
 	}
-	if err := ensureDir(int(app.Fd()), base, int(cred.Uid), int(cred.Gid), 0o2770); err != nil {
+	workGID := int(cred.Gid)
+	if g, ok := lookupGroupID(WorkGroup); ok {
+		workGID = int(g)
+	}
+	if err := ensureDir(int(app.Fd()), ".cast", int(cred.Uid), sealGID, 0o2750); err != nil {
+		return err
+	}
+	if err := ensureDir(int(app.Fd()), ".castlet", int(cred.Uid), int(cred.Gid), 0o700); err != nil {
+		return err
+	}
+	if err := ensureDir(int(app.Fd()), base, int(cred.Uid), workGID, 0o2770); err != nil {
 		return err
 	}
 	if dcred, err := credential(DesktopUser); err == nil {
@@ -107,11 +116,35 @@ func DropToRuntime() error {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	cred, err := credential(RuntimeUser)
+	cred, err := runtimeCredential()
 	if err != nil {
 		return err
 	}
-	if err := syscall.Setgroups([]int{int(cred.Gid)}); err != nil {
+	return dropToCredential(cred)
+}
+
+// DropToCastlet makes every thread the dedicated castlet supervisor account.
+// A process that is already unprivileged is left as it is.
+func DropToCastlet() error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	cred, err := castletCredential()
+	if err != nil {
+		return err
+	}
+	return dropToCredential(cred)
+}
+
+func dropToCredential(cred *syscall.Credential) error {
+	groups := make([]int, 0, len(cred.Groups))
+	for _, g := range cred.Groups {
+		groups = append(groups, int(g))
+	}
+	if len(groups) == 0 {
+		groups = []int{int(cred.Gid)}
+	}
+	if err := syscall.Setgroups(groups); err != nil {
 		return err
 	}
 	if err := syscall.Setresgid(int(cred.Gid), int(cred.Gid), int(cred.Gid)); err != nil {

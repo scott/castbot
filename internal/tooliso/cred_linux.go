@@ -14,8 +14,64 @@ import (
 // RuntimeUser is the account that runs the Cast runtime.
 const RuntimeUser = "nobody"
 
+// CastletUser is the dedicated account that runs the castlet supervisor,
+// separated from RuntimeUser so the runtime cannot read /app/.castlet,
+// tamper with /app/.cast, signal castlet, or pass sameUserPeer checks.
+const CastletUser = "castlet"
+
 // DesktopUser is the isolated account that runs the desktop session.
 const DesktopUser = "desktop"
+
+// SealGroup is the group granting RuntimeUser read-only access to /app/.cast.
+const SealGroup = "castseal"
+
+// WorkGroup is the shared workspace group for /app/agent.
+const WorkGroup = "castwork"
+
+func lookupGroupID(name string) (uint32, bool) {
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0, false
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil || gid < 0 {
+		return 0, false
+	}
+	return uint32(gid), true
+}
+
+func appendGroup(groups []uint32, gid uint32) []uint32 {
+	for _, g := range groups {
+		if g == gid {
+			return groups
+		}
+	}
+	return append(groups, gid)
+}
+
+func runtimeCredential() (*syscall.Credential, error) {
+	cred, err := credential(RuntimeUser)
+	if err != nil {
+		return nil, err
+	}
+	if sealGID, ok := lookupGroupID(SealGroup); ok {
+		cred.Groups = appendGroup(cred.Groups, sealGID)
+	}
+	return cred, nil
+}
+
+func castletCredential() (*syscall.Credential, error) {
+	if cred, err := credential(CastletUser); err == nil {
+		if workGID, ok := lookupGroupID(WorkGroup); ok {
+			cred.Groups = appendGroup(cred.Groups, workGID)
+		}
+		if sealGID, ok := lookupGroupID(SealGroup); ok {
+			cred.Groups = appendGroup(cred.Groups, sealGID)
+		}
+		return cred, nil
+	}
+	return runtimeCredential()
+}
 
 func credential(name string) (*syscall.Credential, error) {
 	account, err := user.Lookup(name)
@@ -38,9 +94,17 @@ func credential(name string) (*syscall.Credential, error) {
 	}, nil
 }
 
-// RuntimeUID is the runtime account when this process is root.
+// RuntimeUID returns the runtime account UID when this process is root or
+// running as the dedicated CastletUser supervisor account.
 func RuntimeUID() (int, bool) {
-	if os.Geteuid() != 0 {
+	euid := os.Geteuid()
+	allowed := euid == 0
+	if !allowed {
+		if ccred, err := credential(CastletUser); err == nil && euid == int(ccred.Uid) {
+			allowed = true
+		}
+	}
+	if !allowed {
 		return 0, false
 	}
 	cred, err := credential(RuntimeUser)
@@ -51,12 +115,12 @@ func RuntimeUID() (int, bool) {
 }
 
 // ApplyRuntime starts cmd as the runtime account when this process is root.
-// The group list is only that account's group. A non-root process is unchanged.
+// A non-root process is unchanged.
 func ApplyRuntime(cmd *exec.Cmd) error {
 	if cmd == nil || os.Geteuid() != 0 {
 		return nil
 	}
-	cred, err := credential(RuntimeUser)
+	cred, err := runtimeCredential()
 	if err != nil {
 		return err
 	}

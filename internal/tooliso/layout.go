@@ -17,9 +17,8 @@ func PrepareLayout(agentDir string) {
 	if parent == "" || parent == "." || parent == string(filepath.Separator) {
 		return
 	}
-	for _, name := range []string{".cast", ".castlet"} {
-		_ = mkdirNoFollow(filepath.Join(parent, name), 0o700)
-	}
+	_ = mkdirNoFollow(filepath.Join(parent, ".cast"), 0o750)
+	_ = mkdirNoFollow(filepath.Join(parent, ".castlet"), 0o700)
 	_ = mkdirNoFollow(StateDir(agentDir), 0o700)
 }
 
@@ -91,8 +90,8 @@ func removeStaleSeal(dir string, wanted map[string][]byte) error {
 func writePrivate(path string, body []byte) error {
 	dir := filepath.Dir(path)
 	name := filepath.Base(path)
-	if err := mkdirNoFollow(dir, 0o700); err != nil {
+	if err := mkdirNoFollow(dir, 0o750); err != nil {
 		return err
 	}
-	return WriteFresh(dir, name, body, 0o600)
+	return WriteFresh(dir, name, body, 0o640)
 }
