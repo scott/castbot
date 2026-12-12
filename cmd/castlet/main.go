@@ -56,7 +56,7 @@ func main() {
 			host = started
 			defer host.Close()
 		}
-		if err := tooliso.DropToRuntime(); err != nil {
+		if err := tooliso.DropToCastlet(); err != nil {
 			log.Fatal("castlet did not start")
 		}
 	}

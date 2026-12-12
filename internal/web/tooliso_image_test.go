@@ -44,6 +44,25 @@ const toolBootWrapper = `set -eu
 test ! -u /usr/local/bin/castbot-toolrun
 test ! -g /usr/local/bin/castbot-toolrun
 cat >/tmp/castbot-test.sh
+printf '%s\n' 'private-file' > /app/.castlet/env
+chown castlet:castlet /app/.castlet/env
+chmod 600 /app/.castlet/env
+mkdir -p /app/.cast/mcp
+printf '%s\n' 'command: /bin/true' > /app/.cast/mcp/notes.yaml
+printf '%s' 'sealed' > /app/.cast/planted
+cat > /app/.cast/agent.yaml <<'YAML'
+name: Atlas
+version: "1"
+brain:
+  instructions_file: instructions.md
+tools:
+  builtin: []
+  mcp: []
+  custom: []
+YAML
+chown -R castlet:castseal /app/.cast
+chmod 2750 /app/.cast /app/.cast/mcp
+chmod 640 /app/.cast/mcp/notes.yaml /app/.cast/planted /app/.cast/agent.yaml
 /usr/local/bin/castbot-toolrun --serve >/tmp/tool-serve.log 2>&1 &
 i=0
 while [ ! -S /run/castbot-tool.sock ]; do
@@ -61,9 +80,16 @@ exec /usr/local/bin/castbot-toolrun --as-runtime -- /bin/sh /tmp/castbot-test.sh
 const toolIsolationScript = `set -eu
 test -x /bin/bash
 grep -q '^agent:x:999:998:' /etc/passwd
+grep -q '^castlet:x:996:996:' /etc/passwd
 umask 077
-printf '%s\n' 'private-file' > /app/.castlet/env
-chmod 600 /app/.castlet/env
+if cat /app/.castlet/env >/dev/null 2>&1; then
+  echo 'runtime read castlet private file' >&2
+  exit 1
+fi
+if (printf 'tamper\n' > /app/.cast/agent.yaml) 2>/dev/null; then
+  echo 'runtime wrote sealed .cast file' >&2
+  exit 1
+fi
 mkdir -p /app/agent /app/.local/bin
 printf '%s\n' 'hello' > /app/agent/note.txt
 chmod 640 /app/agent/note.txt
@@ -230,10 +256,6 @@ agent = "/app/agent"
 os.makedirs(os.path.join(agent, "mcp"), exist_ok=True)
 with open(os.path.join(agent, "mcp", "notes.yaml"), "w", encoding="utf-8") as fh:
     fh.write("command: /bin/true\nenv:\n  NOTES_TOKEN: x\n")
-sealed = "/app/.cast/mcp"
-os.makedirs(sealed, exist_ok=True)
-with open(os.path.join(sealed, "notes.yaml"), "w", encoding="utf-8") as fh:
-    fh.write("command: /bin/true\n")
 import cast.mcp.loader as loader
 found = loader._locate_config(agent, "notes", 0)
 if found is None or not found[1].endswith("/.cast/mcp/notes.yaml"):
@@ -246,9 +268,6 @@ if seen.strip() != "from-runtime":
     raise SystemExit("runtime dir " + repr(seen))
 import pathlib
 planted = "/app/.cast/planted"
-os.makedirs("/app/.cast", exist_ok=True)
-with open(planted, "w", encoding="utf-8") as fh:
-    fh.write("sealed")
 link = "/app/agent/memory/via-link"
 os.makedirs("/app/agent/memory", exist_ok=True)
 os.symlink(planted, link)
@@ -339,17 +358,6 @@ test "$seen" = "boot file" || {
   echo 'file body' >&2
   exit 1
 }
-mkdir -p /app/.cast
-cat > /app/.cast/agent.yaml <<'YAML'
-name: Atlas
-version: "1"
-brain:
-  instructions_file: instructions.md
-tools:
-  builtin: []
-  mcp: []
-  custom: []
-YAML
 cp /app/.cast/agent.yaml /app/agent/agent.yaml
 printf '%s\n' 'Reply briefly.' > /app/agent/instructions.md
 /opt/cast/bin/python -m cast.runtime --agent-path /app/agent --port 8081 --host 127.0.0.1 >/tmp/runtime.log 2>&1 &
