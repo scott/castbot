@@ -224,8 +224,17 @@ func (s *Server) stopOne(ctx context.Context, user store.User, row store.Run) (s
 		}
 		row = fresh
 	}
+	if s.runs != nil {
+		s.runs.MarkStop(row.ID)
+	}
 	if err := s.cancelGuest(ctx, user.ID, row); err != nil {
+		if s.runs != nil {
+			s.runs.ClearStop(row.ID)
+		}
 		return stillRunning, true
+	}
+	if s.runs != nil {
+		s.runs.CommitStop(row.ID)
 	}
 	_, _, changed, err := s.store.StopRun(ctx, user.ID, row.ID, true)
 	if err != nil {
