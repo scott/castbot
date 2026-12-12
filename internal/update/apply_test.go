@@ -809,3 +809,23 @@ func TestValidatedDBPathRejectsInjectionAndEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRefusesWhenLockHeld(t *testing.T) {
+	l := newLayout(t, RuntimeImagePrefix+prevSHA())
+	chk := mustPack(t, "0.20261124.2", nextSHA(), imageSHA(), store.SchemaVersion, "ahead")
+	cfg := l.base(t, chk)
+	lockPath := filepath.Join(l.root, ".deploy.lock")
+	cfg.LockFile = lockPath
+
+	unlock, err := acquireApplyLock(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	err = Apply(context.Background(), cfg)
+	if err == nil || err.Error() != "refused" {
+		t.Fatalf("expected refused when lock held, got %v", err)
+	}
+	l.assertUnswitched(t)
+}
