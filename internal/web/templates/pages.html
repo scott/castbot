@@ -633,6 +633,7 @@
 </div>
 <div id="toasts">{{template "toastList" .}}{{template "flashToast" .}}</div>
 {{if .Vault.Drawer}}{{template "vaultDrawer" .}}{{end}}
+{{if and (eq .Page "page") (not .Doc.Missing)}}{{template "hostedEditor" .Doc}}{{end}}
 {{if .Vault.ModalOpen}}{{template "vaultModal" .}}{{end}}
 {{if .Replace.Confirm}}{{template "replaceModal" .}}{{end}}
 {{if .Replace.UpgradeConfirm}}{{template "resizeModal" .}}{{end}}

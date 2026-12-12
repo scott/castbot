@@ -12,7 +12,7 @@ import (
 const agentPagePreview = 5
 
 type pageLinkView struct {
-	Title, Token, Sub string
+	Title, Token, Sub, Link string
 }
 
 // attachPageCards writes one card per page this run saved.
@@ -101,9 +101,16 @@ func (s *Server) pageLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Page = "pages"
 	p.Title = "Pages"
-	p.OwnedPages = pageLinks(owned, user.WorkspaceName)
-	p.SharedPages = pageLinks(shared, user.WorkspaceName)
+	p.OwnedPages = withShareLinks(r, pageLinks(owned, user.WorkspaceName))
+	p.SharedPages = withShareLinks(r, pageLinks(shared, user.WorkspaceName))
 	s.render(w, http.StatusOK, "app", finish(p))
+}
+
+func withShareLinks(r *http.Request, views []pageLinkView) []pageLinkView {
+	for i := range views {
+		views[i].Link = pageURL(r, views[i].Token)
+	}
+	return views
 }
 
 func pageLinks(rows []store.Page, workspaceName string) []pageLinkView {

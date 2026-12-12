@@ -45,6 +45,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     var dialog = document.querySelector(".modal[role=dialog], .drawer");
+    if (dialog && dialog.closest("[hidden]")) dialog = null;
     if (dialog) {
       var cancel = dialog.querySelector("a.btn, a.ibtn");
       if (cancel) window.location.href = cancel.href;
