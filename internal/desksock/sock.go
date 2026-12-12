@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -44,6 +45,12 @@ func AcceptKey(key string) string {
 // Dial completes a websocket handshake and returns the connection.
 // Reads include any bytes the handshake buffered. Writes are raw frames.
 func Dial(ctx context.Context, rawURL string, header http.Header) (net.Conn, error) {
+	return DialCheck(ctx, rawURL, header, nil)
+}
+
+// DialCheck completes a websocket handshake, validates the 101 response
+// headers via check when non-nil, and returns the connection.
+func DialCheck(ctx context.Context, rawURL string, header http.Header, check func(http.Header) error) (net.Conn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("address")
@@ -61,8 +68,13 @@ func Dial(ctx context.Context, rawURL string, header http.Header) (net.Conn, err
 	if err != nil {
 		return nil, err
 	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
 	if u.Scheme == "https" {
-		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname()})
+		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			conn.Close()
 			return nil, err
@@ -95,22 +107,52 @@ func Dial(ctx context.Context, rawURL string, header http.Header) (net.Conn, err
 		return nil, err
 	}
 	br := bufio.NewReader(conn)
-	status, err := br.ReadString('\n')
+	status, err := readHeaderLine(br, 4096)
 	if err != nil || !strings.Contains(status, " 101 ") {
 		conn.Close()
 		return nil, errors.New("upgrade")
 	}
-	for {
-		line, err := br.ReadString('\n')
+	respHeader := http.Header{}
+	for i := 0; i < 64; i++ {
+		line, err := readHeaderLine(br, 8192)
 		if err != nil {
 			conn.Close()
 			return nil, err
 		}
-		if line == "\r\n" {
+		if line == "\r\n" || line == "\n" {
 			break
 		}
+		k, v, ok := strings.Cut(strings.TrimRight(line, "\r\n"), ":")
+		if ok {
+			respHeader.Add(strings.TrimSpace(k), strings.TrimSpace(v))
+		}
 	}
+	if check != nil {
+		if err := check(respHeader); err != nil {
+			conn.Close()
+			return nil, err
+		}
+	}
+	_ = conn.SetDeadline(time.Time{})
 	return preface{Conn: conn, r: br}, nil
+}
+
+func readHeaderLine(br *bufio.Reader, limit int) (string, error) {
+	var out strings.Builder
+	for {
+		frag, isPrefix, err := br.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		if out.Len()+len(frag) > limit {
+			return "", errors.New("header too long")
+		}
+		out.Write(frag)
+		if !isPrefix {
+			out.WriteString("\r\n")
+			return out.String(), nil
+		}
+	}
 }
 
 // Hijack writes the 101 response and returns a conn whose reads include

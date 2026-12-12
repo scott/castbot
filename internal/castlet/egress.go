@@ -78,6 +78,8 @@ func (s *Supervisor) ServeEgress(w http.ResponseWriter, r *http.Request) {
 		s.egressAgents(w, r)
 	case r.URL.Path == "/desktop-handback" && r.Method == http.MethodPost:
 		s.egressDesktopHandback(w, r)
+	case r.URL.Path == "/desktop-call" && r.Method == http.MethodPost:
+		s.egressDesktopCall(w, r)
 	case strings.HasPrefix(r.URL.Path, "/git/"):
 		s.egressRaw(w, r, "/git/")
 	case strings.HasPrefix(r.URL.Path, "/upstream/"):

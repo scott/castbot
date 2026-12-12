@@ -81,7 +81,7 @@ func (c *chromeDriver) Open(ctx context.Context, opt OpenOpt) error {
 	_ = os.Setenv("XAUTHORITY", xauth)
 	root := filepath.Dir(opt.Downloads)
 	session := false
-	if wm, home := startDesktopWM(display, xauth, root); wm != nil {
+	if wm, home := startDesktopWM(display, xauth, root, opt.LaunchToken); wm != nil {
 		c.wm = wm
 		c.home = home
 		session = true

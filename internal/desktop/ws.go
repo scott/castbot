@@ -48,7 +48,11 @@ func acceptWS(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 	}
 	sum := sha1.Sum([]byte(key + wsGUID))
 	accept := base64.StdEncoding.EncodeToString(sum[:])
-	if _, err := fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept); err != nil {
+	extra := ""
+	if auth := strings.TrimSpace(w.Header().Get(HeaderServerAuth)); auth != "" && !strings.ContainsAny(auth, "\r\n") {
+		extra = HeaderServerAuth + ": " + auth + "\r\n"
+	}
+	if _, err := fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n", accept, extra); err != nil {
 		conn.Close()
 		return nil, err
 	}

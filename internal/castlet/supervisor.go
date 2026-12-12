@@ -55,10 +55,11 @@ type Config struct {
 	AgentDir   string
 	// LocalDir is the package prefix copied with the archive.
 	// Empty uses /app/.local when AgentDir is /app/agent.
-	LocalDir   string
-	RuntimeURL string
-	RuntimeCmd []string
-	Token      string
+	LocalDir     string
+	RuntimeURL   string
+	RuntimeCmd   []string
+	Token        string
+	DesktopToken string
 	// AllowHTTP keeps the local test control plane on http.
 	// The castlet command leaves this false, so a real boot requires https.
 	AllowHTTP bool
@@ -72,6 +73,7 @@ type Supervisor struct {
 
 	mu           sync.Mutex
 	reloadMu     sync.Mutex
+	desktopMu    sync.Mutex
 	journalMu    sync.Mutex
 	archiveMu    sync.Mutex
 	cliMu        sync.Mutex
@@ -93,6 +95,8 @@ type Supervisor struct {
 	token        string
 	runtimeToken string
 	modelGate    string
+	desktopToken string
+	desktopAddr  string
 	ready        bool
 	version      string
 	sha          string
@@ -173,6 +177,15 @@ func New(cfg Config) (*Supervisor, error) {
 		return nil, err
 	}
 	s.modelGate = hex.EncodeToString(gate)
+	if cfg.DesktopToken != "" {
+		s.desktopToken = cfg.DesktopToken
+	} else {
+		deskTok := make([]byte, 32)
+		if _, err := rand.Read(deskTok); err != nil {
+			return nil, err
+		}
+		s.desktopToken = hex.EncodeToString(deskTok)
+	}
 	return s, nil
 }
 
