@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -248,5 +249,88 @@ func TestOwnerManagesPeople(t *testing.T) {
 	}
 	if blair.ID == "" {
 		t.Fatal("blair missing")
+	}
+}
+
+type capturePush struct {
+	*host.Fake
+	mu     sync.Mutex
+	pushed []string
+}
+
+func (c *capturePush) PushCLI(_ context.Context, _ string, _ string, body []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pushed = append(c.pushed, string(body))
+	return nil
+}
+
+func TestRemoveMemberPushesRevokedCLITokens(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ip := "203.0.113.78:9"
+	const password = "correct-horse-1"
+	owner, ownerSecret := h.account("cli-rm-owner@example.com", "Alex Owner", password)
+	pip := acceptMember(t, h, owner, "cli-rm-pip@example.com", "Pip Member", password)
+	other := acceptMember(t, h, owner, "cli-rm-other@example.com", "Sam Member", password)
+
+	sec, err := h.st.SystemSection(ctx, pip.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, _, err := h.st.CreateAgent(ctx, pip.ID, store.AgentInput{SectionID: sec.ID, Name: "PipCliBot", Title: "Helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokID, _, err := h.st.IssueCLIToken(ctx, pip.ID, bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake := host.NewFake()
+	cap := &capturePush{Fake: fake}
+	h.srv.SetHost(cap, "example.invalid/castbot-runtime:s07", "https://castbot.example")
+	if _, err := h.st.BeginVM(ctx, pip.ID, bot.ID, host.MachineName(bot.Name, bot.ID), "example.invalid/castbot-runtime:s07"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.FinishVM(ctx, pip.ID, bot.ID, "vm-pip-cli", "https://pip.microvm.ondigitalocean.com", "running", ""); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := h.st.IssueBootstrap(ctx, pip.ID, bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentToken, err := h.st.ExchangeBootstrap(ctx, bot.ID, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SaveVMToken(ctx, bot.ID, agentToken); err != nil {
+		t.Fatal(err)
+	}
+	fake.Machines["vm-pip-cli"] = host.Machine{ID: "vm-pip-cli", State: "running", Endpoint: "https://pip.microvm.ondigitalocean.com"}
+
+	// A regular member cannot remove another member or revoke their CLI tokens.
+	h.loginPassword(other.Email, password, ip)
+	code, _, _ := h.do(http.MethodPost, "/settings/people/"+pip.ID+"/remove", h.form(url.Values{"confirm": {"yes"}}), ip, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("non-owner remove returned %d, want 404", code)
+	}
+	h.logout(ip)
+
+	// Owner removes pip: CLI token must be revoked in DB and pushed to the VM.
+	h.login(owner.Email, password, ownerSecret, ip, false)
+	code, _, hdr := h.do(http.MethodPost, "/settings/people/"+pip.ID+"/remove", h.form(url.Values{"confirm": {"yes"}}), ip, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/settings#people" {
+		t.Fatalf("owner remove returned %d %s", code, hdr.Get("Location"))
+	}
+	hashes, err := h.st.ListCLITokenHashes(ctx, owner.ID, bot.ID)
+	if err != nil || len(hashes) != 1 || hashes[0].ID != tokID || !hashes[0].Revoked {
+		t.Fatalf("expected revoked token hash, got %+v %v", hashes, err)
+	}
+	cap.mu.Lock()
+	pushed := append([]string(nil), cap.pushed...)
+	cap.mu.Unlock()
+	if len(pushed) != 1 || !strings.Contains(pushed[0], `"revoked":true`) || !strings.Contains(pushed[0], tokID) {
+		t.Fatalf("expected PushCLI with revoked token, got %v", pushed)
 	}
 }
