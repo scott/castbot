@@ -250,7 +250,7 @@ CREATE TABLE IF NOT EXISTS agent_vms (
   created_running_at TEXT,
   observe_boot INTEGER NOT NULL DEFAULT 1,
   state_gen INTEGER NOT NULL DEFAULT 0,
-  model_proxy INTEGER NOT NULL DEFAULT 0,
+  model_proxy INTEGER NOT NULL DEFAULT 1,
   deleted_at TEXT
 );
 

@@ -422,8 +422,11 @@ func TestMachinePullIsGrantPlusModelKey(t *testing.T) {
 	token := readyMachine(t, h, fake, agent, "vm-pull", "running")
 	ip := "203.0.113.86:9"
 	code, body, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{"Authorization": "Bearer " + token})
-	if code != http.StatusOK || !strings.Contains(body, "GRANTED_TOKEN") || !strings.Contains(body, granted) || !strings.Contains(body, modelKey) {
-		t.Fatal("pull missing a granted secret or the model key")
+	if code != http.StatusOK || !strings.Contains(body, "GRANTED_TOKEN") || !strings.Contains(body, granted) {
+		t.Fatal("pull missing a granted secret")
+	}
+	if strings.Contains(body, modelKey) {
+		t.Fatal("new model-proxy VM received raw model key")
 	}
 	if strings.Contains(body, "OTHER_TOKEN") || strings.Contains(body, other) {
 		t.Fatal("pull included a secret that was not granted")

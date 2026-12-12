@@ -383,7 +383,7 @@ func TestMissingProviderKeyFailsFast(t *testing.T) {
 		}
 	}
 	code, secrets, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{"Authorization": "Bearer " + token})
-	if code != 200 || !strings.Contains(secrets, "DIGITALOCEAN_MODEL_ACCESS_KEY") || !strings.Contains(secrets, "fixture-s07-key") { // gitleaks:allow
+	if code != 200 || strings.Contains(secrets, "DIGITALOCEAN_MODEL_ACCESS_KEY") || strings.Contains(secrets, "fixture-s07-key") { // gitleaks:allow
 		t.Fatalf("secrets %d", code)
 	}
 	code, page, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/secrets", "", ip, nil)

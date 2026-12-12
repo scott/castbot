@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/scott/castbot/internal/secretask"
 	"github.com/scott/castbot/internal/selftool"
 	"github.com/scott/castbot/internal/settingstool"
+	"github.com/scott/castbot/internal/store"
 )
 
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
@@ -167,13 +169,31 @@ func (s *Server) writeSecrets(w http.ResponseWriter, r *http.Request, userID str
 		if plain == "" {
 			plain = bearerToken(r.Header.Get("X-Cast-Authorization"))
 		}
-		_, vmID, _ := s.store.MachineForAgentToken(r.Context(), agent.ID, plain)
+		_, vmID, vmErr := s.store.MachineForAgentToken(r.Context(), agent.ID, plain)
+		if vmErr != nil && !errors.Is(vmErr, store.ErrNotFound) {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
 		sticky, stickyErr := s.store.ModelProxy(r.Context(), userID, agent.ID, vmID)
 		if stickyErr != nil {
-			sticky = false
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		if !sticky && vmID == "" {
+			if _, liveErr := s.store.LiveVM(r.Context(), userID, agent.ID); errors.Is(liveErr, store.ErrNotFound) {
+				sticky = true
+			} else if liveErr != nil {
+				http.Error(w, "Error", http.StatusInternalServerError)
+				return
+			}
 		}
 		if header {
-			if ok, err := s.store.MarkModelProxy(r.Context(), userID, agent.ID, vmID); err == nil && ok {
+			ok, markErr := s.store.MarkModelProxy(r.Context(), userID, agent.ID, vmID)
+			if markErr != nil {
+				http.Error(w, "Error", http.StatusInternalServerError)
+				return
+			}
+			if ok {
 				sticky = true
 			}
 		}

@@ -75,8 +75,8 @@ func (s *Store) BeginVM(ctx context.Context, userID, agentID, name, image string
 		return VM{}, err
 	}
 	stamp := s.stamp(s.Now())
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, created_at, observe_boot, state_gen)
-VALUES (?, ?, ?, ?, 'pending', ?, '', ?, 'creating', '', ?, 1, 1)`, id, agent.WorkspaceID, userID, agentID, name, image, stamp); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, created_at, observe_boot, state_gen, model_proxy)
+VALUES (?, ?, ?, ?, 'pending', ?, '', ?, 'creating', '', ?, 1, 1, 1)`, id, agent.WorkspaceID, userID, agentID, name, image, stamp); err != nil {
 		return VM{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'provisioning', activity = 'Starting' WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID); err != nil {
