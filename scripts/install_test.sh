@@ -263,7 +263,7 @@ cache="$prefix/opt/castbot/update.json"
 [[ ! -s "$cache" ]] || fail "update cache was not empty"
 
 envfile="$prefix/etc/castbot/castbot.env"
-[[ "$(stat -c '%a' "$envfile")" == "600" ]] || fail "env mode"
+[[ "$(stat -c '%a' "$envfile")" == "640" ]] || fail "env mode"
 grep -q '^CASTBOT_SESSION_KEY=' "$envfile" || fail "session key"
 grep -q '^CASTBOT_SECRETS_KEY=' "$envfile" || fail "secrets key"
 grep -q '^CASTBOT_PUBLIC_URL=https://bot.example.com$' "$envfile" || fail "public url"

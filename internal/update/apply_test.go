@@ -557,7 +557,7 @@ func newLayout(t *testing.T, image string) applyLayout {
 		fmt.Fprintf(&text, "CASTBOT_IMAGE=%s\n", image)
 	}
 	envPath := filepath.Join(root, "castbot.env")
-	if err := os.WriteFile(envPath, []byte(text.String()), 0o600); err != nil {
+	if err := os.WriteFile(envPath, []byte(text.String()), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	uid, gid := currentIDs(t)
@@ -631,11 +631,15 @@ func (l applyLayout) assertEnvOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o640 {
 		t.Fatalf("env mode %o", info.Mode().Perm())
 	}
+	wantUID := l.uid
+	if os.Geteuid() == 0 {
+		wantUID = 0
+	}
 	sys, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(sys.Uid) != l.uid || int(sys.Gid) != l.gid {
+	if !ok || int(sys.Uid) != wantUID || int(sys.Gid) != l.gid {
 		t.Fatal("env owner changed")
 	}
 }
@@ -785,4 +789,23 @@ func writeApplyFixture() error {
 		return err
 	}
 	return os.WriteFile(pubPath, public, 0o600)
+}
+
+func TestValidatedDBPathRejectsInjectionAndEscapes(t *testing.T) {
+	root := t.TempDir()
+	good := filepath.Join(root, "data", "castbot.db")
+	if got, err := validatedDBPath([]byte("CASTBOT_DB="+good+"\n"), root); err != nil || got != good {
+		t.Fatalf("valid db path rejected: %q %v", got, err)
+	}
+	for _, bad := range []string{
+		filepath.Join(root, "data", "castbot.db?_pragma=query_only(0)"),
+		filepath.Join(root, "data", "castbot.db#frag"),
+		"/etc/shadow",
+		"relative/castbot.db",
+		filepath.Join(root, "..", "outside.db"),
+	} {
+		if _, err := validatedDBPath([]byte("CASTBOT_DB="+bad+"\n"), root); err == nil {
+			t.Errorf("validatedDBPath accepted %q", bad)
+		}
+	}
 }

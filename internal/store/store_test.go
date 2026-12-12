@@ -185,6 +185,20 @@ func TestLockout(t *testing.T) {
 	}
 }
 
+func TestSQLiteFileURIEscapesSpecialChars(t *testing.T) {
+	uri, err := sqliteFileURI("/tmp/a?b#c%d.db", "_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "file:/tmp/a%3Fb%23c%25d.db?_pragma=foreign_keys(1)"
+	if uri != want {
+		t.Fatalf("uri = %q, want %q", uri, want)
+	}
+	if _, err := sqliteFileURI("/tmp/bad\n.db", ""); err == nil {
+		t.Fatal("expected newline path rejection")
+	}
+}
+
 func TestTOTPReplay(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
