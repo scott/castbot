@@ -487,6 +487,18 @@ func (s *Server) executeHandoff(ctx context.Context, userID, senderID, messageID
 	switch th.Kind {
 	case "dm":
 		chiefID = th.AgentID
+		if msg.AuthorKind != "user" || msg.AuthorID != userID {
+			return nil, store.ErrRejected
+		}
+		if senderID == chiefID {
+			if boundID, ok := s.activeRunPromptMessageID(ctx, userID, senderID, th.ID); ok {
+				if boundID != msg.ID {
+					return nil, store.ErrRejected
+				}
+			} else if latestID, lerr := s.store.LatestOwnerMessageID(ctx, userID, th.ID); lerr != nil || latestID != msg.ID {
+				return nil, store.ErrRejected
+			}
+		}
 		ownerMessageID = msg.ID
 	case "agent_dm", "agent_chat":
 		job, jerr := s.store.JobForThread(ctx, userID, th.ID)
@@ -541,6 +553,9 @@ func (s *Server) specialistHandoff(ctx context.Context, userID, senderID, chiefI
 	if !on {
 		return nil, store.ErrRejected
 	}
+	if err := s.store.ClaimRelayTurn(ctx, userID, job.ID); err != nil {
+		return nil, err
+	}
 	spec, err := s.store.GetAgent(ctx, userID, senderID)
 	if err != nil {
 		return nil, err
@@ -572,6 +587,25 @@ func (s *Server) specialistHandoff(ctx context.Context, userID, senderID, chiefI
 	}
 	s.startChief(ctx, userID, chief.ID, job.OwnerThreadID, note.ID, prompt)
 	return []string{thread.ID}, nil
+}
+
+func (s *Server) activeRunPromptMessageID(ctx context.Context, userID, agentID, threadID string) (string, bool) {
+	rows, err := s.store.ListOpenRuns(ctx, userID)
+	if err != nil {
+		return "", false
+	}
+	for _, row := range rows {
+		if row.AgentID != agentID || row.ThreadID != threadID {
+			continue
+		}
+		if m, err := s.store.UserMessageForRun(ctx, userID, row.ID); err == nil && m.ID != "" {
+			return m.ID, true
+		}
+		if pid, err := s.store.PromptMessageID(ctx, userID, row.ID); err == nil && pid != "" {
+			return pid, true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) withRoster(ctx context.Context, job run.Job, req runtime.Send) runtime.Send {

@@ -788,6 +788,9 @@ func (s *Store) migrateV25() error {
 )`); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("agent_jobs", "relay_turns", `ALTER TABLE agent_jobs ADD COLUMN relay_turns INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_jobs_message ON agent_jobs(user_id, owner_message_id)`); err != nil {
 		return err
 	}
