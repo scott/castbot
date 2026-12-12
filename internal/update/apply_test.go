@@ -66,6 +66,37 @@ func TestApplyDefaults(t *testing.T) {
 	if !strings.Contains(body, "Defaults:castbot env_reset") || !strings.Contains(body, `secure_path="/usr/sbin:/usr/bin:/sbin:/bin"`) {
 		t.Fatal("sudoers defaults")
 	}
+	if !strings.Contains(text, `install_root -m 0755 "$built" "$APP_DIR/releases/${SHA}/castbot"`) {
+		t.Fatal("install.sh must install release binary as root")
+	}
+	if strings.Contains(text, `install_owned -m 0755 "$built" "$APP_DIR/releases/${SHA}/castbot"`) {
+		t.Fatal("install.sh must not install release binary owned by service user")
+	}
+}
+
+func TestInstallBinaryRootOwned(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	dest := filepath.Join(dir, "releases", "abc", "castbot")
+	if err := os.WriteFile(src, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBinary(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("mode %o", info.Mode().Perm())
+	}
+	if os.Geteuid() == 0 {
+		sys, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || sys.Uid != 0 || sys.Gid != 0 {
+			t.Fatalf("expected root:root ownership, got %d:%d", sys.Uid, sys.Gid)
+		}
+	}
 }
 
 func TestApplyDevDoesNotFetch(t *testing.T) {

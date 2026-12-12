@@ -25,7 +25,9 @@ import (
 )
 
 const (
-	// DefaultOwner and DefaultGroup own the installed binary and the env file.
+	// DefaultOwner and DefaultGroup own the env file. Installed release
+	// binaries stay owned by root so the service user cannot overwrite the
+	// executable run by the sudo update helper.
 	DefaultOwner = "castbot"
 	DefaultGroup = "castbot"
 	// WrapperPath is the only command the service account may run as root.
@@ -148,7 +150,7 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	if err := matchAsset(tmpName, fetched.Sums, asset); err != nil {
 		return failApply(backupID, "refused")
 	}
-	if err := installBinary(tmpName, dest, uid, gid); err != nil {
+	if err := installBinary(tmpName, dest); err != nil {
 		return failApply(backupID, "refused")
 	}
 	if err := writeNext(filepath.Join(cfg.Root, "releases", m.Commit, "VERSION"), m.Version+"\n", 0o644); err != nil {
@@ -473,7 +475,7 @@ func lookupOwner(owner, group string) (int, int, error) {
 	return uid, gid, nil
 }
 
-func installBinary(src, dest string, uid, gid int) error {
+func installBinary(src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -496,9 +498,11 @@ func installBinary(src, dest string, uid, gid int) error {
 		os.Remove(part)
 		return err
 	}
-	if err := chownFile(part, uid, gid); err != nil {
-		os.Remove(part)
-		return err
+	if os.Geteuid() == 0 {
+		if err := os.Chown(part, 0, 0); err != nil {
+			os.Remove(part)
+			return err
+		}
 	}
 	if err := os.Chmod(part, 0o755); err != nil {
 		os.Remove(part)
@@ -640,6 +644,12 @@ func writeNext(path, text string, mode os.FileMode) error {
 	next := path + ".next"
 	if err := os.WriteFile(next, []byte(text), mode); err != nil {
 		return err
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(next, 0, 0); err != nil {
+			os.Remove(next)
+			return err
+		}
 	}
 	return os.Rename(next, path)
 }
