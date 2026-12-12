@@ -218,9 +218,7 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 	if err == nil && endpoint != "" && token != "" {
 		vm, verr := s.store.LiveVM(detach(ctx), userID, agent.ID)
 		if verr == nil {
-			pctx, pcancel := context.WithTimeout(detach(ctx), 90*time.Second)
-			s.probeGuest(pctx, h, userID, agent.ID, vm, endpoint, token, started)
-			pcancel()
+			s.probeGuest(ctx, h, userID, agent.ID, vm, endpoint, token, started)
 		}
 	}
 }
