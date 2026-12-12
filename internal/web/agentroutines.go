@@ -48,6 +48,9 @@ func (s *Server) maybeRoutine(job run.Job) {
 	if job.UserID == "" || job.RunID == "" || job.AgentID == "" {
 		return
 	}
+	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
+		return
+	}
 	reply, err := s.store.LatestAgentReply(ctx, job.UserID, job.RunID)
 	if err != nil {
 		return
