@@ -63,8 +63,8 @@ func LoadFile(path string) (Config, error) {
 	if !fi.Mode().IsRegular() {
 		return Config{}, errors.New("env file must be a regular file")
 	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		return Config{}, fmt.Errorf("env file %s is mode %o, want 0600", path, perm)
+	if perm := fi.Mode().Perm(); perm != 0o600 && perm != 0o640 {
+		return Config{}, fmt.Errorf("env file %s is mode %o, want 0600 or 0640", path, perm)
 	}
 	f, err := os.Open(path)
 	if err != nil {

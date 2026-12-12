@@ -84,9 +84,29 @@ type Options struct {
 	SecretsKey []byte
 }
 
+// sqliteFileURI builds a safe SQLite file: URI by escaping URI-significant
+// characters (% ? #) in path so a filename cannot inject SQLite URI pragmas.
+func sqliteFileURI(path, query string) (string, error) {
+	if path == "" || strings.ContainsAny(path, "\x00\r\n") {
+		return "", ErrInvalid
+	}
+	escaped := strings.NewReplacer(
+		"%", "%25",
+		"?", "%3F",
+		"#", "%23",
+	).Replace(path)
+	if query == "" {
+		return "file:" + escaped, nil
+	}
+	return "file:" + escaped + "?" + query, nil
+}
+
 // Open opens a SQLite database in WAL mode and runs migrations.
 func Open(path string, opt Options) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	dsn, err := sqliteFileURI(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

@@ -19,10 +19,11 @@ func (s *Store) SnapshotDB(ctx context.Context, dest string) error {
 // InspectDB opens a snapshot read-only and returns its schema version.
 // It does not migrate the file. integrity_check must report ok.
 func InspectDB(ctx context.Context, path string) (int, error) {
-	if path == "" || strings.ContainsAny(path, "\x00\r\n") {
-		return 0, ErrInvalid
+	dsn, err := sqliteFileURI(path, "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return 0, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return 0, err
 	}

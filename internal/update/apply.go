@@ -98,7 +98,10 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	if err != nil {
 		return failApply("", "refused")
 	}
-	dbPath := dbPathFrom(envBody, cfg.Root)
+	dbPath, err := validatedDBPath(envBody, cfg.Root)
+	if err != nil {
+		return failApply("", "refused")
+	}
 	dataDir := filepath.Dir(dbPath)
 	need, err := spaceNeed(dbPath, dataDir, asset.Size)
 	if err != nil {
@@ -112,6 +115,10 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	if err != nil || freeData < need {
 		return failApply("", "refused")
 	}
+	uid, gid, err := lookupOwner(cfg.Owner, cfg.Group)
+	if err != nil {
+		return failApply("", "refused")
+	}
 	st, err := store.Open(dbPath, store.Options{Now: cfg.Now})
 	if err != nil {
 		return failApply("", "refused")
@@ -120,6 +127,9 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	defer func() {
 		if closeStore {
 			st.Close()
+		}
+		if os.Geteuid() == 0 {
+			chownDBFiles(dbPath, uid, gid)
 		}
 	}()
 	n, err := inflightOf(ctx, cfg, st)
@@ -130,9 +140,9 @@ func Apply(ctx context.Context, cfg ApplyConfig) error {
 	if err != nil {
 		return failApply("", "backup failed")
 	}
-	uid, gid, err := lookupOwner(cfg.Owner, cfg.Group)
-	if err != nil {
-		return failApply(backupID, "refused")
+	if os.Geteuid() == 0 {
+		_ = chownTree(filepath.Join(dataDir, "backups"), uid, gid)
+		chownDBFiles(dbPath, uid, gid)
 	}
 	dest := filepath.Join(cfg.Root, "releases", m.Commit, "castbot")
 	tmp, err := os.CreateTemp("", "castbot-asset-*")
@@ -226,7 +236,11 @@ func (cfg ApplyConfig) defaults() ApplyConfig {
 	}
 	if cfg.SchemaOf == nil {
 		cfg.SchemaOf = func(ctx context.Context) (int, error) {
-			return store.InspectDB(ctx, dbPathFrom(mustRead(cfg.EnvFile), cfg.Root))
+			dbPath, err := validatedDBPath(mustRead(cfg.EnvFile), cfg.Root)
+			if err != nil {
+				return 0, err
+			}
+			return store.InspectDB(ctx, dbPath)
 		}
 	}
 	if cfg.Health == nil {
@@ -357,7 +371,7 @@ func readCurrent(root string) (string, string, error) {
 
 func readEnvImage(path string) ([]byte, string, error) {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	if err != nil || !info.Mode().IsRegular() || (info.Mode().Perm() != 0o600 && info.Mode().Perm() != 0o640) {
 		return nil, "", errors.New("env file is unexpected")
 	}
 	body, err := os.ReadFile(path)
@@ -400,6 +414,56 @@ func dbPathFrom(body []byte, root string) string {
 		}
 	}
 	return filepath.Join(root, "data", "castbot.db")
+}
+
+func validatedDBPath(body []byte, root string) (string, error) {
+	raw := dbPathFrom(body, root)
+	if raw == "" || strings.ContainsAny(raw, "\x00\r\n?#") || !filepath.IsAbs(raw) {
+		return "", errors.New("db path refused")
+	}
+	cleanRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	cleanPath := filepath.Clean(raw)
+	rel, err := filepath.Rel(cleanRoot, cleanPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("db path outside root")
+	}
+	if realRoot, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		if realDir, err := filepath.EvalSymlinks(filepath.Dir(cleanPath)); err == nil {
+			relReal, err := filepath.Rel(realRoot, realDir)
+			if err != nil || relReal == ".." || strings.HasPrefix(relReal, ".."+string(filepath.Separator)) {
+				return "", errors.New("db path symlink escape")
+			}
+		}
+	}
+	if info, err := os.Lstat(cleanPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("db path symlink")
+	}
+	return cleanPath, nil
+}
+
+func chownDBFiles(dbPath string, uid, gid int) {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		p := dbPath + suffix
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+			_ = os.Chown(p, uid, gid)
+		}
+	}
+}
+
+func chownTree(dir string, uid, gid int) error {
+	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		_ = os.Chown(p, uid, gid)
+		return nil
+	})
 }
 
 func mustRead(path string) []byte {
@@ -624,10 +688,14 @@ func writeOwned(path string, body []byte, uid, gid int) error {
 	if _, err := tmp.Write(body); err != nil {
 		return err
 	}
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(0o640); err != nil {
 		return err
 	}
-	if err := chownFile(name, uid, gid); err != nil {
+	ownerUID := uid
+	if os.Geteuid() == 0 {
+		ownerUID = 0
+	}
+	if err := chownFile(name, ownerUID, gid); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {

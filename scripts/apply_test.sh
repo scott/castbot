@@ -304,7 +304,7 @@ if grep -F -q "ghcr.io/scott/castbot-runtime:${image}" "$roll/etc/castbot/castbo
   fail "new image left in place"
 fi
 find "$roll/opt/castbot/data/backups" -mindepth 1 -maxdepth 1 -type d | grep -q . || fail "rollback backup missing"
-[[ "$(stat -c '%a' "$roll/etc/castbot/castbot.env")" == "600" ]] || fail "rollback env mode"
+[[ "$(stat -c '%a' "$roll/etc/castbot/castbot.env")" == "640" ]] || fail "rollback env mode"
 [[ "$(stat -c '%u' "$roll/etc/castbot/castbot.env")" == "$uid_before" ]] || fail "rollback env owner changed"
 [[ "$(tr -d '[:space:]' < "$roll/run/restarts")" == "2" ]] || fail "rollback restarts"
 
