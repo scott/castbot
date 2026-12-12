@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -223,7 +226,8 @@ func (c Commands) Argv(connection string) []string {
 	}
 }
 
-// Pool reuses one session per connection and stops it when idle.
+// Pool reuses one session per user, connection, and token hash and stops it
+// when idle. Sessions are never shared across users or credentials.
 type Pool struct {
 	mu       sync.Mutex
 	cmds     Commands
@@ -238,17 +242,53 @@ func NewPool(cmds Commands) *Pool {
 	return &Pool{cmds: cmds, sessions: map[string]*Session{}}
 }
 
-// RoundTrip sends rpc to the host process. The token is passed only into the child.
+func poolKey(userID, connection, token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return userID + ":" + connection + ":" + hex.EncodeToString(sum[:])
+}
+
+// Evict stops and removes all cached sessions for userID and connection.
+func (p *Pool) Evict(userID, connection string) {
+	if p == nil {
+		return
+	}
+	prefix := userID + ":" + connection + ":"
+	p.mu.Lock()
+	var stop []*Session
+	for k, s := range p.sessions {
+		if strings.HasPrefix(k, prefix) {
+			stop = append(stop, s)
+			delete(p.sessions, k)
+		}
+	}
+	p.mu.Unlock()
+	for _, s := range stop {
+		if s != nil {
+			s.Stop()
+		}
+	}
+}
+
+// RoundTrip sends rpc to the host process keyed by connection and token hash.
 func (p *Pool) RoundTrip(ctx context.Context, connection, token string, rpc []byte) ([]byte, error) {
+	return p.RoundTripFor(ctx, "", connection, token, rpc)
+}
+
+// RoundTripFor sends rpc to a host process isolated to userID, connection, and
+// token. The token is passed only into that child process.
+func (p *Pool) RoundTripFor(ctx context.Context, userID, connection, token string, rpc []byte) ([]byte, error) {
 	argv := p.cmds.Argv(connection)
 	if len(argv) == 0 {
 		return nil, errors.New("no command")
 	}
+	key := poolKey(userID, connection, token)
 	p.mu.Lock()
-	s := p.sessions[connection]
-	if s != nil && !s.Alive() {
-		s = nil
+	for k, existing := range p.sessions {
+		if existing != nil && !existing.Alive() {
+			delete(p.sessions, k)
+		}
 	}
+	s := p.sessions[key]
 	if s == nil {
 		var err error
 		s, err = StartSession(argv, EnvKey(connection), token, p.cmds.Idle)
@@ -256,16 +296,42 @@ func (p *Pool) RoundTrip(ctx context.Context, connection, token string, rpc []by
 			p.mu.Unlock()
 			return nil, err
 		}
-		p.sessions[connection] = s
+		p.sessions[key] = s
 	}
 	p.mu.Unlock()
 	out, err := s.Call(ctx, rpc)
 	if err != nil {
 		s.Stop()
+		p.mu.Lock()
+		if p.sessions[key] == s {
+			delete(p.sessions, key)
+		}
+		p.mu.Unlock()
 		return nil, err
 	}
-	if bytes.Contains(out, []byte(token)) {
+	if containsSecret(out, token) {
 		return []byte(`{"jsonrpc":"2.0","error":{"code":-32000,"message":"redacted"}}`), nil
 	}
 	return out, nil
+}
+
+func containsSecret(out []byte, token string) bool {
+	if token == "" {
+		return false
+	}
+	if bytes.Contains(out, []byte(token)) {
+		return true
+	}
+	if len(token) >= 8 {
+		for _, enc := range []string{
+			base64.StdEncoding.EncodeToString([]byte(token)),
+			base64.RawStdEncoding.EncodeToString([]byte(token)),
+			base64.StdEncoding.EncodeToString([]byte(token + ":")),
+		} {
+			if bytes.Contains(out, []byte(enc)) {
+				return true
+			}
+		}
+	}
+	return false
 }
