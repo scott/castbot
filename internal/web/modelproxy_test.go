@@ -89,8 +89,8 @@ func TestModelProxyOmitsTheKeyAndStreams(t *testing.T) {
 	other := proxyGuestToken(t, h, user.ID, anth.ID)
 
 	code, secrets, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{"Authorization": "Bearer " + token})
-	if code != http.StatusOK || !strings.Contains(secrets, "DIGITALOCEAN_MODEL_ACCESS_KEY") || !strings.Contains(secrets, key) {
-		t.Fatalf("old guest %d", code)
+	if code != http.StatusOK || strings.Contains(secrets, "DIGITALOCEAN_MODEL_ACCESS_KEY") || strings.Contains(secrets, key) {
+		t.Fatalf("new guest without header received raw model key: %d %s", code, secrets)
 	}
 	fp1, err := h.st.SecretFP(ctx, user.ID, agent.ID)
 	if err != nil || fp1 == "" {
@@ -217,9 +217,11 @@ func TestModelProxyStaysOffAfterTheHeader(t *testing.T) {
 	if err != nil || seen {
 		t.Fatalf("other user read %v %v", seen, err)
 	}
+	// Newly created VMs default to model_proxy=1 and never receive the raw model
+	// key even if they omit the X-Castbot-Model-Proxy header.
 	code, body, _ = h.do(http.MethodGet, "/api/castlet/agents/"+otherAgent.ID+"/secrets", "", ip, map[string]string{"Authorization": "Bearer " + otherToken})
-	if code != http.StatusOK || !strings.Contains(body, key) {
-		t.Fatalf("other machine %d %s", code, body)
+	if code != http.StatusOK || strings.Contains(body, key) || strings.Contains(body, "DIGITALOCEAN_MODEL_ACCESS_KEY") {
+		t.Fatalf("other new machine received raw key: %d %s", code, body)
 	}
 	if err := h.st.ReleaseVM(ctx, owner.ID, agent.ID); err != nil {
 		t.Fatal(err)
@@ -228,12 +230,12 @@ func TestModelProxyStaysOffAfterTheHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body = secretsOf(false)
-	if code != http.StatusOK || !strings.Contains(body, key) {
-		t.Fatalf("new machine %d %s", code, body)
+	if code != http.StatusOK || strings.Contains(body, key) || strings.Contains(body, "DIGITALOCEAN_MODEL_ACCESS_KEY") {
+		t.Fatalf("replacement new machine received raw key: %d %s", code, body)
 	}
 }
 
-func TestModelProxyFailedReplaceKeepsTheOldKey(t *testing.T) {
+func TestModelProxyFailedReplaceKeepsProxyDefault(t *testing.T) {
 	const key = "fixture-proxy-value"
 	h := newHarness(t)
 	t.Setenv("CASTBOT_PROVIDER_KEY_DIGITALOCEAN", key)
@@ -294,12 +296,12 @@ func TestModelProxyFailedReplaceKeepsTheOldKey(t *testing.T) {
 	code, body, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/secrets", "", ip, map[string]string{
 		"Authorization": "Bearer " + oldToken,
 	})
-	if code != http.StatusOK || !strings.Contains(body, key) {
-		t.Fatalf("old machine %d", code)
+	if code != http.StatusOK || strings.Contains(body, key) {
+		t.Fatalf("old proxy-default machine leaked raw key: %d %s", code, body)
 	}
 	seen, err := h.st.ModelProxy(ctx, owner.ID, agent.ID, old.ID)
-	if err != nil || seen {
-		t.Fatalf("old flag %v %v", seen, err)
+	if err != nil || !seen {
+		t.Fatalf("old flag %v %v, want true", seen, err)
 	}
 }
 
