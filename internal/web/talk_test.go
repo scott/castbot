@@ -14,6 +14,7 @@ import (
 
 	"github.com/scott/castbot/internal/handoff"
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
 )
@@ -121,7 +122,7 @@ func TestHandoffCapAndSpecialistRules(t *testing.T) {
 	client := &coordClient{specialistHold: hold}
 	h := newHarnessWith(t, client)
 	ip := "203.0.113.88:4000"
-	user, chief, specs, thread := talkCrew(t, h, ip)
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
 	ctx := context.Background()
 	msg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Eight tasks")
 	if err != nil {
@@ -175,7 +176,7 @@ func TestHandoffCapAndSpecialistRules(t *testing.T) {
 func TestHandoffAuthz(t *testing.T) {
 	h := newHarnessWith(t, &coordClient{})
 	ip := "203.0.113.89:4000"
-	user, chief, specs, thread := talkCrew(t, h, ip)
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
 	other, secret := h.account("other87@example.com", "Other", "correct-horse-1")
 	ctx := context.Background()
 	msg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Private job")
@@ -212,7 +213,7 @@ func TestSpecialistApprovalNamesAgent(t *testing.T) {
 	client := &coordClient{}
 	h := newHarnessWith(t, client)
 	ip := "203.0.113.90:4000"
-	user, chief, specs, thread := talkCrew(t, h, ip)
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
 	ctx := context.Background()
 	msg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Need a tool")
 	if err != nil {
@@ -267,7 +268,7 @@ func TestSpecialistWakeAndCap(t *testing.T) {
 	client := &coordClient{}
 	h := newHarnessWith(t, client)
 	ip := "203.0.113.91:4000"
-	user, chief, specs, thread := talkCrew(t, h, ip)
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
 	ctx := context.Background()
 	fake := host.NewFake()
 	text, _ := json.Marshal(map[string]any{
@@ -339,7 +340,7 @@ func TestSpecialistWakeAndCap(t *testing.T) {
 func TestSpecialistMachineCap(t *testing.T) {
 	h := newHarnessWith(t, &coordClient{})
 	ip := "203.0.113.92:4000"
-	user, chief, specs, thread := talkCrew(t, h, ip)
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
 	ctx := context.Background()
 	fake := host.NewFake()
 	h.srv.SetHost(fake, "example.invalid/castbot-runtime:s06", "https://castbot.example")
@@ -403,6 +404,19 @@ func talkCrew(t *testing.T, h *harness, ip string) (store.User, store.Agent, []s
 		}
 		specs = append(specs, ag)
 	}
+	return user, chief, specs, thread
+}
+
+func talkDelegatingCrew(t *testing.T, h *harness, ip string) (store.User, store.Agent, []store.Agent, store.Thread) {
+	t.Helper()
+	user, chief, specs, thread := talkCrew(t, h, ip)
+	if err := h.st.SaveAgentFields(context.Background(), user.ID, chief.ID, store.AgentInput{
+		SectionID: chief.SectionID, Name: chief.Name, Title: chief.Title, Description: chief.Description,
+		Model: chief.Model, Color: chief.Color, CanDelegate: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chief.CanDelegate = true
 	return user, chief, specs, thread
 }
 
@@ -616,3 +630,47 @@ func (s *permStream) Next() (runtime.Frame, error) {
 }
 
 func (s *permStream) Close() error { return nil }
+
+func TestDelegationBlockedWithoutCanDelegate(t *testing.T) {
+	client := &coordClient{}
+	h := newHarnessWith(t, client)
+	ip := "203.0.113.99:4000"
+	user, chief, specs, thread := talkCrew(t, h, ip)
+	ctx := context.Background()
+
+	// Disable delegation on chief.
+	if err := h.st.SaveAgentFields(ctx, user.ID, chief.ID, store.AgentInput{
+		SectionID: chief.SectionID, Name: chief.Name, Title: chief.Title, Description: chief.Description,
+		Model: chief.Model, Color: chief.Color, CanDelegate: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Do not delegate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Direct handoff endpoint must reject when CanDelegate is false.
+	code, body := postTalk(t, h, chief.ID, msg.ID, "dm", "Secret task", []string{specs[0].ID}, ip)
+	if code != http.StatusConflict {
+		t.Fatalf("handoff without CanDelegate returned %d %s, want 409", code, body)
+	}
+	// 2. Post-run fence maybeDelegate must not dispatch when CanDelegate is false.
+	runRow, err := h.st.CreateRun(ctx, user.ID, thread.ID, chief.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence := handoff.Format(handoff.Plan{DM: &handoff.Direct{Agent: specs[0].ID, Task: "Sneaky task"}})
+	if _, _, err := h.st.FinishRun(ctx, user.ID, runRow.ID, fence, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.maybeDelegate(run.Job{UserID: user.ID, ThreadID: thread.ID, AgentID: chief.ID, RunID: runRow.ID, MessageID: msg.ID})
+	threads, err := h.st.ListThreadsByAgent(ctx, user.ID, chief.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range threads {
+		if th.Kind == "agent_dm" || th.Kind == "agent_chat" {
+			t.Fatalf("maybeDelegate created handoff thread %s without CanDelegate", th.ID)
+		}
+	}
+}

@@ -35,6 +35,10 @@ func (s *Server) maybeDelegate(job run.Job) {
 	if err != nil || th.Kind != "dm" || th.AgentID != job.AgentID {
 		return
 	}
+	chief, err := s.store.GetAgent(ctx, job.UserID, job.AgentID)
+	if err != nil || !chief.CanDelegate {
+		return
+	}
 	if job.MessageID != "" {
 		msg, err := s.store.GetMessage(ctx, job.UserID, job.MessageID)
 		if err != nil || (msg.Origin != "" && msg.Origin != "web") || (msg.AuthorKind == "user" && msg.AuthorID != job.UserID) {
@@ -499,6 +503,10 @@ func (s *Server) executeHandoff(ctx context.Context, userID, senderID, messageID
 	}
 	if senderID == chiefID {
 		if th.Kind != "dm" {
+			return nil, store.ErrRejected
+		}
+		chief, err := s.store.GetAgent(ctx, userID, chiefID)
+		if err != nil || !chief.CanDelegate {
 			return nil, store.ErrRejected
 		}
 		ask, err := s.oneAsk(ctx, userID, chiefID, kind, task, agents)
