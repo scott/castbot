@@ -561,6 +561,10 @@ func (s *Server) machineSecretRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agentID := r.PathValue("id")
+	if !s.agentAllowsOwnerTools(r.Context(), userID, agentID) {
+		writeEgressFail(w, "rejected")
+		return
+	}
 	var body struct {
 		Connection string `json:"connection"`
 		Reason     string `json:"reason"`

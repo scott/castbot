@@ -37,13 +37,16 @@ func (s *Server) settleTalk(job run.Job, status string) {
 
 func (s *Server) maybeDelegate(job run.Job) {
 	ctx := context.Background()
+	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
+		return
+	}
 	th, err := s.store.GetThread(ctx, job.UserID, job.ThreadID)
 	if err != nil || th.Kind != "dm" || th.AgentID != job.AgentID {
 		return
 	}
 	if job.MessageID != "" {
 		msg, err := s.store.GetMessage(ctx, job.UserID, job.MessageID)
-		if err != nil || (msg.Origin != "" && msg.Origin != "web") {
+		if err != nil || (msg.Origin != "" && msg.Origin != "web") || (msg.AuthorKind == "user" && msg.AuthorID != job.UserID) {
 			return
 		}
 	}
@@ -470,9 +473,15 @@ func (s *Server) writeHandoff(w http.ResponseWriter, r *http.Request, userID, se
 }
 
 func (s *Server) executeHandoff(ctx context.Context, userID, senderID, messageID, kind, task string, agents []string) ([]string, error) {
+	if !s.agentAllowsOwnerTools(ctx, userID, senderID) {
+		return nil, store.ErrRejected
+	}
 	msg, err := s.store.GetMessage(ctx, userID, messageID)
 	if err != nil {
 		return nil, err
+	}
+	if msg.AuthorKind == "user" && msg.AuthorID != userID {
+		return nil, store.ErrRejected
 	}
 	th, err := s.store.GetThread(ctx, userID, msg.ThreadID)
 	if err != nil {
@@ -491,6 +500,9 @@ func (s *Server) executeHandoff(ctx context.Context, userID, senderID, messageID
 		}
 		chiefID = job.ChiefAgentID
 		ownerMessageID = job.OwnerMessageID
+		if pmsg, perr := s.store.GetMessage(ctx, userID, ownerMessageID); perr == nil && pmsg.AuthorKind == "user" && pmsg.AuthorID != userID {
+			return nil, store.ErrRejected
+		}
 	default:
 		return nil, store.ErrRejected
 	}

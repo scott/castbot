@@ -66,6 +66,9 @@ func (s *Server) maybeChat(job run.Job) {
 	if job.UserID == "" || job.RunID == "" || job.AgentID == "" {
 		return
 	}
+	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
+		return
+	}
 	reply, err := s.store.LatestAgentReply(ctx, job.UserID, job.RunID)
 	if err != nil {
 		return
@@ -114,6 +117,9 @@ func (s *Server) runChatTool(ctx context.Context, user store.User, caller store.
 // thread id, so the single streaming run for this agent is the turn. A fence
 // already names its thread. A group or a routine turn does not open another.
 func (s *Server) chatTurnAllowsOpen(ctx context.Context, userID, agentID, turnThread string) bool {
+	if !s.agentAllowsOwnerTools(ctx, userID, agentID) {
+		return false
+	}
 	id := strings.TrimSpace(turnThread)
 	if id == "" {
 		rows, err := s.store.ListOpenRuns(ctx, userID)
@@ -123,6 +129,9 @@ func (s *Server) chatTurnAllowsOpen(ctx context.Context, userID, agentID, turnTh
 		for _, row := range rows {
 			if row.AgentID != agentID || row.Status != "streaming" {
 				continue
+			}
+			if !s.runAllowsOwnerTools(ctx, userID, row.ID, "") {
+				return false
 			}
 			if id != "" {
 				return false

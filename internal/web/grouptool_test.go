@@ -306,7 +306,10 @@ func TestMachineOrganizesGroupsAndSections(t *testing.T) {
 	if code != http.StatusOK || strings.Contains(body, `"error":true`) || !strings.Contains(body, "Removed Drafts.") {
 		t.Fatalf("delete renamed %d %s", code, body)
 	}
-	open, err := h.st.CreateRun(ctx, user.ID, made[0].ID, caller.ID)
+	// Create the busy run on a sibling agent in Standup (which has another
+	// human member) so caller itself is not inside a multi-human group turn
+	// when exercising owner-scoped group organization tools.
+	open, err := h.st.CreateRun(ctx, user.ID, made[0].ID, sibling.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

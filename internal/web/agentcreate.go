@@ -28,6 +28,10 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.agentAllowsOwnerTools(r.Context(), userID, r.PathValue("id")) {
+		writeAgentResult(w, "That request was rejected.", true)
+		return
+	}
 	var call struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -128,6 +132,9 @@ func (s *Server) listAgentText(ctx context.Context, userID string) string {
 func (s *Server) maybeCreate(job run.Job) {
 	ctx := context.Background()
 	if job.UserID == "" || job.RunID == "" || job.AgentID == "" {
+		return
+	}
+	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
 		return
 	}
 	unlock := s.lockCreate(job.RunID)
