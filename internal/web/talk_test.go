@@ -674,3 +674,49 @@ func TestDelegationBlockedWithoutCanDelegate(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecialistRelayCapAndHistoricalMessageRejected(t *testing.T) {
+	client := &coordClient{}
+	h := newHarnessWith(t, client)
+	ip := "203.0.113.100:4000"
+	user, chief, specs, thread := talkDelegatingCrew(t, h, ip)
+	ctx := context.Background()
+
+	oldMsg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Old prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentMsg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "agent", chief.ID, "Old reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latestMsg, err := h.st.CreateMessage(ctx, user.ID, thread.ID, "user", user.ID, "Current prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-user message ID and historical user message ID must be rejected so
+	// fresh agent_jobs rows cannot be minted to bypass MaxSpecialistTurns.
+	if code, body := postTalk(t, h, chief.ID, agentMsg.ID, "dm", "Fake job", []string{specs[0].ID}, ip); code != http.StatusConflict {
+		t.Fatalf("agent message handoff returned %d %s, want 409", code, body)
+	}
+	if code, body := postTalk(t, h, chief.ID, oldMsg.ID, "dm", "Stale job", []string{specs[0].ID}, ip); code != http.StatusConflict {
+		t.Fatalf("historical message handoff returned %d %s, want 409", code, body)
+	}
+
+	// Start a legitimate job on latestMsg.
+	if code, body := postTalk(t, h, chief.ID, latestMsg.ID, "dm", "Initial task", []string{specs[0].ID}, ip); code != http.StatusOK {
+		t.Fatalf("initial handoff returned %d %s", code, body)
+	}
+
+	// Specialist-to-chief relays are capped at MaxSpecialistRelays.
+	for i := 0; i < store.MaxSpecialistRelays; i++ {
+		if code, body := postTalk(t, h, specs[0].ID, latestMsg.ID, "dm", "Relay "+strconv.Itoa(i), []string{chief.ID}, ip); code != http.StatusOK {
+			t.Fatalf("relay %d returned %d %s", i, code, body)
+		}
+	}
+	if code, body := postTalk(t, h, specs[0].ID, latestMsg.ID, "dm", "Relay overflow", []string{chief.ID}, ip); code != http.StatusConflict {
+		t.Fatalf("relay overflow returned %d %s, want 409", code, body)
+	}
+	h.srv.runs.Wait(3 * time.Second)
+}

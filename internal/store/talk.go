@@ -9,6 +9,10 @@ import (
 // MaxSpecialistTurns is the number of specialist runs one owner prompt may start.
 const MaxSpecialistTurns = 8
 
+// MaxSpecialistRelays is the maximum specialist-to-chief relay runs one owner
+// prompt may start, preventing unbounded agent-to-agent relay loops.
+const MaxSpecialistRelays = 8
+
 // AgentJob is one owner prompt that a chief may hand to other agents.
 type AgentJob struct {
 	ID              string
@@ -66,6 +70,9 @@ func (s *Store) EnsureAgentJob(ctx context.Context, userID, ownerThreadID, owner
 	}
 	if msg.ThreadID != th.ID {
 		return AgentJob{}, ErrNotFound
+	}
+	if msg.AuthorKind != "user" || msg.AuthorID != userID {
+		return AgentJob{}, ErrRejected
 	}
 	if _, err := s.GetAgent(ctx, userID, chiefID); err != nil {
 		return AgentJob{}, err
@@ -140,6 +147,39 @@ func (s *Store) ClaimSpecialistTurns(ctx context.Context, userID, jobID string, 
 		return ErrRejected
 	}
 	return nil
+}
+
+// ClaimRelayTurn adds one specialist-to-chief relay turn when the job stays
+// within MaxSpecialistRelays.
+func (s *Store) ClaimRelayTurn(ctx context.Context, userID, jobID string) error {
+	if _, err := s.JobByID(ctx, userID, jobID); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agent_jobs SET relay_turns = relay_turns + 1 WHERE id = ? AND user_id = ? AND relay_turns + 1 <= ?`,
+		jobID, userID, MaxSpecialistRelays)
+	if err != nil {
+		return err
+	}
+	got, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if got == 0 {
+		return ErrRejected
+	}
+	return nil
+}
+
+// LatestOwnerMessageID returns the newest user-authored message ID on threadID
+// written by userID.
+func (s *Store) LatestOwnerMessageID(ctx context.Context, userID, threadID string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM messages WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND author_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+		userID, threadID, userID).Scan(&id)
+	if err != nil {
+		return "", scanErr(err)
+	}
+	return id, nil
 }
 
 // CreateAgentThread inserts an agent thread whose agent_id is the chief.
