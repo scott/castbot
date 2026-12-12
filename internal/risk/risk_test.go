@@ -115,6 +115,56 @@ func TestDecideGitAndConnections(t *testing.T) {
 	if got := Decide(Call{Tool: "stripe_create_refund", Connection: "stripe"}); got.Verdict != High {
 		t.Fatalf("stripe %#v", got)
 	}
+	if got := Decide(Call{Tool: "create_or_update_file", Args: `{"path":"README.md","content":"x"}`}); got.Verdict != High {
+		t.Fatalf("omitted branch on create_or_update_file %#v", got)
+	}
+	if got := Decide(Call{Tool: "create_or_update_file", Args: `{"path":"README.md","branch":"feature/docs","content":"x"}`}); got.Verdict != Ambiguous {
+		t.Fatalf("feature branch on create_or_update_file %#v", got)
+	}
+}
+
+func TestDecideShellBypassHardening(t *testing.T) {
+	highCases := []string{
+		"echo evil > /tmp/out",
+		"printf evil >> ~/.bashrc",
+		"echo $(rm -rf /tmp/x)",
+		`echo "$(id)"`,
+		"echo `id`",
+		"cat <(id)",
+		"rm -rf /tmp/x & echo ok",
+		`r"m" -rf /tmp/x`,
+		`find . "-exec" sh -c 'id' \;`,
+		`cat "~/.ssh/authorized_keys"`,
+		"eval 'echo ok' 'rm -rf /'",
+		"exec /bin/sh",
+		"bash -c 'echo ok' 'rm -rf /tmp/x'",
+		"LD_PRELOAD=/tmp/evil.so ls",
+		"BASH_ENV=/tmp/evil.sh ls",
+		"env -i LD_PRELOAD=/tmp/evil.so ls",
+		"env -i /bin/rm -rf /tmp/x",
+		"nice -n 10 /bin/rm -rf /tmp/x",
+		"/bin/rm -rf /tmp/x",
+		"go test -exec=/tmp/evil ./...",
+		"go build -toolexec /tmp/evil ./...",
+		"git -c core.sshCommand=evil status",
+	}
+	for _, cmd := range highCases {
+		got := Decide(Call{Tool: "bash", Args: `{"command":"` + escape(cmd) + `"}`})
+		if got.Verdict != High {
+			t.Errorf("%q -> %#v, want High", cmd, got)
+		}
+	}
+	nonLowCases := []string{
+		`npm install "--global" evil`,
+		"./ls",
+		"env -S 'ls'",
+	}
+	for _, cmd := range nonLowCases {
+		got := Decide(Call{Tool: "bash", Args: `{"command":"` + escape(cmd) + `"}`})
+		if got.Verdict == Low {
+			t.Errorf("%q -> %#v, must not be Low", cmd, got)
+		}
+	}
 }
 
 func escape(command string) string {

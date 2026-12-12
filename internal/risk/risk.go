@@ -5,6 +5,7 @@ package risk
 
 import (
 	"encoding/json"
+	"path"
 	"strings"
 
 	"github.com/scott/castbot/internal/connect"
@@ -84,6 +85,9 @@ func classifyCommand(command string) (string, string) {
 	if command == "" {
 		return Ambiguous, "not classified"
 	}
+	if reason, ok := dangerousShellSyntax(command); ok {
+		return High, reason
+	}
 	if downloadsAndRuns(command) {
 		return High, "downloads and runs a script"
 	}
@@ -115,26 +119,90 @@ func classifyCommand(command string) (string, string) {
 	return Low, reason
 }
 
+// dangerousShellSyntax rejects shell redirections, command/process substitutions,
+// and background operators before segment-level allowlisting.
+func dangerousShellSyntax(command string) (string, bool) {
+	runes := []rune(command)
+	quote := rune(0)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if quote == '\'' {
+			if r == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if r == '\\' && i+1 < len(runes) {
+			i++
+			continue
+		}
+		if quote == '"' {
+			if r == '"' {
+				quote = 0
+				continue
+			}
+			if r == '`' || (r == '$' && i+1 < len(runes) && runes[i+1] == '(') {
+				return "uses shell substitution", true
+			}
+			continue
+		}
+		if r == '\'' || r == '"' {
+			quote = r
+			continue
+		}
+		if r == '`' {
+			return "uses shell substitution", true
+		}
+		if (r == '$' || r == '<' || r == '>') && i+1 < len(runes) && runes[i+1] == '(' {
+			return "uses shell substitution", true
+		}
+		if r == '>' {
+			return "writes via redirection", true
+		}
+		if r == '&' {
+			if i+1 < len(runes) && runes[i+1] == '&' {
+				i++
+				continue
+			}
+			return "runs in background", true
+		}
+	}
+	if quote != 0 {
+		return "unterminated shell quote", true
+	}
+	return "", false
+}
+
 func classifySegment(part string) (string, string) {
 	words := tokenize(part)
 	if len(words) == 0 {
 		return Ambiguous, "not classified"
 	}
-	if verdict, reason, ok := nestedShell(words); ok {
-		return verdict, reason
+	tokens := wordTexts(words)
+	tokens, highEnv, wrapperUnsure := unwrapCommand(tokens)
+	if highEnv != "" {
+		return High, highEnv
 	}
-	plain := unquoted(words)
-	plain = skipWrappers(plain)
-	if len(plain) == 0 {
+	if len(tokens) == 0 {
 		return Ambiguous, "not classified"
 	}
-	if reason, ok := highCommand(plain); ok {
+	if verdict, reason, ok := nestedShell(tokens); ok {
+		return verdict, reason
+	}
+	if reason, ok := highCommand(tokens); ok {
 		return High, reason
 	}
-	if strings.Contains(strings.Join(plain, " "), "authorized_keys") {
+	if strings.Contains(strings.ToLower(strings.Join(tokens, " ")), "authorized_keys") {
 		return High, "touches SSH keys"
 	}
-	name := strings.ToLower(plain[0])
+	if wrapperUnsure {
+		return Ambiguous, "not classified"
+	}
+	// Only bare command names (no path separator) may be auto-approved as Low.
+	if strings.Contains(tokens[0], "/") {
+		return Ambiguous, "not classified"
+	}
+	name := strings.ToLower(tokens[0])
 	switch name {
 	case "ls", "pwd", "cat", "head", "tail", "rg", "grep", "wc", "stat", "file", "which", "whoami", "date", "uname", "echo", "printf", "true", "false", "dirname", "basename", "realpath", "readlink":
 		return Low, "read only shell"
@@ -145,36 +213,70 @@ func classifySegment(part string) (string, string) {
 	case "find":
 		return Low, "read only shell"
 	case "go":
-		if len(plain) > 1 && (plain[1] == "test" || plain[1] == "vet" || plain[1] == "fmt" || plain[1] == "build" || plain[1] == "get") {
+		if len(tokens) > 1 && (tokens[1] == "test" || tokens[1] == "vet" || tokens[1] == "fmt" || tokens[1] == "build" || tokens[1] == "get") {
+			if hasGoExecFlag(tokens[2:]) {
+				return High, "runs custom build command"
+			}
 			return Low, "local test or format"
 		}
 	case "npm":
-		if len(plain) > 1 && plain[1] == "test" {
+		if len(tokens) > 1 && tokens[1] == "test" {
 			return Low, "local test or format"
 		}
-		if len(plain) > 1 && plain[1] == "install" && !hasToken(plain, "-g") && !hasToken(plain, "--global") {
+		if len(tokens) > 1 && tokens[1] == "install" && !hasToken(tokens, "-g") && !hasToken(tokens, "--global") {
 			return Low, "local test or format"
 		}
 	case "git":
-		if len(plain) > 1 {
-			switch plain[1] {
+		if len(tokens) > 1 {
+			if hasGitConfigFlag(tokens[1:]) {
+				return High, "sets git config"
+			}
+			switch tokens[1] {
 			case "status", "diff", "log", "show":
 				return Low, "read only shell"
 			case "add", "commit":
 				return Low, "local git"
 			case "push":
-				return classifyPush(strings.Join(plain, " "))
+				return classifyPush(strings.Join(tokens, " "))
 			}
 		}
 	}
 	return Ambiguous, "not classified"
 }
 
+func hasGoExecFlag(args []string) bool {
+	for _, a := range args {
+		low := strings.ToLower(strings.TrimLeft(a, "-"))
+		if low == "exec" || strings.HasPrefix(low, "exec=") ||
+			low == "toolexec" || strings.HasPrefix(low, "toolexec=") ||
+			low == "overlay" || strings.HasPrefix(low, "overlay=") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGitConfigFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-c" || strings.HasPrefix(a, "-c=") || a == "--config-env" || strings.HasPrefix(a, "--config-env=") {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdBase(tok string) string {
+	return strings.ToLower(path.Base(tok))
+}
+
 func highCommand(plain []string) (string, bool) {
 	if len(plain) == 0 {
 		return "", false
 	}
-	name := strings.ToLower(plain[0])
+	name := cmdBase(plain[0])
 	switch name {
 	case "rm", "rmdir", "shred", "truncate":
 		return "deletes files", true
@@ -187,7 +289,7 @@ func highCommand(plain []string) (string, bool) {
 	case "crontab", "launchctl":
 		return "changes privileges", true
 	case "find":
-		if hasToken(plain, "-delete") || hasToken(plain, "-exec") || hasToken(plain, "-execdir") {
+		if hasToken(plain, "-delete") || hasToken(plain, "-exec") || hasToken(plain, "-execdir") || hasToken(plain, "-ok") || hasToken(plain, "-okdir") {
 			return "deletes files", true
 		}
 	case "kubectl":
@@ -222,20 +324,24 @@ func highCommand(plain []string) (string, bool) {
 	return "", false
 }
 
-func nestedShell(words []word) (string, string, bool) {
-	plain := unquoted(words)
-	if len(plain) == 0 {
+func nestedShell(tokens []string) (string, string, bool) {
+	if len(tokens) == 0 {
 		return "", "", false
 	}
-	switch strings.ToLower(plain[0]) {
-	case "bash", "sh", "zsh", "dash", "eval", "exec":
+	switch cmdBase(tokens[0]) {
+	case "eval", "exec", "source", ".":
+		return High, "runs dynamic shell", true
+	case "bash", "sh", "zsh", "dash":
 	default:
 		return "", "", false
 	}
-	for _, w := range words {
-		if w.quoted && strings.TrimSpace(w.text) != "" {
-			verdict, reason := classifyCommand(w.text)
-			return verdict, reason, true
+	for _, arg := range tokens[1:] {
+		if strings.HasPrefix(arg, "-") || strings.TrimSpace(arg) == "" {
+			continue
+		}
+		verdict, reason := classifyCommand(arg)
+		if verdict == High {
+			return High, reason, true
 		}
 	}
 	return Ambiguous, "not classified", true
@@ -286,7 +392,8 @@ func classifyCatalog(call Call) (string, string, bool) {
 	case "invoke_tool":
 		return classifyDigitalOcean(call.Args)
 	case "create_or_update_file":
-		if defaultRef(strings.ToLower(call.Args)) {
+		branch := strings.TrimSpace(jsonString(call.Args, "branch", "ref"))
+		if branch == "" || defaultRef(strings.ToLower(branch)) || defaultRef(strings.ToLower(call.Args)) {
 			return High, "writes the default branch", true
 		}
 		return Ambiguous, "writes a file", true
@@ -356,14 +463,14 @@ func downloadsAndRuns(command string) bool {
 	parts := splitSegments(command)
 	sawFetch := false
 	for _, part := range parts {
-		plain := skipWrappers(unquoted(tokenize(part)))
+		plain, _, _ := unwrapCommand(wordTexts(tokenize(part)))
 		if len(plain) == 0 {
 			continue
 		}
-		switch strings.ToLower(plain[0]) {
+		switch cmdBase(plain[0]) {
 		case "curl", "wget":
 			sawFetch = true
-		case "sh", "bash", "zsh", "dash":
+		case "sh", "bash", "zsh", "dash", "python", "python3", "perl", "ruby", "node":
 			if sawFetch {
 				return true
 			}
@@ -424,64 +531,171 @@ func tokenize(part string) []word {
 	var out []word
 	var b strings.Builder
 	quote := rune(0)
-	flush := func(quoted bool) {
-		if b.Len() == 0 {
+	inWord := false
+	sawQuote := false
+	flush := func() {
+		if !inWord {
 			return
 		}
-		out = append(out, word{text: b.String(), quoted: quoted})
+		out = append(out, word{text: b.String(), quoted: sawQuote})
 		b.Reset()
+		inWord = false
+		sawQuote = false
 	}
-	for _, r := range part {
+	runes := []rune(part)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
 		switch {
-		case quote != 0:
-			if r == quote {
-				flush(true)
+		case quote == '\'':
+			if r == '\'' {
 				quote = 0
 			} else {
 				b.WriteRune(r)
 			}
+		case quote == '"':
+			if r == '\\' && i+1 < len(runes) {
+				i++
+				b.WriteRune(runes[i])
+			} else if r == '"' {
+				quote = 0
+			} else {
+				b.WriteRune(r)
+			}
+		case r == '\\' && i+1 < len(runes):
+			inWord = true
+			i++
+			b.WriteRune(runes[i])
 		case r == '\'' || r == '"':
-			flush(false)
+			inWord = true
+			sawQuote = true
 			quote = r
 		case r == ' ' || r == '\t':
-			flush(false)
+			flush()
 		default:
+			inWord = true
 			b.WriteRune(r)
 		}
 	}
-	flush(false)
+	flush()
 	return out
 }
 
-func unquoted(words []word) []string {
-	var out []string
+func wordTexts(words []word) []string {
+	out := make([]string, 0, len(words))
 	for _, w := range words {
-		if !w.quoted {
-			out = append(out, w.text)
-		}
+		out = append(out, w.text)
 	}
 	return out
 }
 
-func skipWrappers(tokens []string) []string {
+func sensitiveEnvAssign(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 || strings.HasPrefix(tok, "-") {
+		return false
+	}
+	name := strings.ToUpper(tok[:eq])
+	if strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") {
+		return true
+	}
+	switch name {
+	case "BASH_ENV", "ENV", "PATH", "IFS", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
+		"NODE_OPTIONS", "PERL5OPT", "RUBYOPT", "GIT_SSH_COMMAND", "GIT_EXEC_PATH",
+		"GIT_CONFIG_PARAMETERS", "PROMPT_COMMAND", "CDPATH", "ZDOTDIR":
+		return true
+	}
+	return false
+}
+
+func unwrapCommand(tokens []string) ([]string, string, bool) {
+	unsure := false
 	for len(tokens) > 0 {
-		switch strings.ToLower(tokens[0]) {
-		case "command", "nice", "nohup", "time", "stdbuf":
+		base := cmdBase(tokens[0])
+		switch base {
+		case "command":
 			tokens = tokens[1:]
+			for len(tokens) > 0 && strings.HasPrefix(tokens[0], "-") {
+				if tokens[0] == "--" {
+					tokens = tokens[1:]
+					break
+				}
+				tokens = tokens[1:]
+			}
+		case "nohup", "time":
+			tokens = tokens[1:]
+			for len(tokens) > 0 && strings.HasPrefix(tokens[0], "-") {
+				if tokens[0] == "--" {
+					tokens = tokens[1:]
+					break
+				}
+				tokens = tokens[1:]
+			}
+		case "nice":
+			tokens = tokens[1:]
+			for len(tokens) > 0 && strings.HasPrefix(tokens[0], "-") {
+				f := tokens[0]
+				tokens = tokens[1:]
+				if f == "--" {
+					break
+				}
+				if (f == "-n" || f == "--adjustment") && len(tokens) > 0 {
+					tokens = tokens[1:]
+				}
+			}
+		case "stdbuf":
+			tokens = tokens[1:]
+			for len(tokens) > 0 && strings.HasPrefix(tokens[0], "-") {
+				f := tokens[0]
+				tokens = tokens[1:]
+				if f == "--" {
+					break
+				}
+				if (f == "-i" || f == "-o" || f == "-e") && len(tokens) > 0 {
+					tokens = tokens[1:]
+				}
+			}
 		case "env":
 			tokens = tokens[1:]
-			for len(tokens) > 0 && strings.Contains(tokens[0], "=") && !strings.HasPrefix(tokens[0], "-") {
-				tokens = tokens[1:]
+			for len(tokens) > 0 {
+				t := tokens[0]
+				if t == "--" {
+					tokens = tokens[1:]
+					break
+				}
+				if t == "-S" || strings.HasPrefix(t, "--split-string") {
+					return tokens, "", true
+				}
+				if t == "-u" || t == "--unset" || t == "-C" || t == "--chdir" {
+					tokens = tokens[1:]
+					if len(tokens) > 0 {
+						tokens = tokens[1:]
+					}
+					continue
+				}
+				if strings.HasPrefix(t, "-") {
+					tokens = tokens[1:]
+					continue
+				}
+				if strings.Contains(t, "=") {
+					if sensitiveEnvAssign(t) {
+						return nil, "sets sensitive environment", false
+					}
+					tokens = tokens[1:]
+					continue
+				}
+				break
 			}
 		default:
 			if strings.Contains(tokens[0], "=") && !strings.HasPrefix(tokens[0], "-") {
+				if sensitiveEnvAssign(tokens[0]) {
+					return nil, "sets sensitive environment", false
+				}
 				tokens = tokens[1:]
 				continue
 			}
-			return tokens
+			return tokens, "", unsure
 		}
 	}
-	return tokens
+	return tokens, "", unsure
 }
 
 func hasToken(tokens []string, want string) bool {
