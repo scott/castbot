@@ -525,7 +525,7 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if s.mcpPool().Has(server) {
-		out, err = s.mcpPool().RoundTrip(r.Context(), server, token, body.Message)
+		out, err = s.mcpPool().RoundTripFor(r.Context(), userID, server, token, body.Message)
 		if err != nil {
 			writeMCPFail(w, msg.ID, "bad_request", token)
 			return
