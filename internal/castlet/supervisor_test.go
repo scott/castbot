@@ -323,3 +323,17 @@ func sha256hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+func TestBlockedEnvRejectsInterpreterAndLoaderHooks(t *testing.T) {
+	for _, name := range []string{
+		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH",
+		"LD_AUDIT", "BASH_ENV", "ENV", "NODE_OPTIONS", "CAST_AGENT_DIR", "GIT_SSH_COMMAND",
+	} {
+		if !blockedEnv(name) {
+			t.Errorf("blockedEnv(%q) = false, want true", name)
+		}
+	}
+	if blockedEnv("NOTES_TOKEN") {
+		t.Error("blockedEnv(NOTES_TOKEN) = true, want false")
+	}
+}
