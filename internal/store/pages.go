@@ -378,10 +378,10 @@ ON CONFLICT(message_id, page_id) DO UPDATE SET revision = excluded.revision`,
 	return err
 }
 
-// PageCardsForMessages returns cards for messages in one workspace.
-// It does not require page_cards.user_id to equal the viewer.
-func (s *Store) PageCardsForMessages(ctx context.Context, workspaceID string, messageIDs []string) ([]PageCard, error) {
-	if strings.TrimSpace(workspaceID) == "" || len(messageIDs) == 0 {
+// PageCardsForMessages returns cards for messages in one workspace that are
+// live (not soft-deleted) and readable by viewerID.
+func (s *Store) PageCardsForMessages(ctx context.Context, viewerID, workspaceID string, messageIDs []string) ([]PageCard, error) {
+	if strings.TrimSpace(viewerID) == "" || strings.TrimSpace(workspaceID) == "" || len(messageIDs) == 0 {
 		return nil, nil
 	}
 	var ids []string
@@ -403,7 +403,7 @@ func (s *Store) PageCardsForMessages(ctx context.Context, workspaceID string, me
 		if end > len(ids) {
 			end = len(ids)
 		}
-		part, err := s.pageCardsBatch(ctx, workspaceID, ids[start:end])
+		part, err := s.pageCardsBatch(ctx, viewerID, workspaceID, ids[start:end])
 		if err != nil {
 			return nil, err
 		}
@@ -412,9 +412,9 @@ func (s *Store) PageCardsForMessages(ctx context.Context, workspaceID string, me
 	return out, nil
 }
 
-func (s *Store) pageCardsBatch(ctx context.Context, workspaceID string, ids []string) ([]PageCard, error) {
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, workspaceID)
+func (s *Store) pageCardsBatch(ctx context.Context, viewerID, workspaceID string, ids []string) ([]PageCard, error) {
+	args := make([]any, 0, len(ids)+3)
+	args = append(args, workspaceID, viewerID, viewerID)
 	holders := make([]string, len(ids))
 	for i, id := range ids {
 		holders[i] = "?"
@@ -422,9 +422,18 @@ func (s *Store) pageCardsBatch(ctx context.Context, workspaceID string, ids []st
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT c.message_id, c.page_id, c.revision, p.title, p.token, p.visibility, p.revision, COALESCE(w.name, '')
 FROM page_cards c
-JOIN pages p ON p.id = c.page_id
+JOIN pages p ON p.id = c.page_id AND p.workspace_id = c.workspace_id
 LEFT JOIN workspaces w ON w.id = p.workspace_id
-WHERE c.workspace_id = ? AND c.message_id IN (`+strings.Join(holders, ",")+`)
+WHERE c.workspace_id = ? AND p.deleted_at IS NULL
+  AND (
+    p.user_id = ?
+    OR p.visibility IN ('workspace', 'link')
+    OR (p.visibility = 'invited' AND EXISTS (
+      SELECT 1 FROM page_grants g
+      WHERE g.page_id = p.id AND g.grantee_kind = 'user' AND g.grantee_id = ?
+    ))
+  )
+  AND c.message_id IN (`+strings.Join(holders, ",")+`)
 ORDER BY c.created_at, c.id`, args...)
 	if err != nil {
 		return nil, err

@@ -275,30 +275,40 @@ func TestPageCards(t *testing.T) {
 	if err := s.AddPageCard(ctx, owner.ID, msg.ID, made.ID, updated.Revision); err != nil {
 		t.Fatal(err)
 	}
-	cards, err := s.PageCardsForMessages(ctx, owner.WorkspaceID, []string{msg.ID, msg.ID, ""})
+	cards, err := s.PageCardsForMessages(ctx, owner.ID, owner.WorkspaceID, []string{msg.ID, msg.ID, ""})
 	if err != nil || len(cards) != 1 || cards[0].Title != "Old report" || cards[0].Revision != updated.Revision || cards[0].CurrentRevision != updated.Revision || cards[0].WorkspaceName != "Personal" || cards[0].PageID != made.ID {
 		t.Fatalf("card count %d %v", len(cards), err)
 	}
 	if cards[0].Token != made.Token {
 		t.Fatal("card token")
 	}
-	if rows, err := s.PageCardsForMessages(ctx, other.WorkspaceID, []string{msg.ID}); err != nil || len(rows) != 0 {
+	if rows, err := s.PageCardsForMessages(ctx, other.ID, other.WorkspaceID, []string{msg.ID}); err != nil || len(rows) != 0 {
 		t.Fatalf("other workspace %d %v", len(rows), err)
+	}
+	member := inviteMember(t, s, owner, "card-priv-member@example.com", "Pip Card")
+	if rows, err := s.PageCardsForMessages(ctx, member.ID, owner.WorkspaceID, []string{msg.ID}); err != nil || len(rows) != 0 {
+		t.Fatalf("private page card leaked to member: %+v %v", rows, err)
+	}
+	if _, err := s.SharePage(ctx, owner.ID, "", made.ID, PageInvited, []string{member.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.PageCardsForMessages(ctx, member.ID, owner.WorkspaceID, []string{msg.ID}); err != nil || len(rows) != 1 {
+		t.Fatalf("invited member did not see page card: %+v %v", rows, err)
 	}
 	later := `{"v":1,"blocks":[{"type":"markdown","text":"Later"}]}`
 	if _, err := s.UpdatePage(ctx, owner.ID, agent.ID, made.ID, later, 0); err != nil {
 		t.Fatal(err)
 	}
-	cards, err = s.PageCardsForMessages(ctx, owner.WorkspaceID, []string{msg.ID})
+	cards, err = s.PageCardsForMessages(ctx, owner.ID, owner.WorkspaceID, []string{msg.ID})
 	if err != nil || len(cards) != 1 || cards[0].Revision >= cards[0].CurrentRevision || cards[0].Title != "Old report" {
 		t.Fatal("card revision moved")
 	}
 	if err := s.DeletePage(ctx, owner.ID, "", made.ID); err != nil {
 		t.Fatal(err)
 	}
-	cards, err = s.PageCardsForMessages(ctx, owner.WorkspaceID, []string{msg.ID})
-	if err != nil || len(cards) != 1 || cards[0].Title != "Old report" {
-		t.Fatal("deleted page dropped the card")
+	cards, err = s.PageCardsForMessages(ctx, owner.ID, owner.WorkspaceID, []string{msg.ID})
+	if err != nil || len(cards) != 0 {
+		t.Fatalf("deleted page leaked card: %+v %v", cards, err)
 	}
 	gone, err := s.AgentPagesTouched(ctx, owner.ID, agent.ID, runRow.StartedAt)
 	if err != nil || len(gone) != 0 {

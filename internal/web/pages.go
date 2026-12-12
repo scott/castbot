@@ -344,7 +344,11 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	if p.Page == "chat" {
 		s.attachBoot(r, user, agent, &p)
 	}
-	s.fillPageCards(r.Context(), user.WorkspaceID, p.Messages)
+	viewerID := user.ID
+	if su := from(r).User; su != nil && su.ID != "" {
+		viewerID = su.ID
+	}
+	s.fillPageCards(r.Context(), viewerID, user.WorkspaceID, p.Messages)
 	s.armChatResume(&p, agent.ID, machine)
 	if su := from(r).User; su != nil && su.ID != "" && su.ID != user.ID {
 		p.StewardOf = strings.TrimSpace(user.DisplayName)

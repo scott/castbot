@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -106,17 +107,74 @@ func TestPageCardsInChatAndList(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "Shared with you") || !strings.Contains(body, made.Title) || !strings.Contains(body, "Personal") || strings.Contains(body, "Group lab notes") {
 		t.Fatalf("member library %d", code)
 	}
+	// Private page cards must not leak their title or capability token to
+	// unauthorized group members until the page is shared with them.
 	code, body, _ = h.do(http.MethodGet, "/groups/"+group.ID, "", "203.0.113.82:9", nil)
-	if code != http.StatusOK || !pageCardShown(body, groupPage.Title, groupPage.Token) {
-		t.Fatalf("member card %d", code)
+	if code != http.StatusOK || strings.Contains(body, groupPage.Token) || strings.Contains(body, groupPage.Title) {
+		t.Fatalf("private group page card leaked to member: %d", code)
 	}
 	code, body, _ = h.do(http.MethodGet, "/p/"+groupPage.Token, "", "203.0.113.82:9", nil)
 	if code != http.StatusNotFound || !strings.Contains(body, "This page is not available.") {
 		t.Fatalf("member private open %d", code)
 	}
+	// Once shared with the member, the card appears in the group chat.
+	if _, err := h.st.SharePage(ctx, owner.ID, "", groupPage.ID, store.PageInvited, []string{member.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ = h.do(http.MethodGet, "/groups/"+group.ID, "", "203.0.113.82:9", nil)
+	if code != http.StatusOK || !strings.Contains(body, groupPage.Token) || !strings.Contains(body, groupPage.Title) {
+		t.Fatalf("invited member did not see shared group page card: %d", code)
+	}
 	code, body, _ = h.do(http.MethodGet, "/p/"+made.Token, "", "203.0.113.82:9", nil)
 	if code != http.StatusOK || !strings.Contains(body, "later body") {
 		t.Fatalf("member shared open %d", code)
+	}
+}
+
+func TestSharedSSEOmitsOwnerFilesAndPrivatePageCards(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	owner, _ := h.account("sse-leak-owner@example.com", "Alex Owner", "correct-horse-1")
+	member := acceptHostedInvite(t, h, owner, "sse-leak-member@example.com", "Pip Member")
+	agent := hostedAgent(t, h.st, owner, "Atlas")
+	if err := h.st.ShareAgent(ctx, owner.ID, agent.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.ObserveWorkspace(ctx, owner.ID, agent.ID, []store.ListedFile{
+		{Name: "secret-payroll.csv", Size: 42},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dm, err := h.st.DMThread(ctx, owner.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRow, err := h.st.CreateRun(ctx, owner.ID, dm.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPage, err := h.st.CreatePage(ctx, owner.ID, agent.ID, "Owner Private Board", samplePageText("Confidential"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _, err := h.st.FinishRun(ctx, owner.ID, runRow.ID, "Check `secret-payroll.csv` for details.", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.AddPageCard(ctx, owner.ID, msg.ID, privPage.ID, privPage.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	fw := &frameWriter{w: &buf}
+	if err := h.srv.writeDoneFor(ctx, fw, owner, member.User, true, runRow, msg.ID, "csrf-demo"); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, leaked := range []string{privPage.Token, privPage.Title, "/files/download", "file-chip"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("shared SSE done event leaked %q:\n%s", leaked, out)
+		}
 	}
 }
 
