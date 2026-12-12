@@ -758,6 +758,13 @@ func (s *Server) ensureCSRF(w http.ResponseWriter, r *http.Request) string {
 	return tok
 }
 
+func cookieSameSite(name string) http.SameSite {
+	if name == cookieSession {
+		return http.SameSiteLaxMode
+	}
+	return http.SameSiteStrictMode
+}
+
 func (s *Server) setCookie(w http.ResponseWriter, name, value, path string, maxAge int) {
 	c := &http.Cookie{
 		Name:     name,
@@ -765,7 +772,7 @@ func (s *Server) setCookie(w http.ResponseWriter, name, value, path string, maxA
 		Path:     path,
 		Secure:   true,
 		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: cookieSameSite(name),
 	}
 	if maxAge != 0 {
 		c.MaxAge = maxAge
@@ -776,7 +783,7 @@ func (s *Server) setCookie(w http.ResponseWriter, name, value, path string, maxA
 func clearCookie(w http.ResponseWriter, name, path string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: path, MaxAge: -1,
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: true, HttpOnly: true, SameSite: cookieSameSite(name),
 	})
 }
 
