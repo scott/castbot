@@ -12,3 +12,6 @@ func NoteLinkSysctl() {}
 
 // DropToRuntime is a no-op off Linux.
 func DropToRuntime() error { return nil }
+
+// DropToCastlet is a no-op off Linux.
+func DropToCastlet() error { return nil }

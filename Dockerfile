@@ -59,14 +59,20 @@ RUN sh /tmp/runtime-install.sh && rm /tmp/runtime-install.sh \
  && sed -i 's/^nobody:x:65534:65534:/nobody:x:65534:998:/' /etc/passwd \
  && printf '%s\n' 'agent:x:999:998::/app/agent:/usr/sbin/nologin' >> /etc/passwd \
  && printf '%s\n' 'desktop:x:997:997::/app/.desktop:/usr/sbin/nologin' >> /etc/passwd \
+ && printf '%s\n' 'castlet:x:996:996::/app:/usr/sbin/nologin' >> /etc/passwd \
  && printf '%s\n' 'desktop:x:997:' >> /etc/group \
- && printf '%s\n' 'castwork:x:998:agent,desktop' >> /etc/group \
+ && printf '%s\n' 'castlet:x:996:' >> /etc/group \
+ && printf '%s\n' 'castseal:x:995:castlet,nobody' >> /etc/group \
+ && printf '%s\n' 'castwork:x:998:agent,desktop,castlet' >> /etc/group \
  && mkdir -p /app/.local/bin /app/.local/share/castbot /app/.local/cache/go-build /app/.local/go/pkg/mod /app/agent /app/.cast /app/.castlet /app/.agent-tmp /app/.desktop \
- && chown -R nobody:castwork /app/agent /app/.local \
+ && chown -R castlet:castwork /app/agent /app/.local \
  && find /app/agent /app/.local -type d -exec chmod 2770 {} + \
- && chown nobody:nogroup /app /app/.cast /app/.castlet \
+ && chown root:root /app \
  && chmod 755 /app \
- && chmod 700 /app/.cast /app/.castlet \
+ && chown castlet:castseal /app/.cast \
+ && chmod 2750 /app/.cast \
+ && chown castlet:castlet /app/.castlet \
+ && chmod 700 /app/.castlet \
  && chown 999:998 /app/.agent-tmp \
  && chmod 700 /app/.agent-tmp \
  && chown 997:997 /app/.desktop \

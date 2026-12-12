@@ -51,7 +51,7 @@ func TestSealUsesTheBundleBytes(t *testing.T) {
 		t.Fatalf("mcp %q %v", mcp, err)
 	}
 	info, err := os.Stat(filepath.Join(filepath.Dir(agent), ".cast", "agent.yaml"))
-	if err != nil || info.Mode().Perm()&0o077 != 0 {
+	if err != nil || info.Mode().Perm()&0o037 != 0 {
 		t.Fatalf("mode %v %v", info, err)
 	}
 	blocked := t.TempDir()
