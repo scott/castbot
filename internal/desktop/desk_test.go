@@ -123,7 +123,7 @@ func TestXfceDesktopPaints(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	wm, home := startDesktopWM(display, xauth, root)
+	wm, home := startDesktopWM(display, xauth, root, "")
 	if wm == nil {
 		killGroup(xvfb)
 		_ = os.Remove(xauth)
