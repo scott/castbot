@@ -593,6 +593,60 @@ func routineAgent(t *testing.T, s *Store, userID string) Agent {
 	return agent
 }
 
+func TestRoutineMissedSkipRunsOnTime(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	user := makeUser(t, s, "skip-ontime@example.com", "Skipper")
+	agent := routineAgent(t, s, user.ID)
+	loc := time.UTC
+
+	// Schedule an hourly MissedSkip routine at 07:30 UTC; next fire is 08:00 UTC.
+	s.SetNow(func() time.Time { return time.Date(2026, 11, 7, 7, 30, 0, 0, loc) })
+	r, err := s.CreateRoutine(ctx, user.ID, agent.ID, RoutineInput{
+		Name: "Hourly skip", Cron: "0 * * * *", Timezone: "UTC", Prompt: "Check status.", MissedPolicy: MissedSkip, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Normal on-time tick at 08:00:05 UTC must launch, not skip.
+	s.SetNow(func() time.Time { return time.Date(2026, 11, 7, 8, 0, 5, 0, loc) })
+	claimed, err := s.ClaimDue(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 1 || claimed[0].RoutineID != r.ID || claimed[0].Status != RoutineRunning || !claimed[0].Launch {
+		t.Fatalf("expected on-time MissedSkip routine to launch, got %#v", claimed)
+	}
+	_, _, runRow, err := s.BeginRoutineExecution(ctx, user.ID, claimed[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.FinishRun(ctx, user.ID, runRow.ID, "done", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRoutineRun(ctx, user.ID, runRow.ID, RoutineDone, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Outage from 08:00 to 11:00:10 UTC covers missed 09:00, 10:00 and on-time 11:00.
+	// 09:00 and 10:00 must be skipped; 11:00 must launch (or queue if busy).
+	s.SetNow(func() time.Time { return time.Date(2026, 11, 7, 11, 0, 10, 0, loc) })
+	claimed, err = s.ClaimDue(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 3 {
+		t.Fatalf("expected 3 slots (2 skipped + 1 on-time), got %d: %#v", len(claimed), claimed)
+	}
+	if claimed[0].Status != RoutineSkipped || claimed[0].Launch || claimed[1].Status != RoutineSkipped || claimed[1].Launch {
+		t.Fatalf("older fires should be skipped: %#v", claimed[:2])
+	}
+	if claimed[2].Status != RoutineRunning || !claimed[2].Launch {
+		t.Fatalf("on-time fire should launch: %#v", claimed[2])
+	}
+}
+
 func holdVM(t *testing.T, s *Store, userID, agentID string) VM {
 	t.Helper()
 	vm, err := s.BeginVM(context.Background(), userID, agentID, "atlas", "example.invalid/castbot-runtime:s07")
