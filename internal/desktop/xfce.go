@@ -10,7 +10,7 @@ import (
 // startDesktopWM starts an Xfce session on display. It returns nil when the
 // session is not installed, so the caller can start the smaller window manager.
 // The home directory holds the desktop icons and is removed by the caller.
-func startDesktopWM(display, workspace string) (*exec.Cmd, string) {
+func startDesktopWM(display, xauth, workspace string) (*exec.Cmd, string) {
 	session, err := exec.LookPath("xfce4-session")
 	if err != nil {
 		return nil, ""
@@ -44,6 +44,7 @@ func startDesktopWM(display, workspace string) (*exec.Cmd, string) {
 	cmd := exec.Command(dbus, "--", session)
 	cmd.Env = append(os.Environ(),
 		"DISPLAY="+display,
+		"XAUTHORITY="+xauth,
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),

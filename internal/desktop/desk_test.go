@@ -25,14 +25,14 @@ func TestDeskShowsBrowserTerminalAndFiles(t *testing.T) {
 	if _, err := exec.LookPath("Xvfb"); err != nil {
 		t.Skip("no xvfb")
 	}
-	display, cmd, err := startXvfb()
+	display, xauth, cmd, err := startXvfb()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wm *exec.Cmd
 	if bin, err := exec.LookPath("openbox"); err == nil {
 		wm = exec.Command(bin)
-		wm.Env = append(os.Environ(), "DISPLAY="+display)
+		wm.Env = append(os.Environ(), "DISPLAY="+display, "XAUTHORITY="+xauth)
 		wm.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := wm.Start(); err != nil {
 			wm = nil
@@ -41,6 +41,7 @@ func TestDeskShowsBrowserTerminalAndFiles(t *testing.T) {
 	t.Cleanup(func() {
 		killGroup(wm)
 		killGroup(cmd)
+		_ = os.Remove(xauth)
 	})
 	root, err := os.MkdirTemp("", "castbot-desk-root-")
 	if err != nil {
@@ -48,7 +49,7 @@ func TestDeskShowsBrowserTerminalAndFiles(t *testing.T) {
 	}
 	defer os.RemoveAll(root)
 	opened := make(chan struct{}, 1)
-	sh, err := startDesk(display, root, func() { opened <- struct{}{} }, false)
+	sh, err := startDesk(display, xauth, root, func() { opened <- struct{}{} }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,20 +118,22 @@ func TestXfceDesktopPaints(t *testing.T) {
 	if _, err := exec.LookPath("Xvfb"); err != nil {
 		t.Skip("no xvfb")
 	}
-	display, xvfb, err := startXvfb()
+	display, xauth, xvfb, err := startXvfb()
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	wm, home := startDesktopWM(display, root)
+	wm, home := startDesktopWM(display, xauth, root)
 	if wm == nil {
 		killGroup(xvfb)
+		_ = os.Remove(xauth)
 		t.Fatal("session")
 	}
 	t.Cleanup(func() {
 		killGroup(wm)
 		killGroup(xvfb)
 		_ = os.RemoveAll(home)
+		_ = os.Remove(xauth)
 	})
 	browser, err := os.ReadFile(filepath.Join(home, "Desktop", "browser.desktop"))
 	if err != nil || !bytes.Contains(browser, []byte("/launch?name=browser")) {
@@ -141,7 +144,7 @@ func TestXfceDesktopPaints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sh, err := startDesk(display, root, func() {}, true)
+	sh, err := startDesk(display, xauth, root, func() {}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

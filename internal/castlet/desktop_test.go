@@ -85,3 +85,24 @@ func TestDesktopSpliceAndHold(t *testing.T) {
 		t.Fatal("held response kept the address")
 	}
 }
+
+func TestDesktopEnvScrubsBootstrapAndSecrets(t *testing.T) {
+	t.Setenv("CASTBOT_BOOTSTRAP_TOKEN", "demo-bootstrap-value")
+	t.Setenv("OPENAI_API_KEY", "demo-openai-value")
+	t.Setenv("CASTBOT_DESKTOP_ADDR", "127.0.0.1:8091")
+
+	env := desktopEnv(true)
+	joined := strings.Join(env, "\n")
+	if strings.Contains(joined, "CASTBOT_BOOTSTRAP_TOKEN") || strings.Contains(joined, "demo-bootstrap-value") {
+		t.Fatal("desktopEnv leaked CASTBOT_BOOTSTRAP_TOKEN")
+	}
+	if strings.Contains(joined, "OPENAI_API_KEY") || strings.Contains(joined, "demo-openai-value") {
+		t.Fatal("desktopEnv leaked secret env var")
+	}
+	if !strings.Contains(joined, "CASTBOT_DESKTOP_ON_VIEW=1") {
+		t.Fatal("desktopEnv missing CASTBOT_DESKTOP_ON_VIEW=1")
+	}
+	if !strings.Contains(joined, "CASTBOT_DESKTOP_ADDR=127.0.0.1:8091") {
+		t.Fatal("desktopEnv missing CASTBOT_DESKTOP_ADDR")
+	}
+}

@@ -25,6 +25,7 @@ type RuntimeHost struct {
 	conn    net.Conn
 	enc     *json.Encoder
 	writeMu sync.Mutex
+	callMu  sync.Mutex
 	mu      sync.Mutex
 	logs    io.Reader
 	resp    chan hostMsg
@@ -183,6 +184,8 @@ func (h *RuntimeHost) Start(env []string) (<-chan struct{}, error) {
 	if h == nil {
 		return nil, errors.New("supervisor")
 	}
+	h.callMu.Lock()
+	defer h.callMu.Unlock()
 	done := make(chan struct{})
 	if err := h.write(hostMsg{Op: "start", Env: env}); err != nil {
 		return nil, err
@@ -213,6 +216,8 @@ func (h *RuntimeHost) Stop() error {
 	if h == nil {
 		return nil
 	}
+	h.callMu.Lock()
+	defer h.callMu.Unlock()
 	if err := h.write(hostMsg{Op: "stop"}); err != nil {
 		return err
 	}
@@ -222,6 +227,30 @@ func (h *RuntimeHost) Stop() error {
 	case <-time.After(3 * time.Second):
 	}
 	return nil
+}
+
+// StartDesktop asks the privileged process to launch castbot-desktop under the
+// isolated desktop account with the supplied scrubbed environment.
+func (h *RuntimeHost) StartDesktop(env []string) error {
+	if h == nil {
+		return errors.New("supervisor")
+	}
+	h.callMu.Lock()
+	defer h.callMu.Unlock()
+	if err := h.write(hostMsg{Op: "desktop", Env: env}); err != nil {
+		return err
+	}
+	select {
+	case msg := <-h.resp:
+		if !msg.OK {
+			return errors.New("desktop did not start")
+		}
+		return nil
+	case <-h.dead:
+		return errors.New("desktop did not start")
+	case <-time.After(5 * time.Second):
+		return errors.New("desktop did not start")
+	}
 }
 
 func (h *RuntimeHost) write(msg hostMsg) error {
@@ -317,6 +346,9 @@ func RunSupervisor() {
 		case "stop":
 			stopSupervised(&runMu, &run)
 			write(hostMsg{OK: true})
+		case "desktop":
+			ok := startDesktopSupervised(msg.Env)
+			write(hostMsg{OK: ok})
 		default:
 			write(hostMsg{OK: false})
 		}
@@ -354,6 +386,19 @@ func startSupervised(argv, env []string, logs *os.File, write func(hostMsg)) *su
 		write(hostMsg{Event: "exit", Gen: gen})
 	}()
 	return run
+}
+
+func startDesktopSupervised(env []string) bool {
+	cmd := exec.Command("/usr/local/bin/castbot-desktop")
+	cmd.Env = append([]string(nil), env...)
+	if err := ApplyDesktop(cmd); err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	go func() { _ = cmd.Wait() }()
+	return true
 }
 
 func stopSupervised(mu *sync.Mutex, slot **supervised) {

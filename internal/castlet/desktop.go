@@ -44,7 +44,7 @@ func (s *Supervisor) desktopLive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return
 	}
-	if err := ensureDesktop(r.Context()); err != nil {
+	if err := s.ensureDesktop(r.Context()); err != nil {
 		http.Error(w, "The computer is not open.", http.StatusServiceUnavailable)
 		return
 	}
@@ -97,19 +97,55 @@ func (s *Supervisor) desktopHeld(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
+// desktopEnv builds a scrubbed environment for castbot-desktop.
+// It never forwards castlet's full process environment or bootstrap token.
+func desktopEnv(onView bool) []string {
+	allow := []string{
+		"PATH",
+		"LANG",
+		"LC_ALL",
+		"TZ",
+		"CASTBOT_DESKTOP_ADDR",
+		"CASTBOT_CHROME",
+		"CASTBOT_DESKTOP_PROFILE",
+		"CASTLET_EGRESS_URL",
+	}
+	out := make([]string, 0, len(allow)+2)
+	for _, k := range allow {
+		if v, ok := os.LookupEnv(k); ok && v != "" {
+			out = append(out, k+"="+v)
+		}
+	}
+	if onView {
+		out = append(out, "CASTBOT_DESKTOP_ON_VIEW=1")
+	}
+	return out
+}
+
 // ensureDesktop starts the loopback session when the owner opens the screen.
-// The browser itself starts on that socket. Nothing starts at boot.
-func ensureDesktop(ctx context.Context) error {
+// When the privileged runtime supervisor is present, castbot-desktop is
+// launched under the isolated desktop account rather than castlet's account.
+func (s *Supervisor) ensureDesktop(ctx context.Context) error {
 	if desktopUp(ctx) {
 		return nil
 	}
-	cmd := exec.Command("/usr/local/bin/castbot-desktop")
-	cmd.Env = append(os.Environ(), "CASTBOT_DESKTOP_ON_VIEW=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
+	env := desktopEnv(true)
+	s.mu.Lock()
+	host := s.host
+	s.mu.Unlock()
+	if host != nil {
+		if err := host.StartDesktop(env); err != nil {
+			return err
+		}
+	} else {
+		cmd := exec.Command("/usr/local/bin/castbot-desktop")
+		cmd.Env = env
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		_ = cmd.Process.Release()
 	}
-	_ = cmd.Process.Release()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
