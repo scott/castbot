@@ -5,8 +5,9 @@ package handoff
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
+
+	"github.com/scott/castbot/internal/fence"
 )
 
 const (
@@ -58,8 +59,6 @@ type wireGroup struct {
 	Agents []string `json:"agents"`
 	Task   string   `json:"task"`
 }
-
-var fenceRE = regexp.MustCompile("(?s)```castbot-handoff\\s*\\n?(.*?)\\n?```")
 
 // Preface is prepended to the chief's runtime prompt. It is not stored
 // on the owner's message. The example uses the word AGENT so it is not
@@ -117,17 +116,13 @@ func Format(plan Plan) string {
 // Parse returns the reply without a valid fence. ok is false when the
 // text has no usable fence. An invalid fence is left in place.
 func Parse(body string) (visible string, plan Plan, ok bool) {
-	matches := fenceRE.FindAllStringSubmatchIndex(body, -1)
-	for _, loc := range matches {
-		if len(loc) < 4 {
-			continue
-		}
-		raw := strings.TrimSpace(body[loc[2]:loc[3]])
+	for _, blk := range fence.Find(body, Fence) {
+		raw := strings.TrimSpace(blk.Body)
 		parsed, good := decode(raw)
 		if !good {
 			continue
 		}
-		visible = strings.TrimSpace(body[:loc[0]] + body[loc[1]:])
+		visible = strings.TrimSpace(body[:blk.Start] + body[blk.End:])
 		return visible, parsed, true
 	}
 	return body, Plan{}, false
