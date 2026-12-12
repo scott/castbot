@@ -382,26 +382,31 @@ func googleAPI(ctx context.Context, method, rawURL, contentType string, body []b
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	tr := &http.Transport{
+		Proxy:               nil,
+		DisableKeepAlives:   true,
+		IdleConnTimeout:     10 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   false,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: googleRoots},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, splitErr := net.SplitHostPort(addr)
+			if splitErr != nil {
+				return nil, ErrAllow
+			}
+			if host == googleIMAP || host == googleSMTP {
+				return nil, ErrAllow
+			}
+			return googleTCP(ctx, host, port)
+		},
+	}
+	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return ErrRedirect
 		},
-		Transport: &http.Transport{
-			Proxy:             nil,
-			ForceAttemptHTTP2: false,
-			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: googleRoots},
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				host, port, splitErr := net.SplitHostPort(addr)
-				if splitErr != nil {
-					return nil, ErrAllow
-				}
-				if host == googleIMAP || host == googleSMTP {
-					return nil, ErrAllow
-				}
-				return googleTCP(ctx, host, port)
-			},
-		},
+		Transport: tr,
 	}
 	res, err := client.Do(req)
 	if err != nil {
