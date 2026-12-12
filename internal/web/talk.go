@@ -19,16 +19,7 @@ const askedFallback = "I asked the other agents."
 
 func (s *Server) settleTalk(job run.Job, status string) {
 	if status == "done" {
-		s.maybeDelegate(job)
-		s.maybeCreate(job)
-		s.maybeRoutine(job)
-		s.maybeSecret(job)
-		s.maybeSelf(job)
-		s.maybeGroup(job)
-		s.maybeMachine(job)
-		s.maybeChat(job)
-		s.maybeSettings(job)
-		s.maybePage(job)
+		s.settleReplyFences(job)
 		s.attachPageCards(job)
 		s.appendDeliveryLinks(job)
 	}
