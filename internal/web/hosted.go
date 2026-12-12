@@ -355,22 +355,22 @@ func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (
 		on[grant.Kind+"/"+grant.GranteeID] = true
 	}
 	var people []hostedPick
-	var agents []hostedPick
 	for _, member := range members {
 		if member.ID != user.ID {
 			people = append(people, hostedPick{
 				ID: member.ID, Label: personLabel(member), Checked: on["user/"+member.ID],
 			})
 		}
-		rows, err := s.store.ListAgents(ctx, member.ID)
-		if err != nil {
-			return hostedOwner{}, err
-		}
-		for _, agent := range rows {
-			agents = append(agents, hostedPick{
-				ID: agent.ID, Label: agent.Name, Checked: on["agent/"+agent.ID],
-			})
-		}
+	}
+	shareable, err := s.store.PageShareableAgents(ctx, user.ID)
+	if err != nil {
+		return hostedOwner{}, err
+	}
+	var agents []hostedPick
+	for _, agent := range shareable {
+		agents = append(agents, hostedPick{
+			ID: agent.ID, Label: agent.Name, Checked: on["agent/"+agent.ID],
+		})
 	}
 	workspace := strings.TrimSpace(user.WorkspaceName)
 	if workspace == "" {
