@@ -84,6 +84,10 @@ func staticContentType(name string) string {
 		return "text/javascript; charset=utf-8"
 	case ".woff2":
 		return "font/woff2"
+	case ".png":
+		return "image/png"
+	case ".svg":
+		return "image/svg+xml"
 	default:
 		if t := mime.TypeByExtension(path.Ext(name)); t != "" {
 			return t
@@ -154,14 +158,15 @@ func staticHref(name string) string {
 	return "/static/" + name + "?v=" + asset.tag
 }
 
-// staticRequest reports paths that are served from the embedded tree.
+// staticRequest reports paths that are served from the embedded tree or
+// root PWA endpoints that do not require a session.
 // Cleaned first so a /static/../ escape is not treated as static.
 func staticRequest(p string) bool {
 	if p == "" {
 		return false
 	}
 	c := path.Clean(p)
-	return c == "/static" || strings.HasPrefix(c, "/static/")
+	return c == "/static" || strings.HasPrefix(c, "/static/") || c == "/manifest.webmanifest" || c == "/sw.js"
 }
 
 const (

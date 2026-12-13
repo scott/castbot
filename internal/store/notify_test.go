@@ -232,6 +232,20 @@ func TestPushSubscriptionsEncryptionDedupeAndIsolation(t *testing.T) {
 	if subB.ID == sub1.ID {
 		t.Fatalf("user B shared subscription row with user A")
 	}
+
+	// Deleting by endpoint removes only the caller's row.
+	if err := s.DeletePushSubscriptionByEndpoint(ctx, b.ID, endpoint); err != nil {
+		t.Fatalf("user B delete by endpoint: %v", err)
+	}
+	if _, err := s.GetPushSubscription(ctx, b.ID, subB.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("user B sub still exists after delete by endpoint: %v", err)
+	}
+	if _, err := s.GetPushSubscription(ctx, a.ID, sub1.ID); err != nil {
+		t.Fatalf("user A sub affected by user B delete by endpoint: %v", err)
+	}
+	if err := s.DeletePushSubscriptionByEndpoint(ctx, b.ID, endpoint); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound on second delete by endpoint, got %v", err)
+	}
 }
 
 func TestNotificationDeliveriesIdempotencyAndQueue(t *testing.T) {
