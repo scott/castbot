@@ -1755,3 +1755,17 @@ body.p-main .main { contain: paint; }
   .deskmodal .desk canvas { max-height: calc(100vh - 150px); }
   .desk .desk-zoom { width: 36px; height: 36px; }
 }
+
+#notify-page form { display: grid; gap: 12px; min-width: 0; }
+#notify-page [hidden] { display: none !important; }
+.notify-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.notify-acts form, .notify-dev-acts form { display: inline-flex; margin: 0; }
+.notify-devices { display: grid; gap: 8px; }
+.notify-dev-row { flex-wrap: wrap; gap: 10px 12px; min-width: 0; }
+.notify-dev-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.notify-dev-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+#notify-test-result:empty { display: none; }
+@media (max-width: 760px) {
+  .notify-acts .btn, .notify-dev-acts .btn { min-height: 44px; }
+  .notify-dev-acts { width: 100%; }
+}

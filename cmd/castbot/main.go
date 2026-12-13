@@ -22,6 +22,7 @@ import (
 	"github.com/scott/castbot/internal/config"
 	"github.com/scott/castbot/internal/demo"
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
@@ -115,6 +116,16 @@ func serve(args []string) {
 	app.RunStatusRefresh(ctx, 2*time.Second)
 	if cfg.PublicURL != "" {
 		app.SetPublicURL(cfg.PublicURL)
+	}
+	if cfg.SMTPHost != "" {
+		app.SetSMTP(notify.SMTPConfig{
+			Host:    cfg.SMTPHost,
+			Port:    cfg.SMTPPort,
+			User:    cfg.SMTPUser,
+			Pass:    cfg.SMTPPass,
+			From:    cfg.SMTPFrom,
+			TLSMode: cfg.SMTPTLS,
+		})
 	}
 	attachMachine(app, cfg)
 	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)

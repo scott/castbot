@@ -187,4 +187,147 @@
     subscribe: subscribe,
     unsubscribe: unsubscribe
   };
+
+  function setPushMessage(text) {
+    var msg = document.getElementById("notify-push-msg");
+    if (!msg) {
+      return;
+    }
+    if (!text) {
+      msg.textContent = "";
+      msg.hidden = true;
+      return;
+    }
+    msg.textContent = text;
+    msg.hidden = false;
+  }
+
+  function refreshNotificationsPage() {
+    if (window.htmx && typeof window.htmx.ajax === "function") {
+      window.htmx.ajax("GET", "/settings/notifications", {
+        target: "#chat-col",
+        swap: "innerHTML"
+      });
+      return;
+    }
+    window.location.reload();
+  }
+
+  function syncPushUI() {
+    var stateEl = document.getElementById("notify-push-state");
+    var enableBtn = document.getElementById("notify-push-enable");
+    var disableBtn = document.getElementById("notify-push-disable");
+    if (!stateEl || !enableBtn || !disableBtn) {
+      return;
+    }
+    status()
+      .then(function (st) {
+        if (!st.supported) {
+          stateEl.textContent = "Unavailable";
+          enableBtn.disabled = true;
+          enableBtn.hidden = false;
+          disableBtn.hidden = true;
+          setPushMessage("This browser does not support Web Push notifications.");
+          return;
+        }
+        if (st.permission === "denied") {
+          stateEl.textContent = "Blocked";
+          enableBtn.disabled = true;
+          enableBtn.hidden = false;
+          disableBtn.hidden = true;
+          setPushMessage("Notifications are blocked in your browser site settings.");
+          return;
+        }
+        if (st.subscribed) {
+          stateEl.textContent = "Enabled";
+          enableBtn.hidden = true;
+          disableBtn.hidden = false;
+          disableBtn.disabled = false;
+          return;
+        }
+        stateEl.textContent = "Off";
+        enableBtn.hidden = false;
+        enableBtn.disabled = false;
+        disableBtn.hidden = true;
+      })
+      .catch(function () {
+        stateEl.textContent = "Unavailable";
+      });
+  }
+
+  function syncSlackModeUI() {
+    var page = document.getElementById("notify-page");
+    if (!page) {
+      return;
+    }
+    var checked = page.querySelector('input[name="mode"][data-slack-mode]:checked');
+    var mode = checked ? checked.value : "connection";
+    var connFields = page.querySelector("[data-slack-connection-fields]");
+    var hookFields = page.querySelector("[data-slack-webhook-fields]");
+    if (connFields) {
+      connFields.hidden = mode === "webhook";
+    }
+    if (hookFields) {
+      hookFields.hidden = mode !== "webhook";
+    }
+  }
+
+  function initNotificationsUI() {
+    if (!document.getElementById("notify-page")) {
+      return;
+    }
+    syncPushUI();
+    syncSlackModeUI();
+  }
+
+  document.addEventListener("change", function (ev) {
+    if (ev.target && ev.target.matches && ev.target.matches('input[name="mode"][data-slack-mode]')) {
+      syncSlackModeUI();
+    }
+  });
+
+  document.addEventListener("click", function (ev) {
+    var target = ev.target && ev.target.closest ? ev.target.closest("[data-push-enable], [data-push-disable]") : null;
+    if (!target) {
+      return;
+    }
+    if (target.hasAttribute("data-push-enable")) {
+      var labelInput = document.getElementById("notify-push-label");
+      var label = labelInput ? labelInput.value.trim() : "";
+      target.disabled = true;
+      setPushMessage("Enabling browser push...");
+      subscribe(label)
+        .then(function () {
+          setPushMessage("Browser push enabled.");
+          refreshNotificationsPage();
+        })
+        .catch(function (err) {
+          target.disabled = false;
+          setPushMessage(err && err.message ? err.message : "Could not enable browser push.");
+          syncPushUI();
+        });
+      return;
+    }
+    if (target.hasAttribute("data-push-disable")) {
+      target.disabled = true;
+      setPushMessage("Disabling browser push...");
+      unsubscribe()
+        .then(function () {
+          setPushMessage("Browser push disabled.");
+          refreshNotificationsPage();
+        })
+        .catch(function (err) {
+          target.disabled = false;
+          setPushMessage(err && err.message ? err.message : "Could not disable browser push.");
+          syncPushUI();
+        });
+    }
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initNotificationsUI);
+  } else {
+    initNotificationsUI();
+  }
+  document.addEventListener("htmx:afterSwap", initNotificationsUI);
 })();

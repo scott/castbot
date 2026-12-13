@@ -600,6 +600,7 @@
 {{else if eq .Page "group-new"}}{{template "groupNew" .}}
 {{else if eq .Page "secrets"}}{{template "vaultMain" .}}
 {{else if eq .Page "connections"}}{{template "connectionsMain" .}}
+{{else if eq .Page "notifications"}}{{template "notificationsMain" .}}
 {{else if eq .Page "first"}}{{template "firstMain" .}}
 {{else if eq .Page "password"}}{{template "passwordMain" .}}
 {{else if eq .Page "two-factor"}}{{template "twoFactorMain" .}}
@@ -689,6 +690,7 @@
 {{define "twoFactorMainHX"}}{{template "twoFactorMain" .}}{{template "flashOOB" .}}{{end}}
 {{define "stubMainHX"}}{{template "stubMain" .}}{{template "flashOOB" .}}{{end}}
 {{define "connectionsMainHX"}}{{template "connectionsMain" .}}{{template "flashOOB" .}}{{end}}
+{{define "notificationsMainHX"}}{{template "notificationsMain" .}}{{template "flashOOB" .}}{{end}}
 
 {{define "updateCard"}}
 <section class="card" id="update" aria-labelledby="s-up"{{if .Update.Settled}} data-state="ready"{{end}}><div class="card-h"><h3 id="s-up">Update</h3></div>

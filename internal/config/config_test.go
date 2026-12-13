@@ -258,3 +258,76 @@ func TestRejectsSecretsKeyMatchingSession(t *testing.T) {
 		t.Fatal("error included a key")
 	}
 }
+
+func TestLoadSMTPConfig(t *testing.T) {
+	for _, k := range []string{
+		"CASTBOT_SMTP_HOST", "CASTBOT_SMTP_PORT", "CASTBOT_SMTP_USER",
+		"CASTBOT_SMTP_PASS", "CASTBOT_SMTP_FROM", "CASTBOT_SMTP_TLS",
+	} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "castbot.env")
+	base := "CASTBOT_SESSION_KEY=" + fakeSessionKey() + "\nCASTBOT_SECRETS_KEY=" + fakeSecretsKey() + "\n"
+
+	// Unset SMTP leaves fields empty/zero.
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPHost != "" || cfg.SMTPPort != 0 || cfg.SMTPTLS != "" {
+		t.Fatalf("expected empty smtp defaults, got host=%q port=%d tls=%q", cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPTLS)
+	}
+
+	// Host set applies default port 587 and tls starttls.
+	body := base +
+		"CASTBOT_SMTP_HOST=smtp.example.invalid\n" +
+		"CASTBOT_SMTP_USER=alerts\n" +
+		"CASTBOT_SMTP_PASS=demo-pass-value\n" +
+		"CASTBOT_SMTP_FROM=alerts@example.invalid\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPHost != "smtp.example.invalid" || cfg.SMTPPort != 587 || cfg.SMTPTLS != "starttls" ||
+		cfg.SMTPUser != "alerts" || cfg.SMTPPass != "demo-pass-value" || cfg.SMTPFrom != "alerts@example.invalid" {
+		t.Fatalf("unexpected smtp config: host=%q port=%d tls=%q user=%q from=%q", cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPTLS, cfg.SMTPUser, cfg.SMTPFrom)
+	}
+
+	// Env overrides port and TLS mode.
+	t.Setenv("CASTBOT_SMTP_PORT", "465")
+	t.Setenv("CASTBOT_SMTP_TLS", "IMPLICIT")
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SMTPPort != 465 || cfg.SMTPTLS != "implicit" {
+		t.Fatalf("env override failed: port=%d tls=%q", cfg.SMTPPort, cfg.SMTPTLS)
+	}
+
+	// Invalid port rejected without leaking password.
+	t.Setenv("CASTBOT_SMTP_PORT", "70000")
+	t.Setenv("CASTBOT_SMTP_TLS", "starttls")
+	_, err = LoadFile(path)
+	if err == nil {
+		t.Fatal("expected invalid smtp port error")
+	}
+	if strings.Contains(err.Error(), "demo-pass-value") {
+		t.Fatal("error leaked smtp password")
+	}
+
+	// Invalid TLS mode rejected.
+	t.Setenv("CASTBOT_SMTP_PORT", "587")
+	t.Setenv("CASTBOT_SMTP_TLS", "sslv3")
+	_, err = LoadFile(path)
+	if err == nil {
+		t.Fatal("expected invalid smtp tls error")
+	}
+}
