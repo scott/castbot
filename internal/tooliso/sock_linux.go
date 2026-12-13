@@ -102,29 +102,60 @@ func serve(ctx context.Context) error {
 	return nil
 }
 
-func peerAllowed(conn *net.UnixConn) bool {
+type peerRole int
+
+const (
+	peerDenied peerRole = iota
+	peerRuntime
+	peerCastlet
+)
+
+func peerKind(conn *net.UnixConn) peerRole {
 	raw, err := conn.SyscallConn()
 	if err != nil {
-		return false
+		return peerDenied
 	}
 	var ucred *unix.Ucred
 	var uerr error
 	if err := raw.Control(func(fd uintptr) {
 		ucred, uerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil || uerr != nil || ucred == nil {
+		return peerDenied
+	}
+	if cred, err := credential(RuntimeUser); err == nil && ucred.Uid == cred.Uid {
+		return peerRuntime
+	}
+	if cred, err := credential(CastletUser); err == nil && ucred.Uid == cred.Uid {
+		return peerCastlet
+	}
+	return peerDenied
+}
+
+func isRuntimeOwned(path string) bool {
+	if path == "" || !filepath.IsAbs(path) {
 		return false
 	}
 	cred, err := credential(RuntimeUser)
 	if err != nil {
 		return false
 	}
-	return ucred.Uid == cred.Uid
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st != nil && st.Uid == cred.Uid
 }
 
 func handleTool(conn net.Conn) {
 	defer conn.Close()
 	uc, ok := conn.(*net.UnixConn)
-	if !ok || !peerAllowed(uc) {
+	if !ok {
+		_ = writeExit(conn, 126)
+		return
+	}
+	role := peerKind(uc)
+	if role == peerDenied {
 		_ = writeExit(conn, 126)
 		return
 	}
@@ -139,7 +170,11 @@ func handleTool(conn net.Conn) {
 		_ = writeExit(conn, 126)
 		return
 	}
-	run, err := startRequest(req)
+	if role == peerCastlet && (!req.File || len(req.Argv) != 2 || req.Argv[0] != "stream") {
+		_ = writeExit(conn, 126)
+		return
+	}
+	run, err := startRequest(req, role)
 	if err != nil || run.cmd.Process == nil {
 		_ = writeExit(conn, 126)
 		return
@@ -245,14 +280,20 @@ func helperBin() string {
 	return "/usr/local/bin/castbot-toolrun"
 }
 
-func startRequest(req toolRequest) (runningCmd, error) {
+func startRequest(req toolRequest, role peerRole) (runningCmd, error) {
 	self := helperBin()
 	if self == "" {
 		return runningCmd{}, errors.New("command")
 	}
 	var cmd *exec.Cmd
+	runtimeStream := false
 	if req.File {
-		cmd = exec.Command(self, append([]string{"--file"}, req.Argv...)...)
+		if role == peerCastlet && len(req.Argv) == 2 && req.Argv[0] == "stream" && isRuntimeOwned(req.Argv[1]) {
+			cmd = exec.Command(self, "--runtime-stream", req.Argv[1])
+			runtimeStream = true
+		} else {
+			cmd = exec.Command(self, append([]string{"--file"}, req.Argv...)...)
+		}
 		cmd.Env = FileEnv(req.Env)
 	} else {
 		env := CommandEnv(req.Env)
@@ -282,11 +323,17 @@ func startRequest(req toolRequest) (runningCmd, error) {
 		stdout.Close()
 		return runningCmd{}, err
 	}
-	if err := ApplyTool(cmd); err != nil {
+	var applyErr error
+	if runtimeStream {
+		applyErr = applyRuntimeStream(cmd)
+	} else {
+		applyErr = ApplyTool(cmd)
+	}
+	if applyErr != nil {
 		stdin.Close()
 		stdout.Close()
 		stderr.Close()
-		return runningCmd{}, err
+		return runningCmd{}, applyErr
 	}
 	if err := cmd.Start(); err != nil {
 		stdin.Close()

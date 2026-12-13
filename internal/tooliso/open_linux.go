@@ -391,9 +391,25 @@ func freshName() string {
 	return fmt.Sprintf(".castbot-%d-%d", os.Getpid(), freshSeq.Add(1))
 }
 
+func unixMode(mode os.FileMode) uint32 {
+	m := uint32(mode.Perm())
+	if mode&os.ModeSetgid != 0 {
+		m |= syscall.S_ISGID
+	}
+	return m
+}
+
 // mkdirNoFollow creates path and any missing parents.
 // A symlink component is an error. An existing directory is left in place.
 func mkdirNoFollow(path string, mode os.FileMode) error {
+	return mkdirNoFollowGroup(path, mode, false)
+}
+
+func mkdirNoFollowSeal(path string, mode os.FileMode) error {
+	return mkdirNoFollowGroup(path, mode, true)
+}
+
+func mkdirNoFollowGroup(path string, mode os.FileMode, seal bool) error {
 	path = filepath.Clean(path)
 	if path == "" || path == "." || path == string(filepath.Separator) {
 		return errors.New("path")
@@ -404,7 +420,7 @@ func mkdirNoFollow(path string, mode os.FileMode) error {
 		return errors.New("path")
 	}
 	if parent != string(filepath.Separator) {
-		if err := mkdirNoFollow(parent, mode); err != nil {
+		if err := mkdirNoFollowGroup(parent, mode, seal); err != nil {
 			return err
 		}
 	}
@@ -424,7 +440,8 @@ func mkdirNoFollow(path string, mode os.FileMode) error {
 	if !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	if err := unix.Mkdirat(int(dir.Fd()), name, uint32(mode.Perm())); err != nil {
+	umode := unixMode(mode)
+	if err := unix.Mkdirat(int(dir.Fd()), name, umode); err != nil {
 		return err
 	}
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -432,12 +449,25 @@ func mkdirNoFollow(path string, mode os.FileMode) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return unix.Fchmod(fd, uint32(mode.Perm()))
+	if seal {
+		ShareSeal(fd)
+	}
+	return unix.Fchmod(fd, umode)
 }
 
 // WriteFresh writes body to a new inode in dir and renames it to name.
 // An existing inode is not modified. name is not followed.
 func WriteFresh(dir, name string, body []byte, mode uint32) error {
+	return writeFresh(dir, name, body, mode, false)
+}
+
+// WriteFreshSealed writes body to a new inode in dir assigned to castseal
+// so RuntimeUser can read sealed files under /app/.cast.
+func WriteFreshSealed(dir, name string, body []byte, mode uint32) error {
+	return writeFresh(dir, name, body, mode, true)
+}
+
+func writeFresh(dir, name string, body []byte, mode uint32, seal bool) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return ErrPath
 	}
@@ -456,6 +486,9 @@ func WriteFresh(dir, name string, body []byte, mode uint32) error {
 		f.Close()
 		_ = unix.Unlinkat(int(parent.Fd()), tmp, 0)
 		return err
+	}
+	if seal {
+		ShareSeal(int(f.Fd()))
 	}
 	if err := unix.Fchmod(int(f.Fd()), mode); err != nil {
 		f.Close()

@@ -223,3 +223,26 @@ func TestInstallKeepsAForeignDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallPreservesSetgidOnSkillsAndMCP(t *testing.T) {
+	raw, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{
+		agentskill.SkillFile: "name: create-agent\n",
+		"mcp/demo.yaml":      "command: /bin/true\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "agent")
+	if err := Install(dir, raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"skills", filepath.Dir(agentskill.SkillFile), "mcp"} {
+		info, err := os.Stat(filepath.Join(dir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o750 || info.Mode()&os.ModeSetgid == 0 {
+			t.Fatalf("%s mode = %v, want 2750", rel, info.Mode())
+		}
+	}
+}

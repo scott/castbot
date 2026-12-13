@@ -37,6 +37,8 @@ func main() {
 		select {}
 	case "--as-runtime":
 		os.Exit(asRuntime(args[1:]))
+	case "--runtime-stream":
+		os.Exit(tooliso.RunRuntimeStream(args[1:]))
 	case "--file":
 		os.Exit(dispatch(true, args[1:]))
 	case "--dropped":

@@ -432,3 +432,35 @@ func TestArchiveRejectsIntermediateSymlinkChmodAndWrite(t *testing.T) {
 		t.Fatal("file written through intermediate symlink")
 	}
 }
+
+func TestArchiveImportLocalDirGroupModeAndOverwriteReadOnly(t *testing.T) {
+	root := t.TempDir()
+	agent := filepath.Join(root, "agent")
+	if err := os.MkdirAll(filepath.Join(agent, "memory"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(agent, "memory", "state.db")
+	if err := os.WriteFile(existing, []byte("old"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	sup := testSup(t, agent)
+	blob := tarBytes(t,
+		&tar.Header{Name: "memory/state.db", Mode: 0o600, Size: 3, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("new"),
+		&tar.Header{Name: "local/pkg/tool", Mode: 0o755, Size: 4, Typeflag: tar.TypeReg, Format: tar.FormatPAX}, []byte("bin!"),
+	)
+	rec := authed(t, sup, http.MethodPut, "/castlet/archive", bytes.NewReader(blob))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(existing)
+	if err != nil || string(got) != "new" {
+		t.Fatalf("overwritten state.db = %q %v", got, err)
+	}
+	dirInfo, err := os.Stat(filepath.Join(root, ".local", "pkg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm()&0o050 != 0o050 || dirInfo.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("local/pkg mode = %v, want group r-x and setgid", dirInfo.Mode())
+	}
+}
