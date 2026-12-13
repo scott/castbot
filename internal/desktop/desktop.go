@@ -66,9 +66,32 @@ func Addr() string {
 	return "127.0.0.1:" + strconv.Itoa(n)
 }
 
-// MemoryMiB reads MemTotal. A missing file reports 0 so a computer is refused.
+// MemoryMiB reads MemTotal and the active cgroup memory limit, returning the
+// smaller positive MiB value. A missing meminfo file reports 0 so a computer
+// is refused.
 func MemoryMiB() int {
-	raw, err := os.ReadFile("/proc/meminfo")
+	return memoryMiBFrom(
+		"/proc/meminfo",
+		"/sys/fs/cgroup/memory.max",
+		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
+	)
+}
+
+func memoryMiBFrom(meminfoPath, cgroupV2Path, cgroupV1Path string) int {
+	best := readMemTotalMiB(meminfoPath)
+	if best <= 0 {
+		return 0
+	}
+	for _, path := range []string{cgroupV2Path, cgroupV1Path} {
+		if limitMiB := readCgroupMemoryMiB(path); limitMiB > 0 && limitMiB < best {
+			best = limitMiB
+		}
+	}
+	return best
+}
+
+func readMemTotalMiB(path string) int {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return 0
 	}
@@ -80,11 +103,35 @@ func MemoryMiB() int {
 		if len(fields) < 2 {
 			return 0
 		}
-		kb, err := strconv.Atoi(fields[1])
-		if err != nil {
+		kb, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || kb <= 0 {
 			return 0
 		}
-		return kb / 1024
+		return int(kb / 1024)
 	}
 	return 0
+}
+
+func readCgroupMemoryMiB(path string) int {
+	if path == "" {
+		return 0
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "max" {
+		return 0
+	}
+	bytes, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	limitMiB := bytes / (1024 * 1024)
+	const maxInt = uint64(^uint(0) >> 1)
+	if limitMiB == 0 || limitMiB > maxInt {
+		return 0
+	}
+	return int(limitMiB)
 }

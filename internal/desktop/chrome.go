@@ -144,11 +144,7 @@ func (c *chromeDriver) ensureChrome(ctx context.Context) error {
 	return c.startChromeLocked(ctx)
 }
 
-func (c *chromeDriver) startChromeLocked(ctx context.Context) error {
-	bin := FindChrome()
-	if bin == "" {
-		return errNotInstalled
-	}
+func chromeAllocatorOptions(bin, display, xauth, profile string, modify func(*exec.Cmd)) []chromedp.ExecAllocatorOption {
 	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
 	opts = append(opts,
 		chromedp.ExecPath(bin),
@@ -156,21 +152,33 @@ func (c *chromeDriver) startChromeLocked(ctx context.Context) error {
 		chromedp.Flag("hide-scrollbars", false),
 		chromedp.NoSandbox,
 		chromedp.Flag("disable-gpu", true),
+		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.Flag("window-position", "200,36"),
 		chromedp.Flag("window-size", "1000,700"),
-		chromedp.UserDataDir(c.opt.Profile),
-		chromedp.Env("DISPLAY="+c.display, "XAUTHORITY="+c.xauth),
+		chromedp.UserDataDir(profile),
+		chromedp.Env("DISPLAY="+display, "XAUTHORITY="+xauth),
 		chromedp.WSURLReadTimeout(45*time.Second),
-		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
-			if cmd.SysProcAttr == nil {
-				cmd.SysProcAttr = &syscall.SysProcAttr{}
-			}
-			// A death signal is delivered when the creating thread exits,
-			// which can happen while this process is still running.
-			cmd.SysProcAttr.Setpgid = true
-			c.cmd = cmd
-		}),
 	)
+	if modify != nil {
+		opts = append(opts, chromedp.ModifyCmdFunc(modify))
+	}
+	return opts
+}
+
+func (c *chromeDriver) startChromeLocked(ctx context.Context) error {
+	bin := FindChrome()
+	if bin == "" {
+		return errNotInstalled
+	}
+	opts := chromeAllocatorOptions(bin, c.display, c.xauth, c.opt.Profile, func(cmd *exec.Cmd) {
+		if cmd.SysProcAttr == nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{}
+		}
+		// A death signal is delivered when the creating thread exits,
+		// which can happen while this process is still running.
+		cmd.SysProcAttr.Setpgid = true
+		c.cmd = cmd
+	})
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	c.allocCancel = allocCancel
 	quiet := func(string, ...interface{}) {}
