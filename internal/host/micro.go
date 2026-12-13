@@ -3,15 +3,12 @@ package host
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,15 +85,27 @@ func New(opt Options) (*MicroVM, error) {
 		retryFor:   retryFor,
 		addressFor: addressFor,
 		insecure:   opt.InsecureEdge,
-		edge: &http.Client{
-			// Approve waits up to the 45s decision deadline. A shorter
-			// client timeout would cut that call off.
-			Timeout: 45 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		edge:       newEdgeHTTPClient(),
 	}, nil
+}
+
+func (m *MicroVM) castlet() *castletClient {
+	return &castletClient{
+		edge:     m.edge,
+		interval: m.interval,
+		retryFor: m.retryFor,
+		validateEdge: func(endpoint string) error {
+			u, err := url.Parse(endpoint)
+			if err != nil || !edgeAllowed(u, m.insecure) {
+				return errors.New("machine endpoint is invalid")
+			}
+			return nil
+		},
+		edgeHeaders: func(h http.Header, agentToken string) {
+			h.Set("Authorization", "Bearer "+m.token)
+			h.Set("X-Cast-Authorization", "Bearer "+agentToken)
+		},
+	}
 }
 
 // Create posts a machine, polls until it is running or failed, and deletes
@@ -196,219 +205,40 @@ func (m *MicroVM) List(ctx context.Context) ([]Machine, error) {
 // in Authorization and the agent token in X-Cast-Authorization.
 // It retries while the guest is still booting. Status never calls Probe.
 func (m *MicroVM) Probe(ctx context.Context, endpoint, agentToken string) error {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	deadline := time.NewTimer(2 * time.Minute)
-	defer deadline.Stop()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	var last string
-	for {
-		code, err := m.edgeOnce(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/health", agentToken, nil)
-		if err == nil && code == http.StatusOK {
-			return nil
-		}
-		if err != nil {
-			last = "edge"
-		} else if probeRetry(code) {
-			last = fmt.Sprintf("status %d", code)
-		} else {
-			return fmt.Errorf("probe status %d", code)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return fmt.Errorf("probe %s", last)
-		case <-tick.C:
-		}
-	}
-}
-
-// probeRetry reports an edge status that can arrive before the guest is ready.
-// 502, 503, and 504 are the guest or the edge still coming up. 403 is
-// Cloudflare in front of a new machine address (error 1010). A status that
-// lasts until the deadline still fails the probe. Any other status fails
-// on the first response.
-func probeRetry(code int) bool {
-	switch code {
-	case http.StatusForbidden,
-		http.StatusBadGateway,
-		http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout:
-		return true
-	default:
-		return false
-	}
+	return m.castlet().Probe(ctx, endpoint, agentToken)
 }
 
 // Stream opens message/send through the edge. Both tokens are set.
 // A paused machine resumes because the edge accepts the request.
 func (m *MicroVM) Stream(ctx context.Context, endpoint, agentToken string, req runtime.Send) (runtime.Stream, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	c := runtime.NewHTTP(endpoint)
-	c.SetToken(agentToken)
-	c.SetEdgeToken(m.token)
-	return c.Open(ctx, req)
+	return m.castlet().Stream(ctx, endpoint, agentToken, req)
 }
 
 // Approve posts permission/respond through the edge.
 func (m *MicroVM) Approve(ctx context.Context, endpoint, agentToken, requestID string, allow bool) error {
-	if strings.TrimSpace(requestID) == "" {
-		return errors.New("missing request id")
-	}
-	payload, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      requestID,
-		"method":  "permission/respond",
-		"params": map[string]any{
-			"id":       requestID,
-			"approved": allow,
-		},
-	})
-	if err != nil {
-		return err
-	}
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	code, raw, err := m.EdgeCall(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/", agentToken, payload)
-	if err != nil {
-		return err
-	}
-	if code != http.StatusOK && code != http.StatusNoContent && code != http.StatusAccepted {
-		return fmt.Errorf("approve status %d", code)
-	}
-	if err := runtime.PermissionError(raw); err != nil {
-		if errors.Is(err, runtime.ErrNoRequest) {
-			return ErrNoRequest
-		}
-		return err
-	}
-	return nil
+	return m.castlet().Approve(ctx, endpoint, agentToken, requestID, allow)
 }
 
 // Cancel posts task/cancel for one run id. A missing method, a refused
 // call, or a transport failure returns ErrCancel and leaves the machine up.
 func (m *MicroVM) Cancel(ctx context.Context, endpoint, agentToken, streamID string) error {
-	streamID = strings.TrimSpace(streamID)
-	if streamID == "" || m.checkEdge(endpoint, agentToken) != nil {
-		return ErrCancel
-	}
-	payload, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      streamID,
-		"method":  "task/cancel",
-		"params":  map[string]any{"id": streamID},
-	})
-	if err != nil {
-		return ErrCancel
-	}
-	code, raw, err := m.EdgeCall(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/", agentToken, payload)
-	if err != nil || (code != http.StatusOK && code != http.StatusNoContent && code != http.StatusAccepted) {
-		return ErrCancel
-	}
-	if !runtime.CancelAccepted(raw) {
-		return ErrCancel
-	}
-	return nil
+	return m.castlet().Cancel(ctx, endpoint, agentToken, streamID)
 }
 
 // PutFile writes one workspace file through the edge.
 func (m *MicroVM) PutFile(ctx context.Context, endpoint, agentToken, name string, body io.Reader) error {
-	rel, err := cleanName(name)
-	if err != nil {
-		return err
-	}
-	raw, err := io.ReadAll(io.LimitReader(body, (32<<20)+1))
-	if err != nil {
-		return err
-	}
-	if len(raw) > 32<<20 {
-		return errors.New("file is too large")
-	}
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	code, err := m.edgeOnce(ctx, http.MethodPut, strings.TrimRight(endpoint, "/")+"/castlet/files/"+rel, agentToken, raw)
-	if err != nil {
-		return err
-	}
-	if code != http.StatusNoContent && code != http.StatusOK {
-		return fmt.Errorf("put file status %d", code)
-	}
-	return nil
+	return m.castlet().PutFile(ctx, endpoint, agentToken, name, body)
 }
 
 // GetFile reads one workspace file through the edge.
 func (m *MicroVM) GetFile(ctx context.Context, endpoint, agentToken, name string) (io.ReadCloser, error) {
-	rel, err := cleanName(name)
-	if err != nil {
-		return nil, err
-	}
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/files/"+rel, nil)
-	if err != nil {
-		return nil, err
-	}
-	m.edgeAuth(req, agentToken)
-	res, err := m.edge.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, fmt.Errorf("get file status %d", res.StatusCode)
-	}
-	return res.Body, nil
+	return m.castlet().GetFile(ctx, endpoint, agentToken, name)
 }
 
 // Reload posts /castlet/reload and retries a 409 until the budget ends
 // or the context is cancelled. The budget is about 30 seconds.
 func (m *MicroVM) Reload(ctx context.Context, endpoint, agentToken string) error {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	target := strings.TrimRight(endpoint, "/") + "/castlet/reload"
-	budget := m.retryFor
-	if budget <= 0 {
-		budget = 30 * time.Second
-	}
-	wait := m.interval
-	if wait <= 0 {
-		wait = time.Second
-	}
-	deadline := time.Now().Add(budget)
-	var last error
-	for {
-		code, err := m.edgeOnce(ctx, http.MethodPost, target, agentToken, nil)
-		if err != nil {
-			return err
-		}
-		if code == http.StatusOK || code == http.StatusNoContent {
-			return nil
-		}
-		if code != http.StatusConflict {
-			return fmt.Errorf("reload status %d", code)
-		}
-		last = errors.New("reload in progress")
-		if time.Until(deadline) <= wait {
-			return last
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-		if wait < 8*time.Second {
-			wait *= 2
-		}
-	}
+	return m.castlet().Reload(ctx, endpoint, agentToken)
 }
 
 func (m *MicroVM) poll(ctx context.Context, id string) (Machine, error) {
@@ -637,204 +467,56 @@ func (m *MicroVM) WaitUnlisted(ctx context.Context, match func(Machine) bool) er
 
 // PushCLI posts the CLI token hash set to a running guest.
 func (m *MicroVM) PushCLI(ctx context.Context, endpoint, agentToken string, body []byte) error {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	code, err := m.edgeOnce(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/castlet/cli-tokens", agentToken, body)
-	if err != nil {
-		return err
-	}
-	if code != http.StatusOK && code != http.StatusNoContent {
-		return fmt.Errorf("cli token push status %d", code)
-	}
-	return nil
+	return m.castlet().PushCLI(ctx, endpoint, agentToken, body)
 }
 
 // PullJournal reads journal entries after a sequence number.
 func (m *MicroVM) PullJournal(ctx context.Context, endpoint, agentToken string, after int) ([]byte, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	target := strings.TrimRight(endpoint, "/") + "/castlet/journal?after=" + strconv.Itoa(after)
-	return m.edgeRead(ctx, http.MethodGet, target, agentToken, nil)
-}
-
-type healthBody struct {
-	Ready   bool   `json:"ready"`
-	Version string `json:"version"`
-	Error   string `json:"error"`
-}
-
-type workspaceList struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	return m.castlet().PullJournal(ctx, endpoint, agentToken, after)
 }
 
 // Health reads /castlet/health with the caller's deadline.
 // 503 with an empty error is still booting. A non-empty error is a hard failure.
 func (m *MicroVM) Health(ctx context.Context, endpoint, agentToken string) (string, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/health", nil)
-	if err != nil {
-		return "", err
-	}
-	m.edgeAuth(req, agentToken)
-	resp, err := m.streamClient().Do(req)
-	if err != nil {
-		return "", ErrGuestWait
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var parsed healthBody
-	_ = json.Unmarshal(raw, &parsed)
-	if resp.StatusCode == http.StatusOK && parsed.Ready {
-		return parsed.Version, nil
-	}
-	if parsed.Error != "" {
-		return "", ErrGuest
-	}
-	return "", ErrGuestWait
+	return m.castlet().Health(ctx, endpoint, agentToken)
 }
 
 // ExportMemory streams GET /castlet/memory. The caller closes the body.
 func (m *MicroVM) ExportMemory(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	return m.streamOpen(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/memory", agentToken, nil)
+	return m.castlet().ExportMemory(ctx, endpoint, agentToken)
 }
 
 // ImportMemory streams PUT /castlet/memory. The caller's context is the deadline.
 func (m *MicroVM) ImportMemory(ctx context.Context, endpoint, agentToken string, body io.Reader) error {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	_, err := m.streamSend(ctx, http.MethodPut, strings.TrimRight(endpoint, "/")+"/castlet/memory", agentToken, body)
-	return err
+	return m.castlet().ImportMemory(ctx, endpoint, agentToken, body)
 }
 
 // Logs reads GET /castlet/logs.
 // Callers must not use it on a paused machine. A guest request wakes one.
 func (m *MicroVM) Logs(ctx context.Context, endpoint, agentToken string) (string, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return "", err
-	}
-	body, code, err := m.streamRead(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/logs", agentToken, nil)
-	if err != nil || code != http.StatusOK {
-		return "", ErrGuest
-	}
-	return string(body), nil
+	return m.castlet().Logs(ctx, endpoint, agentToken)
 }
-
-// maxWorkspaceList bounds GET /castlet/files. A coding checkout can list
-// tens of thousands of names. Reading only 1 MiB cut the JSON, so the
-// copy stopped before any file moved.
-const maxWorkspaceList = 64 << 20
 
 // ListWorkspace reads GET /castlet/files.
 func (m *MicroVM) ListWorkspace(ctx context.Context, endpoint, agentToken string) ([]WorkspaceFile, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	rc, err := m.streamOpen(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/files", agentToken, nil)
-	if err != nil {
-		return nil, ErrGuest
-	}
-	defer rc.Close()
-	return parseWorkspaceList(rc, maxWorkspaceList)
-}
-
-func parseWorkspaceList(r io.Reader, limit int64) ([]WorkspaceFile, error) {
-	if limit < 0 {
-		return nil, ErrGuest
-	}
-	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil || int64(len(raw)) > limit {
-		return nil, ErrGuest
-	}
-	var listed []workspaceList
-	if json.Unmarshal(raw, &listed) != nil {
-		return nil, ErrGuest
-	}
-	out := make([]WorkspaceFile, 0, len(listed))
-	for _, item := range listed {
-		name := strings.TrimSpace(item.Name)
-		if !safeWorkspace(name) {
-			continue
-		}
-		out = append(out, WorkspaceFile{Name: name, Size: item.Size})
-	}
-	return out, nil
+	return m.castlet().ListWorkspace(ctx, endpoint, agentToken)
 }
 
 // ReadWorkspace streams GET /castlet/files/<name>.
 func (m *MicroVM) ReadWorkspace(ctx context.Context, endpoint, agentToken, name string) (io.ReadCloser, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, err
-	}
-	path, ok := workspacePath(name)
-	if !ok {
-		return nil, ErrGuest
-	}
-	return m.streamOpen(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/files/"+path, agentToken, nil)
+	return m.castlet().ReadWorkspace(ctx, endpoint, agentToken, name)
 }
 
 // ExportState streams GET /castlet/archive. The caller closes the body.
 // A guest without the endpoint returns ErrNoArchive.
 func (m *MicroVM) ExportState(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, error) {
-	body, _, err := m.ExportArchive(ctx, endpoint, agentToken)
-	return body, err
+	return m.castlet().ExportState(ctx, endpoint, agentToken)
 }
 
 // ExportArchive streams GET /castlet/archive. partial is true when the guest
 // can leave directory modes for a later piece. The caller closes the body.
 func (m *MicroVM) ExportArchive(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, bool, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return nil, false, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/archive", nil)
-	if err != nil {
-		return nil, false, err
-	}
-	m.edgeAuth(req, agentToken)
-	resp, err := m.longClient().Do(req)
-	if err != nil {
-		return nil, false, err
-	}
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		resp.Body.Close()
-		return nil, false, ErrGuest
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		resp.Body.Close()
-		return nil, false, ErrNoArchive
-	}
-	if resp.StatusCode == http.StatusConflict {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		resp.Body.Close()
-		return nil, false, &Unreadable{Path: unreadablePath(raw)}
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, false, ErrGuest
-	}
-	partial := resp.Header.Get(archivePartialHeader) == "1"
-	return resp.Body, partial, nil
-}
-
-func unreadablePath(body []byte) string {
-	line := strings.TrimSpace(string(body))
-	const prefix = "unreadable "
-	if !strings.HasPrefix(line, prefix) {
-		return ""
-	}
-	path := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-	if strings.ContainsAny(path, "\r\n") || len(path) > 180 {
-		return ""
-	}
-	return path
+	return m.castlet().ExportArchive(ctx, endpoint, agentToken)
 }
 
 // shareReadArgv adds group read on the trees a replace copies.
@@ -873,243 +555,24 @@ func (m *MicroVM) ShareGuestRead(ctx context.Context, id string) error {
 
 // ImportState streams one final PUT /castlet/archive. limit is the destination disk.
 func (m *MicroVM) ImportState(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64) (StateReceipt, error) {
-	return m.PutArchive(ctx, endpoint, agentToken, body, limit, true)
+	return m.castlet().ImportState(ctx, endpoint, agentToken, body, limit)
 }
 
 // PutArchive streams one PUT /castlet/archive. final is false while a later
 // piece may add files inside directories from this piece.
 func (m *MicroVM) PutArchive(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64, final bool) (StateReceipt, error) {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return StateReceipt{}, err
-	}
-	if limit <= 0 {
-		limit = DefaultDisk
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(endpoint, "/")+"/castlet/archive", body)
-	if err != nil {
-		return StateReceipt{}, err
-	}
-	m.edgeAuth(req, agentToken)
-	req.Header.Set(archiveLimitHeader, strconv.FormatInt(limit, 10))
-	if !final {
-		req.Header.Set(archiveFinalHeader, "0")
-	}
-	resp, err := m.longClient().Do(req)
-	if err != nil {
-		return StateReceipt{}, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return StateReceipt{}, ErrGuest
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return StateReceipt{}, ErrNoArchive
-	}
-	if resp.StatusCode == http.StatusRequestEntityTooLarge {
-		return StateReceipt{}, ErrArchiveTooBig
-	}
-	if resp.StatusCode != http.StatusOK {
-		return StateReceipt{}, ErrGuest
-	}
-	var parsed struct {
-		SHA256 string `json:"sha256"`
-		Files  int    `json:"files"`
-		Memory int64  `json:"memory"`
-		Bytes  int64  `json:"bytes"`
-	}
-	if json.Unmarshal(raw, &parsed) != nil || len(parsed.SHA256) != sha256.Size*2 {
-		return StateReceipt{}, ErrGuest
-	}
-	decoded, err := hex.DecodeString(parsed.SHA256)
-	if err != nil || len(decoded) != sha256.Size {
-		return StateReceipt{}, ErrGuest
-	}
-	var sum [32]byte
-	copy(sum[:], decoded)
-	return StateReceipt{Sum: sum, Files: parsed.Files, Memory: parsed.Memory, Bytes: parsed.Bytes}, nil
-}
-
-const archiveLimitHeader = "X-Castbot-Archive-Limit"
-const archivePartialHeader = "X-Castbot-Archive-Partial"
-const archiveFinalHeader = "X-Castbot-Archive-Final"
-
-func (m *MicroVM) longClient() *http.Client {
-	return &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return m.castlet().PutArchive(ctx, endpoint, agentToken, body, limit, final)
 }
 
 // WriteWorkspace streams PUT /castlet/files/<name>.
 func (m *MicroVM) WriteWorkspace(ctx context.Context, endpoint, agentToken, name string, body io.Reader) error {
-	if err := m.checkEdge(endpoint, agentToken); err != nil {
-		return err
-	}
-	path, ok := workspacePath(name)
-	if !ok {
-		return ErrGuest
-	}
-	_, err := m.streamSend(ctx, http.MethodPut, strings.TrimRight(endpoint, "/")+"/castlet/files/"+path, agentToken, body)
-	return err
-}
-
-func safeWorkspace(name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, `\`) || strings.ContainsRune(name, 0) {
-		return false
-	}
-	low := strings.ToLower(name)
-	if strings.Contains(low, "%2f") || strings.Contains(low, "%5c") || strings.Contains(low, "%00") || strings.Contains(low, "%2e%2e") {
-		return false
-	}
-	for _, part := range strings.Split(name, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
-}
-
-func workspacePath(name string) (string, bool) {
-	if !safeWorkspace(name) {
-		return "", false
-	}
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		parts[i] = url.PathEscape(part)
-	}
-	return strings.Join(parts, "/"), true
-}
-
-func (m *MicroVM) streamClient() *http.Client {
-	return &http.Client{
-		Timeout: 60 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-}
-
-func (m *MicroVM) streamOpen(ctx context.Context, method, target, agentToken string, body io.Reader) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return nil, err
-	}
-	m.edgeAuth(req, agentToken)
-	resp, err := m.streamClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		resp.Body.Close()
-		return nil, ErrGuest
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, ErrGuest
-	}
-	return resp.Body, nil
-}
-
-func (m *MicroVM) streamSend(ctx context.Context, method, target, agentToken string, body io.Reader) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return 0, err
-	}
-	m.edgeAuth(req, agentToken)
-	resp, err := m.streamClient().Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return resp.StatusCode, ErrGuest
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return resp.StatusCode, ErrGuest
-	}
-	return resp.StatusCode, nil
-}
-
-func (m *MicroVM) streamRead(ctx context.Context, method, target, agentToken string, body io.Reader) ([]byte, int, error) {
-	rc, err := m.streamOpen(ctx, method, target, agentToken, body)
-	if err != nil {
-		if errors.Is(err, ErrGuest) {
-			return nil, http.StatusBadGateway, err
-		}
-		return nil, 0, err
-	}
-	defer rc.Close()
-	raw, err := io.ReadAll(io.LimitReader(rc, 1<<20))
-	if err != nil {
-		return nil, 0, err
-	}
-	return raw, http.StatusOK, nil
-}
-
-func (m *MicroVM) edgeRead(ctx context.Context, method, target, agentToken string, body []byte) ([]byte, error) {
-	var rdr io.Reader
-	if body != nil {
-		rdr = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, rdr)
-	if err != nil {
-		return nil, err
-	}
-	m.edgeAuth(req, agentToken)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := m.edge.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("journal status %d", res.StatusCode)
-	}
-	return raw, nil
+	return m.castlet().WriteWorkspace(ctx, endpoint, agentToken, name, body)
 }
 
 // EdgeCall is one authenticated guest request. Live tests use it for the
 // clock and for a CLI token call. It does not log the token or the body.
 func (m *MicroVM) EdgeCall(ctx context.Context, method, target, agentToken string, body []byte) (int, []byte, error) {
-	var rdr io.Reader
-	if body != nil {
-		rdr = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, rdr)
-	if err != nil {
-		return 0, nil, err
-	}
-	m.edgeAuth(req, agentToken)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := m.edge.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	return res.StatusCode, raw, err
-}
-
-func (m *MicroVM) edgeOnce(ctx context.Context, method, target, agentToken string, body []byte) (int, error) {
-	code, _, err := m.EdgeCall(ctx, method, target, agentToken, body)
-	return code, err
-}
-
-func (m *MicroVM) edgeAuth(req *http.Request, agentToken string) {
-	req.Header.Set("Authorization", "Bearer "+m.token)
-	req.Header.Set("X-Cast-Authorization", "Bearer "+agentToken)
+	return m.castlet().Call(ctx, method, target, agentToken, body)
 }
 
 func decodeVM(r io.Reader) (apiVM, error) {
@@ -1309,17 +772,6 @@ func redact(msg, secret, token string) string {
 	return msg
 }
 
-func (m *MicroVM) checkEdge(endpoint, agentToken string) error {
-	if strings.TrimSpace(agentToken) == "" {
-		return errors.New("agent token is empty")
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || !edgeAllowed(u, m.insecure) {
-		return errors.New("machine endpoint is invalid")
-	}
-	return nil
-}
-
 const (
 	// statusReuse is how long Status itself skips the API.
 	statusReuse = 5 * time.Second
@@ -1383,21 +835,4 @@ func machineTags(spec CreateSpec) []string {
 		tags = append(tags, tag)
 	}
 	return tags
-}
-
-func cleanName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.Contains(name, "\\") {
-		return "", errors.New("file name is invalid")
-	}
-	name = strings.Trim(name, "/")
-	if name == "" || strings.Contains(name, "//") {
-		return "", errors.New("file name is invalid")
-	}
-	for _, part := range strings.Split(name, "/") {
-		if part == "" || part == "." || part == ".." {
-			return "", errors.New("file name is invalid")
-		}
-	}
-	return name, nil
 }

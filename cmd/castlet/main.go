@@ -37,7 +37,10 @@ func main() {
 	// Remove the bootstrap token from the process environment so no child
 	// process can inherit it.
 	_ = os.Unsetenv("CASTBOT_BOOTSTRAP_TOKEN")
-	if cfg.ControlURL == "" || cfg.AgentID == "" || cfg.Bootstrap == "" {
+	if cfg.ControlURL == "" || cfg.AgentID == "" {
+		log.Fatal("castlet needs CASTBOT_URL, CASTBOT_AGENT_ID, and CASTBOT_BOOTSTRAP_TOKEN")
+	}
+	if cfg.Bootstrap == "" && !castlet.HasPersistedToken(cfg) {
 		log.Fatal("castlet needs CASTBOT_URL, CASTBOT_AGENT_ID, and CASTBOT_BOOTSTRAP_TOKEN")
 	}
 	if err := castlet.RequireHTTPS(cfg.ControlURL); err != nil {

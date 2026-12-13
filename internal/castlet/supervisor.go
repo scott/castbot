@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -55,10 +56,14 @@ type Config struct {
 	AgentDir   string
 	// LocalDir is the package prefix copied with the archive.
 	// Empty uses /app/.local when AgentDir is /app/agent.
-	LocalDir     string
-	RuntimeURL   string
-	RuntimeCmd   []string
-	Token        string
+	LocalDir   string
+	RuntimeURL string
+	RuntimeCmd []string
+	Token      string
+	// TokenFile optionally overrides where the exchanged agent token is
+	// persisted across container restarts. Empty defaults to
+	// <stateDir>/agent.token under the agent's .castlet directory.
+	TokenFile    string
 	DesktopToken string
 	// AllowHTTP keeps the local test control plane on http.
 	// The castlet command leaves this false, so a real boot requires https.
@@ -189,28 +194,31 @@ func New(cfg Config) (*Supervisor, error) {
 	return s, nil
 }
 
-// Boot exchanges the bootstrap token, writes /app/agent, and starts the runtime.
+// Boot exchanges the bootstrap token (or loads a persisted agent token),
+// writes /app/agent, and starts the runtime.
 func (s *Supervisor) Boot(ctx context.Context) error {
 	if !s.reloadMu.TryLock() {
 		return errReloadBusy
 	}
 	defer s.reloadMu.Unlock()
-	token := s.cfg.Token
-	if token == "" {
-		var err error
-		token, err = s.exchange(ctx)
+	var (
+		raw     []byte
+		version string
+		sum     string
+		secrets []secret
+		err     error
+	)
+	if s.cfg.Token != "" {
+		s.setToken(s.cfg.Token)
+		raw, version, sum, secrets, err = s.fetchBootState(ctx, s.cfg.Token)
 		if err != nil {
-			s.setBootErr("bootstrap")
 			return err
 		}
-	}
-	s.mu.Lock()
-	s.token = token
-	s.mu.Unlock()
-	raw, version, sum, err := s.pullBundle(ctx, token)
-	if err != nil {
-		s.setBootErr("bundle")
-		return err
+	} else {
+		_, raw, version, sum, secrets, err = s.bootAuthAndFetch(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	if err := bundle.Install(s.cfg.AgentDir, raw); err != nil {
 		s.setBootErr("bundle")
@@ -219,11 +227,6 @@ func (s *Supervisor) Boot(ctx context.Context) error {
 	if err := tooliso.SealFromBundle(s.cfg.AgentDir, raw); err != nil {
 		s.setBootErr("bundle")
 		return fmt.Errorf("seal config: %w", err)
-	}
-	secrets, err := s.pullSecrets(ctx, token)
-	if err != nil {
-		s.setBootErr("secrets")
-		return err
 	}
 	s.mu.Lock()
 	s.secrets = secrets
@@ -236,6 +239,63 @@ func (s *Supervisor) Boot(ctx context.Context) error {
 	}
 	s.refreshCLITokens(ctx)
 	return nil
+}
+
+func (s *Supervisor) setToken(token string) {
+	s.mu.Lock()
+	s.token = token
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) bootAuthAndFetch(ctx context.Context) (token string, raw []byte, version, sum string, secrets []secret, err error) {
+	persisted, perr := s.loadPersistedToken()
+	if perr != nil && !os.IsNotExist(perr) {
+		log.Printf("castlet: ignored persisted agent token")
+	}
+	if perr == nil && persisted != "" {
+		s.setToken(persisted)
+		raw, version, sum, secrets, err = s.fetchBootState(ctx, persisted)
+		if err == nil {
+			return persisted, raw, version, sum, secrets, nil
+		}
+		if !errors.Is(err, errAuthRejected) || strings.TrimSpace(s.cfg.Bootstrap) == "" {
+			return "", nil, "", "", nil, err
+		}
+	}
+	if strings.TrimSpace(s.cfg.Bootstrap) == "" {
+		s.setToken("")
+		s.setBootErr("bootstrap")
+		return "", nil, "", "", nil, errors.New("bootstrap rejected")
+	}
+	token, err = s.exchange(ctx)
+	if err != nil {
+		s.setToken("")
+		s.setBootErr("bootstrap")
+		return "", nil, "", "", nil, err
+	}
+	if serr := s.savePersistedToken(token); serr != nil {
+		log.Printf("castlet: could not persist agent token")
+	}
+	s.setToken(token)
+	raw, version, sum, secrets, err = s.fetchBootState(ctx, token)
+	if err != nil {
+		return "", nil, "", "", nil, err
+	}
+	return token, raw, version, sum, secrets, nil
+}
+
+func (s *Supervisor) fetchBootState(ctx context.Context, token string) (raw []byte, version, sum string, secrets []secret, err error) {
+	raw, version, sum, err = s.pullBundle(ctx, token)
+	if err != nil {
+		s.setBootErr("bundle")
+		return nil, "", "", nil, err
+	}
+	secrets, err = s.pullSecrets(ctx, token)
+	if err != nil {
+		s.setBootErr("secrets")
+		return nil, "", "", nil, err
+	}
+	return raw, version, sum, secrets, nil
 }
 
 // MarkReady lets a test proxy without pulling a bundle.
@@ -294,6 +354,9 @@ func (s *Supervisor) pullBundle(ctx context.Context, token string) ([]byte, stri
 		return nil, "", "", err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return nil, "", "", fmt.Errorf("bundle rejected: %w", errAuthRejected)
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, "", "", errors.New("bundle rejected")
 	}
@@ -324,6 +387,9 @@ func (s *Supervisor) pullSecrets(ctx context.Context, token string) ([]secret, e
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("secrets rejected: %w", errAuthRejected)
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("secrets rejected")
 	}
