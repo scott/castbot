@@ -668,6 +668,36 @@ func (s *Server) waitSecret(ctx context.Context, userID, id string) string {
 	}
 }
 
+func (s *Server) routineDeniesApproval(ctx context.Context, userID, agentID string) bool {
+	rows, err := s.store.ListOpenRuns(ctx, userID)
+	if err != nil {
+		return false
+	}
+	var active *store.OpenRun
+	for i := range rows {
+		row := &rows[i]
+		if row.AgentID != agentID {
+			continue
+		}
+		if row.Status == "streaming" || row.Status == "waiting_approval" {
+			active = row
+			break
+		}
+		if active == nil {
+			active = row
+		}
+	}
+	if active == nil || active.RoutineRunID == "" {
+		return false
+	}
+	rr, err := s.store.GetRoutineRun(ctx, userID, active.RoutineRunID)
+	if err != nil {
+		return false
+	}
+	routine, err := s.store.GetRoutine(ctx, userID, rr.RoutineID)
+	return err == nil && routine.ApprovalPolicy == store.ApprovalDeny
+}
+
 // gateApproval lets a mutating call through only when a card is already
 // approved, when Always approve for this prompt consumes a new card in
 // this request, or when Auto consumes a low-risk named tool in this
@@ -679,6 +709,9 @@ func (s *Server) gateApproval(ctx context.Context, userID, agentID string, call 
 	path := auditPath(call.URL)
 	if len(call.Hash) != 64 {
 		return connect.ErrBad
+	}
+	if s.routineDeniesApproval(ctx, userID, agentID) {
+		return connect.ErrDenied
 	}
 	if call.ApprovalID != "" {
 		row, err := s.store.GetConnectApproval(ctx, userID, call.ApprovalID)
