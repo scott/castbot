@@ -111,12 +111,13 @@ func finishShared(f *os.File, mode uint32) error {
 }
 
 // openOrReplace returns a descriptor for a new inode when the current
-// name has extra links or cannot be opened. A single link we do not own
-// is left for finishShared.
+// name has extra links or cannot be opened (for example, a 0600 file created
+// by RuntimeUser or ToolUser under umask 0077). A single link we do not own
+// that we can open is left for finishShared.
 func openOrReplace(agentDir, rel string, flags int, mode uint32) (*os.File, error) {
 	f, err := tooliso.CreateUnder(agentDir, rel, flags, mode)
 	if err != nil {
-		if (errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)) && linkCount(agentDir, rel) > 1 {
+		if (errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)) && flags&os.O_CREATE != 0 && isRegularAt(agentDir, rel) {
 			if rm := tooliso.RemoveUnder(agentDir, rel); rm != nil {
 				return nil, err
 			}
@@ -143,17 +144,10 @@ func openOrReplace(agentDir, rel string, flags int, mode uint32) (*os.File, erro
 	return f, nil
 }
 
-func linkCount(agentDir, rel string) uint64 {
+func isRegularAt(agentDir, rel string) bool {
 	full := filepath.Join(agentDir, filepath.FromSlash(rel))
 	info, err := os.Lstat(full)
-	if err != nil {
-		return 0
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st == nil {
-		return 0
-	}
-	return uint64(st.Nlink)
+	return err == nil && info.Mode().IsRegular()
 }
 
 var streamSeq atomic.Uint64
@@ -184,8 +178,11 @@ func openDirUnder(root, rel string, create bool, mode uint32) (int, error) {
 			_ = unix.Close(curFD)
 			return -1, errors.New("path")
 		}
+		created := false
 		if create {
-			if err := unix.Mkdirat(curFD, seg, mode); err != nil && !errors.Is(err, syscall.EEXIST) {
+			if err := unix.Mkdirat(curFD, seg, mode); err == nil {
+				created = true
+			} else if !errors.Is(err, syscall.EEXIST) {
 				_ = unix.Close(curFD)
 				return -1, err
 			}
@@ -194,6 +191,10 @@ func openDirUnder(root, rel string, create bool, mode uint32) (int, error) {
 		_ = unix.Close(curFD)
 		if err != nil {
 			return -1, err
+		}
+		if created {
+			tooliso.ShareCastwork(nextFD)
+			_ = unix.Fchmod(nextFD, mode|syscall.S_ISGID)
 		}
 		curFD = nextFD
 	}
@@ -207,7 +208,12 @@ func chmodDirUnder(root, rel string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	err = unix.Fchmod(fd, uint32(mode.Perm()))
+	tooliso.ShareCastwork(fd)
+	umode := uint32(mode.Perm())
+	if umode&0o070 != 0 {
+		umode |= syscall.S_ISGID
+	}
+	err = unix.Fchmod(fd, umode)
 	cerr := unix.Close(fd)
 	if err != nil {
 		return err
@@ -267,6 +273,7 @@ func writeFreshStreamUnder(root, rel string, r io.Reader, mode os.FileMode, limi
 		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return n, copyErr
 	}
+	tooliso.ShareCastwork(int(f.Fd()))
 	if err := syscall.Fchmod(int(f.Fd()), uint32(mode.Perm())); err != nil {
 		f.Close()
 		_ = unix.Unlinkat(parentFD, tmp, 0)

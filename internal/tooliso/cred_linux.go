@@ -150,6 +150,26 @@ func ApplyTool(cmd *exec.Cmd) error {
 	return nil
 }
 
+// applyRuntimeStream starts cmd as the runtime account without castseal so
+// castlet can stream runtime-owned 0600 workspace/memory files during archive
+// export. The child is its own process group and dies with this process.
+func applyRuntimeStream(cmd *exec.Cmd) error {
+	if cmd == nil || os.Geteuid() != 0 {
+		return nil
+	}
+	cred, err := credential(RuntimeUser)
+	if err != nil {
+		return err
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Credential = cred
+	cmd.SysProcAttr.Setpgid = true
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+	return nil
+}
+
 // desktopCredential returns the isolated desktop account, falling back to the
 // tool account when the container image does not define a separate desktop user.
 // It never returns the runtime account.
@@ -196,18 +216,29 @@ func OwnRuntime(path string) {
 	_ = os.Chown(path, int(cred.Uid), int(cred.Gid))
 }
 
-// ShareCastwork sets the group of an open file to castwork when this process is root.
+// ShareCastwork sets the group of an open file to castwork when allowed.
+// Both root and a non-root owner who belongs to castwork (such as castlet)
+// can assign the shared group; EPERM in other environments is ignored.
 func ShareCastwork(fd int) {
-	if os.Geteuid() != 0 || fd < 0 {
+	if fd < 0 {
 		return
 	}
-	grp, err := user.LookupGroup("castwork")
-	if err != nil {
+	gid, ok := lookupGroupID(WorkGroup)
+	if !ok {
 		return
 	}
-	gid, err := strconv.Atoi(grp.Gid)
-	if err != nil || gid < 0 {
+	_ = syscall.Fchown(fd, -1, int(gid))
+}
+
+// ShareSeal sets the group of an open file or directory to castseal when
+// allowed so RuntimeUser can read sealed files under /app/.cast.
+func ShareSeal(fd int) {
+	if fd < 0 {
 		return
 	}
-	_ = syscall.Fchown(fd, -1, gid)
+	gid, ok := lookupGroupID(SealGroup)
+	if !ok {
+		return
+	}
+	_ = syscall.Fchown(fd, -1, int(gid))
 }

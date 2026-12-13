@@ -74,6 +74,66 @@ while [ ! -S /run/castbot-tool.sock ]; do
   fi
   sleep 0.1
 done
+mkdir -p /app/agent/memory
+chown castlet:castwork /app/agent/memory
+chmod 2770 /app/agent/memory
+printf '%s' 'agent-0600' > /app/agent/memory/agent-only.txt
+chown 999:998 /app/agent/memory/agent-only.txt
+chmod 600 /app/agent/memory/agent-only.txt
+printf '%s' 'runtime-0600' > /app/agent/memory/runtime-only.txt
+chown 65534:998 /app/agent/memory/runtime-only.txt
+chmod 600 /app/agent/memory/runtime-only.txt
+python3 - <<'PY'
+import json, os, socket, struct
+os.setgroups([996, 998, 995])
+os.setgid(996)
+os.setuid(996)
+def call(req):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect("/run/castbot-tool.sock")
+    s.sendall((json.dumps(req) + "\n").encode())
+    out = bytearray()
+    code = None
+    while True:
+        hdr = b""
+        while len(hdr) < 5:
+            chunk = s.recv(5 - len(hdr))
+            if not chunk:
+                break
+            hdr += chunk
+        if len(hdr) < 5:
+            break
+        kind = hdr[0]
+        n = struct.unpack("!I", hdr[1:])[0]
+        body = b""
+        while len(body) < n:
+            chunk = s.recv(n - len(body))
+            if not chunk:
+                break
+            body += chunk
+        if kind == 3:
+            out.extend(body)
+        elif kind == 5 and len(body) == 4:
+            code = struct.unpack("!I", body)[0]
+            break
+    s.close()
+    return code, out.decode("utf-8", "replace")
+for path, want in (
+    ("/app/agent/memory/agent-only.txt", "agent-0600"),
+    ("/app/agent/memory/runtime-only.txt", "runtime-0600"),
+):
+    code, body = call({
+        "argv": ["stream", path],
+        "env": ["CAST_AGENT_DIR=/app/agent/memory", "CASTBOT_READ_ROOTS=/app/agent/memory"],
+        "file": True,
+    })
+    if code != 0 or body != want:
+        raise SystemExit(f"castlet stream {path}: code={code} body={body!r}")
+code, _ = call({"argv": ["/bin/echo", "nope"], "env": [], "file": False})
+if code != 126:
+    raise SystemExit(f"castlet command allowed: code={code}")
+PY
+rm -rf /app/agent/memory
 exec /usr/local/bin/castbot-toolrun --as-runtime -- /bin/sh /tmp/castbot-test.sh
 `
 

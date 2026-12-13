@@ -265,9 +265,9 @@ func writeUnderFD(rootFD int, name string, body []byte, mode os.FileMode) error 
 	return writeNoFollowFD(curFD, part, body, mode)
 }
 
-func bundleDirModeRel(rel string) os.FileMode {
-	if rel == "skills" || strings.HasPrefix(rel, "skills"+string(os.PathSeparator)) {
-		return 0o750
+func bundleDirModeRel(rel string) uint32 {
+	if rel == "skills" || strings.HasPrefix(rel, "skills"+string(os.PathSeparator)) || rel == "mcp" || strings.HasPrefix(rel, "mcp"+string(os.PathSeparator)) {
+		return 0o2750
 	}
 	return 0o700
 }
@@ -291,12 +291,12 @@ func writeNoFollowFD(parentFD int, name string, body []byte, mode os.FileMode) e
 		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return werr
 	}
+	shareCastwork(int(f.Fd()))
 	if err := syscall.Fchmod(int(f.Fd()), uint32(mode.Perm())); err != nil {
 		f.Close()
 		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return err
 	}
-	shareCastwork(int(f.Fd()))
 	if err := f.Close(); err != nil {
 		_ = unix.Unlinkat(parentFD, tmp, 0)
 		return err
@@ -327,11 +327,11 @@ func fchmodOwnedFD(fd int, mode uint32) error {
 	return nil
 }
 
-// shareCastwork sets the group to castwork when this process is root.
-// The runtime image's tool account is in that group. A non-root process
-// keeps the group it already has.
+// shareCastwork sets the group to castwork when allowed.
+// Both root and a non-root owner in castwork (such as castlet) can assign the
+// shared group; EPERM in other environments is ignored.
 func shareCastwork(fd int) {
-	if os.Geteuid() != 0 || fd < 0 {
+	if fd < 0 {
 		return
 	}
 	grp, err := user.LookupGroup("castwork")

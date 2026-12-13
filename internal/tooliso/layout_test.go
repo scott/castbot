@@ -100,3 +100,39 @@ func TestSealReplacesAnExtraLink(t *testing.T) {
 		t.Fatalf("sealed %q %v", body, err)
 	}
 }
+
+func TestSealPreservesSetgidUnderRestrictiveUmask(t *testing.T) {
+	root := t.TempDir()
+	agent := filepath.Join(root, "agent")
+	if err := os.MkdirAll(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := bundle.ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{
+		"mcp/notes.yaml": "command: /bin/true\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SealFromBundle(agent, raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(root, ".cast"),
+		filepath.Join(root, ".cast", "mcp"),
+	} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o750 || info.Mode()&os.ModeSetgid == 0 {
+			t.Fatalf("%s mode = %v, want 2750", p, info.Mode())
+		}
+	}
+	info, err := os.Stat(filepath.Join(root, ".cast", "mcp", "notes.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Fatalf("notes.yaml mode = %o, want 0640", info.Mode().Perm())
+	}
+}

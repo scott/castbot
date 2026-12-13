@@ -59,6 +59,26 @@ func RunFile(args []string) int {
 	}
 }
 
+// RunRuntimeStream streams one runtime-owned file to stdout after verifying
+// this process is running as the runtime account without castseal.
+func RunRuntimeStream(args []string) int {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if err := RequireRuntimeStreamAccount(); err != nil {
+		fmt.Fprintln(os.Stderr, "path refused")
+		return 1
+	}
+	roots := fileRoots()
+	os.Clearenv()
+	_ = SetNonDumpable()
+	if len(args) != 1 || args[0] == "" {
+		fmt.Fprintln(os.Stderr, "path refused")
+		return 1
+	}
+	return streamFile(roots, args[0])
+}
+
 func fileRoots() []string {
 	agent := os.Getenv("CAST_AGENT_PATH")
 	if agent == "" {

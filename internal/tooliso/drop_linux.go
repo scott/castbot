@@ -72,6 +72,22 @@ func RequireToolGroups() error {
 	return requireGroups(gid)
 }
 
+// RequireRuntimeStreamAccount verifies this process is running as RuntimeUser
+// with only RuntimeUser's primary group (no castseal) before streaming a file.
+func RequireRuntimeStreamAccount() error {
+	if testBypass() {
+		return nil
+	}
+	cred, err := credential(RuntimeUser)
+	if err != nil {
+		return err
+	}
+	if os.Geteuid() != int(cred.Uid) || os.Getuid() != int(cred.Uid) {
+		return errors.New("runtime account is not set")
+	}
+	return requireGroups(int(cred.Gid))
+}
+
 var testBypassHook func() bool
 
 // TestBypass reports whether the test-only CASTBOT_TOOLRUN_TEST bypass is

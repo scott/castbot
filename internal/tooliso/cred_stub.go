@@ -13,3 +13,5 @@ func ApplyTool(cmd *exec.Cmd) error { return nil }
 func OwnRuntime(path string) {}
 
 func ShareCastwork(fd int) {}
+
+func ShareSeal(fd int) {}
