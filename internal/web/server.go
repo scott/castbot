@@ -21,6 +21,7 @@ import (
 	"github.com/scott/castbot/internal/castcfg/modellist"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
@@ -54,16 +55,18 @@ type Server struct {
 	cancel context.CancelFunc
 	ka     time.Duration
 
-	mu        sync.Mutex
-	machine   host.AgentHost
-	image     string
-	publicURL string
-	dataDir   string
-	trusted   []*net.IPNet
-	base      context.Context
-	prov      sync.WaitGroup
-	gitBase   string
-	gitHTTP   *http.Client
+	mu           sync.Mutex
+	machine      host.AgentHost
+	image        string
+	controlURL   string
+	publicURL    string
+	publicURLSet bool
+	dataDir      string
+	trusted      []*net.IPNet
+	base         context.Context
+	prov         sync.WaitGroup
+	gitBase      string
+	gitHTTP      *http.Client
 
 	reloadMu sync.Mutex
 	reloads  map[string]*reloadGate
@@ -157,6 +160,7 @@ type Server struct {
 	mcp         *connect.Pool
 	doMCP       *connect.Remote
 	models      *modellist.Catalog
+	notify      *notify.Dispatcher
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -196,6 +200,13 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	s.runs.SetOnPermission(s.denyRoutinePermission)
 	s.runs.SetOnPermission(s.autoPermission)
 	s.runs.SetOnPermission(s.grantPermission)
+	s.runs.SetOnPermission(s.notifyPermission)
+	s.notify = notify.New(st, notify.Options{
+		PublicURL:       s.publicBase,
+		StillActionable: s.notificationActionable,
+		Logger:          s.logger(),
+	})
+	s.notify.Start(ctx)
 	go s.expireLoop()
 	go s.schedulerLoop()
 	return s
@@ -256,14 +267,27 @@ func (s *Server) withWake(id string, fn func()) {
 	fn()
 }
 
+// SetPublicURL sets the browser-facing base URL used for OAuth callbacks
+// and notification deep links, independent of any attached machine host.
+func (s *Server) SetPublicURL(raw string) {
+	s.mu.Lock()
+	s.publicURL = strings.TrimRight(strings.TrimSpace(raw), "/")
+	s.publicURLSet = true
+	s.mu.Unlock()
+}
+
 // SetHost attaches a machine host. image is the one shared runtime image.
-// publicURL is the https control plane address written into the machine.
+// controlURL is the https control plane address written into the machine.
+// If SetPublicURL has not been called, publicURL defaults to controlURL.
 // Call this before serving.
-func (s *Server) SetHost(h host.AgentHost, image, publicURL string) {
+func (s *Server) SetHost(h host.AgentHost, image, controlURL string) {
 	s.mu.Lock()
 	s.machine = h
 	s.image = strings.TrimSpace(image)
-	s.publicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	s.controlURL = strings.TrimRight(strings.TrimSpace(controlURL), "/")
+	if !s.publicURLSet {
+		s.publicURL = s.controlURL
+	}
 	s.mu.Unlock()
 }
 
@@ -300,12 +324,19 @@ func (s *Server) SetExplicitRuntime(on bool) {
 func (s *Server) hostConfig() (host.AgentHost, string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.machine, s.image, s.publicURL
+	return s.machine, s.image, s.controlURL
 }
 
 func (s *Server) publicBase() string {
-	_, _, public := s.hostConfig()
-	return public
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.publicURL != "" {
+		return s.publicURL
+	}
+	if s.publicURLSet {
+		return ""
+	}
+	return s.controlURL
 }
 
 // Close cancels run goroutines and waits until they record an outcome.
@@ -313,6 +344,9 @@ func (s *Server) Close() {
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
+	}
+	if s.notify != nil {
+		s.notify.Stop()
 	}
 	if s.runs != nil {
 		s.runs.Wait(3 * time.Second)
@@ -548,6 +582,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /runs/{id}/approvals/{approval}/deny", s.denyRun)
 	mux.HandleFunc("POST /runs/{id}/approvals/{approval}/always", s.alwaysApproveRun)
 	mux.HandleFunc("GET /approvals/{id}", s.getApproval)
+	mux.HandleFunc("GET /connect-approvals/{id}", s.getConnectApproval)
+	mux.HandleFunc("GET /secret-requests/{id}", s.getSecretRequest)
 	mux.HandleFunc("GET /agents", s.listAgents)
 
 	mux.HandleFunc("GET /sections", s.listSections)

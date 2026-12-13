@@ -113,6 +113,9 @@ func serve(args []string) {
 	}
 	app.RunReconciler(ctx, time.Minute)
 	app.RunStatusRefresh(ctx, 2*time.Second)
+	if cfg.PublicURL != "" {
+		app.SetPublicURL(cfg.PublicURL)
+	}
 	attachMachine(app, cfg)
 	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	app.RecoverReplacements(recoverCtx)
