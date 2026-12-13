@@ -144,10 +144,12 @@ func (s *Server) settleRoutine(job run.Job, status string) {
 	}
 	if status == "stopped" {
 		_ = s.store.FinishRoutineRun(ctx, job.UserID, job.RunID, store.RoutineFailed, store.StoppedLine)
+		s.notifyRoutineOutcome(ctx, job, rr, store.RoutineFailed, store.StoppedLine)
 		return
 	}
 	if status == "failed" {
 		_ = s.store.FinishRoutineRun(ctx, job.UserID, job.RunID, store.RoutineFailed, "The machine did not wake")
+		s.notifyRoutineOutcome(ctx, job, rr, store.RoutineFailed, "The machine did not wake")
 		return
 	}
 	if rows, err := s.store.ListRunApprovals(ctx, job.UserID, job.RunID); err == nil {
@@ -157,6 +159,7 @@ func (s *Server) settleRoutine(job run.Job, status string) {
 			}
 			detail := row.Tool + " denied after " + strconv.Itoa(waitedMinutes(row)) + " min · finished without it"
 			_ = s.store.FinishRoutineRun(ctx, job.UserID, job.RunID, store.RoutineExpired, detail)
+			s.notifyRoutineOutcome(ctx, job, rr, store.RoutineExpired, detail)
 			return
 		}
 	}
@@ -184,6 +187,7 @@ func (s *Server) settleRoutine(job run.Job, status string) {
 		detail = "castbot was offline · ran once at " + when
 	}
 	_ = s.store.FinishRoutineRun(ctx, job.UserID, job.RunID, st, detail)
+	s.notifyRoutineOutcome(ctx, job, rr, st, detail)
 }
 
 func waitedMinutes(row store.Approval) int {

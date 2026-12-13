@@ -14,6 +14,7 @@ import (
 
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -631,6 +632,7 @@ func (s *Server) machineSecretRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyAgent(r.Context(), userID, agentID)
+	s.notifySecretRequest(r.Context(), userID, row)
 	status := s.waitSecret(r.Context(), userID, row.ID)
 	switch status {
 	case "saved", "declined", "expired", "already_configured":
@@ -650,6 +652,7 @@ func (s *Server) waitSecret(ctx context.Context, userID, id string) string {
 			return "expired"
 		}
 		if row.Status != "pending" {
+			s.cancelNotify(ctx, userID, notify.KindSecretRequest, row.ID)
 			if row.Status == "saved" || row.Status == "declined" || row.Status == "expired" {
 				return row.Status
 			}
@@ -753,6 +756,7 @@ func (s *Server) gateApproval(ctx context.Context, userID, agentID string, call 
 		return nil
 	}
 	s.notifyAgent(ctx, userID, agentID)
+	s.notifyConnectApproval(ctx, userID, row)
 	return connect.ErrApproval
 }
 
@@ -845,6 +849,7 @@ func (s *Server) submitSecret(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
+	s.cancelNotify(r.Context(), user.ID, notify.KindSecretRequest, row.ID)
 	s.notifyAgent(r.Context(), user.ID, agentID)
 	s.writeSecretCard(w, r, user, row)
 }
@@ -872,6 +877,7 @@ func (s *Server) declineSecret(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.cancelNotify(r.Context(), user.ID, notify.KindSecretRequest, row.ID)
 	s.notifyAgent(r.Context(), user.ID, agentID)
 	s.writeSecretCard(w, r, user, row)
 }
@@ -901,6 +907,7 @@ func (s *Server) decideConnectCard(w http.ResponseWriter, r *http.Request, statu
 		s.missing(w, store.ErrNotFound)
 		return
 	}
+	s.cancelNotify(r.Context(), user.ID, notify.KindConnectApproval, row.ID)
 	s.notifyAgent(r.Context(), user.ID, agentID)
 	view := s.presentConnect(user, row, from(r).CSRF)
 	s.renderConnectCard(w, r, agentID, "approvalCard", view)

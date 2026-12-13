@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/store"
 )
@@ -92,6 +93,7 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 		s.writeCard(r.Context(), w, user, fresh, from(r).CSRF)
 		return
 	}
+	s.cancelNotify(ctx, user.ID, notify.KindApproval, row.ID)
 	s.runs.Hub.Notify(runRow.ID)
 	extras, agents := s.sweepGrant(ctx, user, msgID, row.ID, "")
 	s.writeGrantCards(w, user, s.presentApproval(r.Context(), next, user, from(r).CSRF), extras, runRow.AgentID, agents, runRow.ID, from(r).CSRF)
@@ -143,6 +145,7 @@ func (s *Server) alwaysApproveConnect(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
+	s.cancelNotify(ctx, user.ID, notify.KindConnectApproval, row.ID)
 	s.notifyAgent(ctx, user.ID, agentID)
 	extras, agents := s.sweepGrant(ctx, user, msgID, "", row.ID)
 	primary := s.presentConnect(user, row, from(r).CSRF)
@@ -289,6 +292,7 @@ func (s *Server) sweepGrant(ctx context.Context, user store.User, messageID, ski
 			if !ok {
 				continue
 			}
+			s.cancelNotify(ctx, user.ID, notify.KindApproval, next.ID)
 			s.runs.Hub.Notify(runRow.ID)
 			cards = append(cards, s.presentApproval(ctx, next, user, ""))
 			agents = append(agents, runRow.AgentID)
@@ -304,6 +308,7 @@ func (s *Server) sweepGrant(ctx context.Context, user store.User, messageID, ski
 			if derr != nil || !ok {
 				continue
 			}
+			s.cancelNotify(ctx, user.ID, notify.KindConnectApproval, decided.ID)
 			s.notifyAgent(ctx, user.ID, decided.AgentID)
 			cards = append(cards, s.presentConnect(user, decided, ""))
 			agents = append(agents, decided.AgentID)

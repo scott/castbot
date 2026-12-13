@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
@@ -89,7 +90,10 @@ func (s *Server) expireLoop() {
 			}
 			// Mark expirations even while a post is still running, so a slow
 			// or unreachable guest cannot hold the next deadline back.
-			_, _ = s.store.ExpireDue(s.base)
+			expired, _ := s.store.ExpireDue(s.base)
+			for _, row := range expired {
+				s.cancelNotify(s.base, row.UserID, notify.KindApproval, row.ID)
+			}
 			_, _ = s.store.SweepOrphanCLIDecisions(s.base)
 			_ = s.store.DropStaleCreateDrafts(s.base)
 			s.kickApprovalFollowUp()
@@ -125,6 +129,9 @@ func (s *Server) ExpireDue(ctx context.Context) {
 	rows, err := s.store.ExpireDue(ctx)
 	if err != nil {
 		return
+	}
+	for _, row := range rows {
+		s.cancelNotify(ctx, row.UserID, notify.KindApproval, row.ID)
 	}
 	s.postDenials(ctx, rows, true)
 	left, err := s.store.ListRestartDenials(ctx)
@@ -511,6 +518,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 			return
 		}
 		if changed {
+			s.cancelNotify(r.Context(), account.ID, notify.KindApproval, current.ID)
 			s.runs.Hub.Notify(runRow.ID)
 		}
 		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
@@ -565,6 +573,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
+	s.cancelNotify(ctx, account.ID, notify.KindApproval, row.ID)
 	_ = s.store.ResumeAfterApproval(ctx, account.ID, runRow.ID)
 	go s.afterSecretRun(run.Job{UserID: account.ID, AgentID: runRow.AgentID, RunID: runRow.ID})
 	next, err := s.store.GetApproval(ctx, account.ID, row.ID)

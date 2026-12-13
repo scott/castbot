@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/scott/castbot/internal/connect"
+	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/secretask"
 	"github.com/scott/castbot/internal/store"
@@ -118,6 +119,7 @@ func (s *Server) beginEnvSecret(ctx context.Context, userID, agentID, threadID, 
 		return store.SecretRequest{}, "rejected"
 	}
 	s.notifyAgent(ctx, userID, agentID)
+	s.notifySecretRequest(ctx, userID, row)
 	return row, "card"
 }
 
@@ -146,6 +148,7 @@ func (s *Server) beginSecretDelete(ctx context.Context, userID, agentID, threadI
 		return store.SecretDelete{}, "rejected"
 	}
 	s.notifyAgent(ctx, userID, agentID)
+	s.notifySecretDelete(ctx, userID, row)
 	return row, "card"
 }
 
@@ -211,6 +214,7 @@ func (s *Server) waitSecretDelete(ctx context.Context, userID, id string) string
 			return "expired"
 		}
 		if row.Status != "pending" {
+			s.cancelNotify(ctx, userID, notify.KindSecretDelete, row.ID)
 			switch row.Status {
 			case "deleted", "declined", "expired":
 				return row.Status
@@ -309,6 +313,7 @@ func (s *Server) submitEnvSecret(w http.ResponseWriter, r *http.Request, user st
 	if s.missing(w, err) {
 		return
 	}
+	s.cancelNotify(r.Context(), user.ID, notify.KindSecretRequest, row.ID)
 	ids := uniqueIDs(append(holders, row.AgentID))
 	s.reloadAgents(r.Context(), user.ID, sec.ID, ids)
 	s.notifyAgent(r.Context(), user.ID, row.AgentID)
@@ -345,6 +350,7 @@ func (s *Server) finishSecretDelete(w http.ResponseWriter, r *http.Request, stat
 		return
 	}
 	if row.Status != "pending" {
+		s.cancelNotify(r.Context(), user.ID, notify.KindSecretDelete, row.ID)
 		s.writeSecretDelete(w, r, user, row)
 		return
 	}
@@ -354,6 +360,7 @@ func (s *Server) finishSecretDelete(w http.ResponseWriter, r *http.Request, stat
 			if s.missing(w, err) {
 				return
 			}
+			s.cancelNotify(r.Context(), user.ID, notify.KindSecretDelete, row.ID)
 			s.notifyAgent(r.Context(), user.ID, agentID)
 			s.writeSecretDelete(w, r, user, row)
 			return
@@ -363,6 +370,7 @@ func (s *Server) finishSecretDelete(w http.ResponseWriter, r *http.Request, stat
 	if s.missing(w, err) {
 		return
 	}
+	s.cancelNotify(r.Context(), user.ID, notify.KindSecretDelete, row.ID)
 	s.notifyAgent(r.Context(), user.ID, agentID)
 	s.writeSecretDelete(w, r, user, row)
 }
