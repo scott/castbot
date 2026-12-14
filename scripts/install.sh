@@ -31,7 +31,12 @@ EMAIL=""
 NAME=""
 PASSWORD=""
 PUBLIC_HOST=""
+HOST_BACKEND=""
 TOKEN=""
+DOCKER_SOCKET=""
+DOCKER_NETWORK=""
+DOCKER_CONTROL_PORT=""
+DOCKER_PAUSE_MODE=""
 IMAGE=""
 MODEL_PROVIDER=""
 MODEL=""
@@ -66,21 +71,23 @@ A terminal explains each question. It asks for the account email, the
 display name, and a password of 12 to 1024 characters. It then asks for
 an optional public hostname and an optional machine host. The machine
 host is where agent machines run. The prompt says Machine host.
-DigitalOcean is supported and asks for an API token, which is a
-personal access token. It then asks for an optional model provider and
+DigitalOcean and Docker (this host) are supported. DigitalOcean asks for
+an API token, which is a personal access token. Docker runs agent
+containers on this host and works with or without a public hostname.
+It then asks for an optional model provider and
 a model key. The prompt says Model provider. That list is OpenRouter,
 DigitalOcean, OpenAI, Anthropic, Google Gemini, xAI, and OpenCode Go. Choosing
 DigitalOcean there asks for a model access key. After the program is
-installed, the key is used to list that provider's models. The key is
+installed, the installer lists the models that key can use. The key is
 stored in the vault. It is not printed. Set CASTBOT_MODEL_PROVIDER,
 CASTBOT_MODEL_KEY, and CASTBOT_MODEL together, or leave all three unset.
 Without a hostname, castbot listens on 127.0.0.1:8080 only. With a
 hostname, the script reloads the proxy and waits until https for that
-name answers on /login with a valid certificate. When both the token
-and the hostname are set, a release install writes the runtime image
-named in the signed release. A source build chooses the newest public
-tag whose guest inputs match that commit. Set CASTBOT_IMAGE to use a
-different one. The service still starts when
+name answers on /login with a valid certificate. When Docker is chosen,
+or when both a DigitalOcean token and a hostname are set, a release
+install writes the runtime image named in the signed release. A source
+build chooses the newest public tag whose guest inputs match that commit.
+Set CASTBOT_IMAGE to use a different one. The service still starts when
 the machine host stays off. Sign-in is the email and the password.
 Two-factor can be turned on later in Settings.
 
@@ -89,7 +96,12 @@ Non-interactive settings:
   CASTBOT_ADMIN_NAME
   CASTBOT_ADMIN_PASSWORD
   CASTBOT_PUBLIC_HOST          optional hostname
-  CASTBOT_DO_TOKEN             optional machine token
+  CASTBOT_HOST                 optional machine host backend (digitalocean or docker)
+  CASTBOT_DO_TOKEN             optional DigitalOcean API token
+  CASTBOT_DOCKER_SOCKET        optional Docker socket or host URI
+  CASTBOT_DOCKER_NETWORK       optional Docker bridge network name
+  CASTBOT_DOCKER_CONTROL_PORT  optional Docker control-plane port
+  CASTBOT_DOCKER_PAUSE_MODE    optional Docker pause mode (stop or pause)
   CASTBOT_MODEL_PROVIDER       optional inference provider id
   CASTBOT_MODEL_KEY            optional model key for that provider
   CASTBOT_MODEL                model id from that provider
@@ -186,6 +198,29 @@ valid_ref() {
   local ref=$1
   [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] || return 1
   [[ "$ref" != *".."* ]]
+}
+
+valid_docker_socket() {
+  local sock=$1
+  [[ -z "$sock" ]] && return 0
+  [[ "$sock" != *" "* && "$sock" != *$'\t'* && "$sock" != *$'\n'* && "$sock" != *$'\r'* && ${#sock} -le 300 ]]
+}
+
+valid_docker_network() {
+  local net=$1
+  [[ -z "$net" ]] && return 0
+  [[ "$net" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]
+}
+
+valid_docker_control_port() {
+  local port=$1
+  [[ -z "$port" ]] && return 0
+  [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]]
+}
+
+valid_docker_pause_mode() {
+  local mode=$1
+  [[ -z "$mode" || "$mode" == "stop" || "$mode" == "pause" ]]
 }
 
 prompt() {
@@ -309,16 +344,18 @@ ask_host() {
 machine_host_lines() {
   cat <<'EOF'
 digitalocean	DigitalOcean	token	cloud machines, needs an API token
+docker	Docker (this host)	local	local containers on this host, needs Docker
 EOF
 }
 # machine-hosts:end
 
 match_machine_host() {
-  local choice=$1 n=0 key name kind _blurb
+  local choice=$1 n=0 key name kind _blurb lower_choice
+  lower_choice=${choice,,}
   while IFS=$'\t' read -r key name kind _blurb; do
     [[ -z "$key" ]] && continue
     n=$((n + 1))
-    if [[ "$choice" == "$n" || "$choice" == "$key" || "$choice" == "$name" ]]; then
+    if [[ "$choice" == "$n" || "$lower_choice" == "$key" || "$choice" == "$name" ]]; then
       printf '%s\t%s\t%s' "$key" "$kind" "$name"
       return 0
     fi
@@ -328,6 +365,12 @@ match_machine_host() {
 
 ask_token() {
   local try=0 choice picked use row key kind name n host_key host_name _host_kind host_blurb
+  HOST_BACKEND=${CASTBOT_HOST:-}
+  HOST_BACKEND=${HOST_BACKEND,,}
+  if [[ "$HOST_BACKEND" == "docker" ]]; then
+    TOKEN=""
+    return 0
+  fi
   TOKEN=${CASTBOT_DO_TOKEN:-}
   if [[ -n "$TOKEN" ]]; then
     say ""
@@ -357,6 +400,7 @@ ask_token() {
     say "Enter a number, or press Enter to skip."
     choice=$(prompt "Machine host: ")
     if [[ -z "$choice" || "$choice" == "skip" || "$choice" == "Skip" ]]; then
+      HOST_BACKEND=""
       TOKEN=""
       return 0
     fi
@@ -366,6 +410,16 @@ ask_token() {
       continue
     fi
     IFS=$'\t' read -r key kind name <<<"$row"
+    if [[ "$kind" == "local" && "$key" == "docker" ]]; then
+      HOST_BACKEND="docker"
+      TOKEN=""
+      say ""
+      say "Using Docker on this host for agent machines."
+      if ! docker_bin_available; then
+        say "Docker will be checked during setup. Make sure Docker is installed and running."
+      fi
+      return 0
+    fi
     if [[ "$kind" != "token" || "$key" != "digitalocean" ]]; then
       say "That machine host is not available yet."
       try=$((try + 1))
@@ -627,6 +681,10 @@ read_settings() {
   fi
   WORKSPACE=${CASTBOT_WORKSPACE:-Personal}
   REF=${CASTBOT_REF:-}
+  DOCKER_SOCKET=${CASTBOT_DOCKER_SOCKET:-}
+  DOCKER_NETWORK=${CASTBOT_DOCKER_NETWORK:-}
+  DOCKER_CONTROL_PORT=${CASTBOT_DOCKER_CONTROL_PORT:-}
+  DOCKER_PAUSE_MODE=${CASTBOT_DOCKER_PAUSE_MODE:-}
   if [[ "$INTERACTIVE" == "1" ]]; then
     say_intro
     if [[ -z "${CASTBOT_ADMIN_EMAIL:-}" ]]; then
@@ -663,12 +721,19 @@ read_settings() {
     NAME=${CASTBOT_ADMIN_NAME:-}
     PASSWORD=${CASTBOT_ADMIN_PASSWORD:-}
     PUBLIC_HOST=${CASTBOT_PUBLIC_HOST:-}
+    HOST_BACKEND=${CASTBOT_HOST:-}
     TOKEN=${CASTBOT_DO_TOKEN:-}
     MODEL_PROVIDER=${CASTBOT_MODEL_PROVIDER:-}
     MODEL_KEY=${CASTBOT_MODEL_KEY:-}
     MODEL=${CASTBOT_MODEL:-}
     IMAGE=${CASTBOT_IMAGE:-}
   fi
+  HOST_BACKEND=${HOST_BACKEND,,}
+  DOCKER_PAUSE_MODE=${DOCKER_PAUSE_MODE,,}
+  case "$HOST_BACKEND" in
+    ""|digitalocean|docker) ;;
+    *) die "CASTBOT_HOST must be digitalocean or docker" ;;
+  esac
   if ! valid_email "$EMAIL"; then
     die "email is missing or not valid"
   fi
@@ -695,6 +760,18 @@ read_settings() {
     unset TOKEN
     die "machine token is not a single token"
   fi
+  if ! valid_docker_socket "$DOCKER_SOCKET"; then
+    die "CASTBOT_DOCKER_SOCKET is not valid"
+  fi
+  if ! valid_docker_network "$DOCKER_NETWORK"; then
+    die "CASTBOT_DOCKER_NETWORK is not valid"
+  fi
+  if ! valid_docker_control_port "$DOCKER_CONTROL_PORT"; then
+    die "CASTBOT_DOCKER_CONTROL_PORT must be a number between 1 and 65535"
+  fi
+  if ! valid_docker_pause_mode "$DOCKER_PAUSE_MODE"; then
+    die "CASTBOT_DOCKER_PAUSE_MODE must be stop or pause"
+  fi
   if ! valid_image "$IMAGE"; then
     die "runtime image has a character that is not allowed"
   fi
@@ -708,10 +785,60 @@ read_settings() {
   unset CASTBOT_ADMIN_PASSWORD CASTBOT_MODEL_KEY
 }
 
+docker_host_active() {
+  if [[ "$HOST_BACKEND" == "docker" ]]; then
+    return 0
+  fi
+  if [[ -e "$ENV_FILE" ]] && grep -q '^CASTBOT_HOST=docker$' "$ENV_FILE"; then
+    return 0
+  fi
+  return 1
+}
+
+check_docker() {
+  local docker_host=""
+  if [[ -n "$DOCKER_SOCKET" ]]; then
+    if [[ "$DOCKER_SOCKET" == *"://"* ]]; then
+      docker_host=$DOCKER_SOCKET
+    else
+      docker_host="unix://${DOCKER_SOCKET}"
+    fi
+  fi
+  if [[ -n "$docker_host" ]]; then
+    DOCKER_HOST="$docker_host" host_cmd docker info >/dev/null 2>&1
+  else
+    host_cmd docker info >/dev/null 2>&1
+  fi
+}
+
+ensure_docker() {
+  if [[ -n "$PREFIX" ]]; then
+    if ! check_docker; then
+      die "Docker is not installed or the daemon is not accessible. Install and start Docker, then re-run the installer."
+    fi
+    return 0
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    apt-get install -y docker.io || die "could not install Docker. Install Docker Engine and re-run the installer."
+  fi
+  if systemd_available; then
+    host_cmd systemctl enable --now docker.service || true
+  fi
+  if ! check_docker; then
+    die "Docker is not installed or the daemon is not accessible. Install and start Docker, then re-run the installer."
+  fi
+  if getent group docker >/dev/null 2>&1; then
+    host_cmd usermod -aG docker castbot
+  fi
+}
+
 prepare_os() {
   if [[ -n "$PREFIX" ]]; then
     if ! command -v openssl >/dev/null 2>&1; then
       die "openssl is missing"
+    fi
+    if docker_host_active; then
+      ensure_docker
     fi
     return 0
   fi
@@ -734,6 +861,9 @@ prepare_os() {
   fi
   OWNER=castbot
   GROUP=castbot
+  if docker_host_active; then
+    ensure_docker
+  fi
   if [[ -n "$PUBLIC_HOST" ]] && ! command -v caddy >/dev/null 2>&1; then
     apt-get install -y debian-keyring debian-archive-keyring apt-transport-https gnupg
     install -d -m 0755 /usr/share/keyrings
@@ -1067,11 +1197,14 @@ EOF
   rm -f "$tmp"
 }
 
-# machine_host_wanted is true when a token and a public host are both
-# available, counting keys already stored in the env file. Values are
-# not printed.
+# machine_host_wanted is true when Docker is selected, or when a DigitalOcean
+# token and a public host are both available, counting keys already stored in
+# the env file. Values are not printed.
 machine_host_wanted() {
   local have_token=0 have_host=0
+  if docker_host_active; then
+    return 0
+  fi
   if [[ -n "$TOKEN" ]]; then
     have_token=1
   fi
@@ -1158,13 +1291,29 @@ write_env() {
     if [[ "$mode" != "600" && "$mode" != "640" ]]; then
       die "env file is not mode 0600 or 0640"
     fi
-    # A later run can add the public URL, the proxy trust, the token, or
-    # the image. Session keys stay. Values are not printed.
+    # A later run can add the public URL, the proxy trust, the machine host,
+    # the token, Docker settings, or the image. Session keys stay. Values are
+    # not printed.
     if [[ -n "$PUBLIC_HOST" ]] && ! grep -q '^CASTBOT_PUBLIC_URL=' "$ENV_FILE"; then
       printf 'CASTBOT_PUBLIC_URL=%s\n' "https://${PUBLIC_HOST}" >> "$ENV_FILE"
     fi
     if [[ -n "$PUBLIC_HOST" ]] && ! grep -q '^CASTBOT_TRUSTED_PROXIES=' "$ENV_FILE"; then
       printf 'CASTBOT_TRUSTED_PROXIES=%s\n' "127.0.0.1/32" >> "$ENV_FILE"
+    fi
+    if [[ -n "$HOST_BACKEND" ]] && ! grep -q '^CASTBOT_HOST=' "$ENV_FILE"; then
+      printf 'CASTBOT_HOST=%s\n' "$HOST_BACKEND" >> "$ENV_FILE"
+    fi
+    if [[ -n "$DOCKER_SOCKET" ]] && ! grep -q '^CASTBOT_DOCKER_SOCKET=' "$ENV_FILE"; then
+      printf 'CASTBOT_DOCKER_SOCKET=%s\n' "$DOCKER_SOCKET" >> "$ENV_FILE"
+    fi
+    if [[ -n "$DOCKER_NETWORK" ]] && ! grep -q '^CASTBOT_DOCKER_NETWORK=' "$ENV_FILE"; then
+      printf 'CASTBOT_DOCKER_NETWORK=%s\n' "$DOCKER_NETWORK" >> "$ENV_FILE"
+    fi
+    if [[ -n "$DOCKER_CONTROL_PORT" ]] && ! grep -q '^CASTBOT_DOCKER_CONTROL_PORT=' "$ENV_FILE"; then
+      printf 'CASTBOT_DOCKER_CONTROL_PORT=%s\n' "$DOCKER_CONTROL_PORT" >> "$ENV_FILE"
+    fi
+    if [[ -n "$DOCKER_PAUSE_MODE" ]] && ! grep -q '^CASTBOT_DOCKER_PAUSE_MODE=' "$ENV_FILE"; then
+      printf 'CASTBOT_DOCKER_PAUSE_MODE=%s\n' "$DOCKER_PAUSE_MODE" >> "$ENV_FILE"
     fi
     if [[ -n "$TOKEN" ]] && ! grep -q '^CASTBOT_DO_TOKEN=' "$ENV_FILE"; then
       printf 'CASTBOT_DO_TOKEN=%s\n' "$TOKEN" >> "$ENV_FILE"
@@ -1202,6 +1351,21 @@ write_env() {
     if [[ -n "$PUBLIC_HOST" ]]; then
       printf 'CASTBOT_PUBLIC_URL=%s\n' "https://${PUBLIC_HOST}"
       printf 'CASTBOT_TRUSTED_PROXIES=%s\n' "127.0.0.1/32"
+    fi
+    if [[ -n "$HOST_BACKEND" ]]; then
+      printf 'CASTBOT_HOST=%s\n' "$HOST_BACKEND"
+    fi
+    if [[ -n "$DOCKER_SOCKET" ]]; then
+      printf 'CASTBOT_DOCKER_SOCKET=%s\n' "$DOCKER_SOCKET"
+    fi
+    if [[ -n "$DOCKER_NETWORK" ]]; then
+      printf 'CASTBOT_DOCKER_NETWORK=%s\n' "$DOCKER_NETWORK"
+    fi
+    if [[ -n "$DOCKER_CONTROL_PORT" ]]; then
+      printf 'CASTBOT_DOCKER_CONTROL_PORT=%s\n' "$DOCKER_CONTROL_PORT"
+    fi
+    if [[ -n "$DOCKER_PAUSE_MODE" ]]; then
+      printf 'CASTBOT_DOCKER_PAUSE_MODE=%s\n' "$DOCKER_PAUSE_MODE"
     fi
     if [[ -n "$TOKEN" ]]; then
       printf 'CASTBOT_DO_TOKEN=%s\n' "$TOKEN"
@@ -1399,6 +1563,16 @@ caddy_bin_available() {
     return 1
   fi
   command -v caddy >/dev/null 2>&1
+}
+
+docker_bin_available() {
+  if [[ -n "$PREFIX" ]]; then
+    if [[ -n "${CASTBOT_HOST_STUB_DIR:-}" && -x "${CASTBOT_HOST_STUB_DIR}/docker" ]]; then
+      return 0
+    fi
+    return 1
+  fi
+  command -v docker >/dev/null 2>&1
 }
 
 # Package install starts caddy with its default config. enable alone does

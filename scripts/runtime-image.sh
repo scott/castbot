@@ -241,11 +241,101 @@ select_image() {
   printf '%s:%s\n' "$(registry)" "$best"
 }
 
+build_image() {
+  local push=0 platforms="" target="runtime" tag="" revision="" ctx=""
+  local -a plat_args=() rev_args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --push)
+        push=1
+        shift
+        ;;
+      --platform)
+        [[ $# -ge 2 ]] || die "--platform needs a value"
+        platforms=$2
+        shift 2
+        ;;
+      --target)
+        [[ $# -ge 2 ]] || die "--target needs a value"
+        target=$2
+        shift 2
+        ;;
+      --tag|-t)
+        [[ $# -ge 2 ]] || die "--tag needs a value"
+        tag=$2
+        shift 2
+        ;;
+      --revision)
+        [[ $# -ge 2 ]] || die "--revision needs a value"
+        revision=$2
+        shift 2
+        ;;
+      --context)
+        [[ $# -ge 2 ]] || die "--context needs a value"
+        ctx=$2
+        shift 2
+        ;;
+      *)
+        die "unknown build option: $1"
+        ;;
+    esac
+  done
+  if [[ -z "$ctx" ]]; then
+    ctx=$(repo_dir)
+  fi
+  if [[ -z "$revision" ]]; then
+    revision=$(git -C "$ctx" rev-parse HEAD 2>/dev/null || true)
+  fi
+  if [[ -n "$revision" ]]; then
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || die "revision must be 40 hex characters"
+    rev_args=(--label "org.opencontainers.image.revision=${revision}")
+  fi
+  if [[ "$push" -eq 1 ]]; then
+    if [[ -z "$platforms" ]]; then
+      platforms=${CASTBOT_RUNTIME_PLATFORMS:-linux/amd64,linux/arm64}
+    fi
+    if [[ -z "$tag" ]]; then
+      [[ -n "$revision" ]] || die "build --push needs --tag or a git revision"
+      tag="$(registry):${revision}"
+    fi
+    docker buildx build \
+      --platform "$platforms" \
+      --target "$target" \
+      --label org.opencontainers.image.source=https://github.com/scott/castbot \
+      --label org.opencontainers.image.title=castbot-runtime \
+      "${rev_args[@]}" \
+      -t "$tag" \
+      --push \
+      "$ctx"
+    return 0
+  fi
+  if [[ "$platforms" == *,* ]]; then
+    die "multi-platform builds require --push"
+  fi
+  if [[ -n "$platforms" ]]; then
+    plat_args=(--platform "$platforms")
+  fi
+  if [[ -z "$tag" ]]; then
+    tag="castbot-runtime:local"
+  fi
+  docker build \
+    "${plat_args[@]}" \
+    --target "$target" \
+    --label org.opencontainers.image.source=https://github.com/scott/castbot \
+    --label org.opencontainers.image.title=castbot-runtime \
+    "${rev_args[@]}" \
+    -t "$tag" \
+    "$ctx"
+}
+
 usage() {
   cat <<'EOF'
-Usage: runtime-image.sh select <40-hex-sha>
+Usage:
+  runtime-image.sh select <40-hex-sha>
+  runtime-image.sh build [--push] [--platform <platforms>] [--target <target>] [--tag <ref>] [--revision <sha>]
 
-Print the newest published runtime image whose guest inputs match the commit.
+select: Print the newest published runtime image whose guest inputs match the commit.
+build:  Build the runtime image locally (single-arch) or build and push a multi-arch manifest list (linux/amd64,linux/arm64).
 EOF
 }
 
@@ -258,6 +348,10 @@ main() {
     select)
       [[ $# -eq 2 ]] || die "select needs one commit"
       select_image "$2"
+      ;;
+    build)
+      shift
+      build_image "$@"
       ;;
     *)
       usage >&2

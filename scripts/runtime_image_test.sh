@@ -154,6 +154,64 @@ code=$?
 set -e
 [[ "$code" -eq 1 ]] || fail "curl failure code"
 grep -q 'could not reach the runtime image registry' /tmp/castbot-runtime-image.err || fail "curl failure message"
+
+# Verify multi-arch Dockerfile, deploy/runtime-install.sh, workflow, and build subcommand.
+sh -n "$root/deploy/runtime-install.sh"
+grep -F -q -- "FROM --platform=\$BUILDPLATFORM golang:1.27.4 AS gobuild" "$root/Dockerfile" || fail "dockerfile buildplatform"
+grep -q '^ARG TARGETARCH$' "$root/Dockerfile" || fail "dockerfile targetarch"
+grep -F -q -- "TARGETARCH=\"\${TARGETARCH}\" sh /tmp/runtime-install.sh" "$root/Dockerfile" || fail "dockerfile runtime-install targetarch"
+grep -q 'docker/setup-qemu-action@[0-9a-f]\{40\}' "$root/.github/workflows/runtime-image.yml" || fail "workflow qemu pin"
+grep -q 'docker/setup-buildx-action@[0-9a-f]\{40\}' "$root/.github/workflows/runtime-image.yml" || fail "workflow buildx pin"
+grep -q 'linux/amd64,linux/arm64' "$root/.github/workflows/runtime-image.yml" || fail "workflow multi-arch platforms"
+
+set +e
+TARGETARCH=riscv64 sh "$root/deploy/runtime-install.sh" >/tmp/castbot-runtime-image.out 2>/tmp/castbot-runtime-image.err
+code=$?
+set -e
+[[ "$code" -ne 0 ]] || fail "unsupported arch should fail"
+grep -q 'unsupported architecture: riscv64' /tmp/castbot-runtime-image.err || fail "unsupported arch message"
+
+docker_log=$(mktemp)
+cat >"$stub/docker" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CASTBOT_DOCKER_LOG"
+EOF
+chmod 0755 "$stub/docker"
+
+PATH="$stub:$PATH" \
+  CASTBOT_DOCKER_LOG="$docker_log" \
+  CASTBOT_RUNTIME_REPO="$repo" \
+  CASTBOT_RUNTIME_REGISTRY=ghcr.io/scott/castbot-runtime \
+  bash "$script" build --push --revision "$head"
+grep -F -q "buildx build --platform linux/amd64,linux/arm64 --target runtime --label org.opencontainers.image.source=https://github.com/scott/castbot --label org.opencontainers.image.title=castbot-runtime --label org.opencontainers.image.revision=${head} -t ghcr.io/scott/castbot-runtime:${head} --push ${repo}" "$docker_log" || fail "build --push args: $(cat "$docker_log")"
+
+: >"$docker_log"
+PATH="$stub:$PATH" \
+  CASTBOT_DOCKER_LOG="$docker_log" \
+  CASTBOT_RUNTIME_REPO="$repo" \
+  bash "$script" build --tag castbot-runtime:dev --revision "$head"
+grep -F -q "build --target runtime --label org.opencontainers.image.source=https://github.com/scott/castbot --label org.opencontainers.image.title=castbot-runtime --label org.opencontainers.image.revision=${head} -t castbot-runtime:dev ${repo}" "$docker_log" || fail "local build args: $(cat "$docker_log")"
+if grep -q 'buildx' "$docker_log" || grep -q -- '--push' "$docker_log"; then
+  fail "local build used buildx or push"
+fi
+
+: >"$docker_log"
+PATH="$stub:$PATH" \
+  CASTBOT_DOCKER_LOG="$docker_log" \
+  CASTBOT_RUNTIME_REPO="$repo" \
+  bash "$script" build --platform linux/arm64 --tag castbot-runtime:arm64 --revision "$head"
+grep -F -q "build --platform linux/arm64 --target runtime" "$docker_log" || fail "single-arch local platform: $(cat "$docker_log")"
+
+set +e
+PATH="$stub:$PATH" \
+  CASTBOT_DOCKER_LOG="$docker_log" \
+  CASTBOT_RUNTIME_REPO="$repo" \
+  bash "$script" build --platform linux/amd64,linux/arm64 --tag castbot-runtime:multi >/tmp/castbot-runtime-image.out 2>/tmp/castbot-runtime-image.err
+code=$?
+set -e
+[[ "$code" -eq 1 ]] || fail "multi-platform without push should fail"
+grep -q 'multi-platform builds require --push' /tmp/castbot-runtime-image.err || fail "multi-platform error message"
+
 rm -rf "$stub" "$repo"
-rm -f "$tags" /tmp/castbot-runtime-image.out /tmp/castbot-runtime-image.err
+rm -f "$tags" "$docker_log" /tmp/castbot-runtime-image.out /tmp/castbot-runtime-image.err
 printf 'runtime image tests passed\n'

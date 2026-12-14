@@ -81,11 +81,13 @@ help=$(bash "$install" --help)
 printf '%s\n' "$help" | grep -q 'curl -fsSL https://raw.githubusercontent.com/scott/castbot/main/scripts/install.sh' || fail "help missing curl"
 printf '%s\n' "$help" | grep -q 'CastBot' || fail "help missing CastBot"
 printf '%s\n' "$help" | grep -q 'DigitalOcean' || fail "help missing provider"
+printf '%s\n' "$help" | grep -q 'Docker (this host)' || fail "help missing Docker host"
+printf '%s\n' "$help" | grep -q 'CASTBOT_HOST' || fail "help missing CASTBOT_HOST"
 printf '%s\n' "$help" | grep -q 'Machine host' || fail "help missing machine host"
 printf '%s\n' "$help" | grep -q 'API token' || fail "help missing API token"
 printf '%s\n' "$help" | grep -q 'Model provider' || fail "help missing model provider"
 printf '%s\n' "$help" | grep -q 'model access key' || fail "help missing model access key"
-if printf '%s\n' "$help" | grep -Eiq 'sprite|docker'; then
+if printf '%s\n' "$help" | grep -Eiq 'sprite'; then
   fail "help offers an unfinished machine host"
 fi
 printf '%s\n' "$help" | grep -q 'OpenRouter' || fail "help missing OpenRouter"
@@ -862,6 +864,8 @@ for needle in (
     "xAI",
     "DigitalOcean",
     "cloud machines, needs an API token",
+    "Docker (this host)",
+    "local containers on this host, needs Docker",
     "where agent machines run",
     "Model provider",
     "grok-4.7",
@@ -874,7 +878,7 @@ for needle in (
 if "Provider: " in text:
     sys.stderr.write("old provider prompt is still shown\n")
     sys.exit(1)
-for banned in ("Ollama", "Bedrock", "ollama", "bedrock", "sprite", "Sprite", "docker", "Docker"):
+for banned in ("Ollama", "Bedrock", "ollama", "bedrock", "sprite", "Sprite"):
     if banned in text:
         sys.stderr.write("unexpected provider in installer text\n")
         sys.exit(1)
@@ -1208,6 +1212,234 @@ set -e
 [[ "$code" -ne 0 ]] || fail "flipped release was accepted"
 grep -q 'release hash was rejected' /tmp/castbot-install-fail.err || fail "flip message"
 [[ ! -d "$prefix/opt/castbot" ]] || fail "flipped release created the app dir"
+rm -rf "$prefix"
+
+# Docker machine host tests: validation, non-interactive without public host,
+# interactive selection, release image resolution, and re-run idempotency.
+prefix=$(mktemp -d)
+expect_fail "$prefix" CASTBOT_HOST=kubernetes CASTBOT_BINARY=/bin/true
+grep -q 'CASTBOT_HOST must be digitalocean or docker' /tmp/castbot-install-fail.err || fail "invalid host backend"
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+expect_fail "$prefix" CASTBOT_HOST=docker CASTBOT_DOCKER_CONTROL_PORT=70000 CASTBOT_BINARY=/bin/true
+grep -q 'CASTBOT_DOCKER_CONTROL_PORT must be a number between 1 and 65535' /tmp/castbot-install-fail.err || fail "invalid docker port"
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+expect_fail "$prefix" CASTBOT_HOST=docker CASTBOT_DOCKER_PAUSE_MODE=hibernate CASTBOT_BINARY=/bin/true
+grep -q 'CASTBOT_DOCKER_PAUSE_MODE must be stop or pause' /tmp/castbot-install-fail.err || fail "invalid docker pause mode"
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+mkdir -p "$prefix/stubs"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$prefix/stubs/docker"
+chmod 0755 "$prefix/stubs/docker"
+expect_fail "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_IMAGE='example.invalid/castbot-runtime:test' \
+  CASTBOT_BINARY=/bin/true \
+  CASTBOT_HOST_STUB_DIR="$prefix/stubs"
+grep -q 'Docker is not installed or the daemon is not accessible' /tmp/castbot-install-fail.err || fail "missing docker daemon error"
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+stub="$prefix/castbot"
+write_user_stub "$stub"
+: > "$prefix/stub.log"
+out=$(run_install "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_DOCKER_SOCKET='/tmp/castbot-docker.sock' \
+  CASTBOT_DOCKER_NETWORK='castbot-local' \
+  CASTBOT_DOCKER_CONTROL_PORT='8444' \
+  CASTBOT_DOCKER_PAUSE_MODE='pause' \
+  CASTBOT_IMAGE='example.invalid/castbot-runtime:docker-test' \
+  CASTBOT_BINARY="$stub")
+printf '%s\n' "$out" | grep -q 'castbot is installed.' || fail "docker non-interactive success"
+printf '%s\n' "$out" | grep -q 'Runtime image: example.invalid/castbot-runtime:docker-test' || fail "docker image output"
+envfile="$prefix/etc/castbot/castbot.env"
+grep -q '^CASTBOT_HOST=docker$' "$envfile" || fail "docker host in env"
+grep -q '^CASTBOT_IMAGE=example.invalid/castbot-runtime:docker-test$' "$envfile" || fail "docker image in env"
+grep -q '^CASTBOT_DOCKER_SOCKET=/tmp/castbot-docker.sock$' "$envfile" || fail "docker socket in env"
+grep -q '^CASTBOT_DOCKER_NETWORK=castbot-local$' "$envfile" || fail "docker network in env"
+grep -q '^CASTBOT_DOCKER_CONTROL_PORT=8444$' "$envfile" || fail "docker port in env"
+grep -q '^CASTBOT_DOCKER_PAUSE_MODE=pause$' "$envfile" || fail "docker pause mode in env"
+if grep -q '^CASTBOT_DO_TOKEN=' "$envfile" || grep -q '^CASTBOT_PUBLIC_URL=' "$envfile"; then
+  fail "docker local env had DO token or public URL"
+fi
+[[ ! -e "$prefix/etc/caddy/Caddyfile" ]] || fail "docker local created Caddyfile"
+grep -q '^docker info$' "$prefix/host-cmd.log" || fail "docker daemon check did not run"
+
+# Re-run idempotency with CASTBOT_HOST=docker preserves keys and existing settings.
+sum_before=$(sha256sum "$envfile")
+out2=$(run_install "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_DOCKER_NETWORK='other-net' \
+  CASTBOT_IMAGE='example.invalid/castbot-runtime:other' \
+  CASTBOT_BINARY="$stub")
+printf '%s\n' "$out2" | grep -q 'castbot is installed.' || fail "docker rerun success"
+[[ "$(sha256sum "$envfile")" == "$sum_before" ]] || fail "docker rerun modified env file"
+rm -rf "$prefix"
+
+# Docker non-interactive with runtime-image selector and no public host.
+prefix=$(mktemp -d)
+stub="$prefix/castbot"
+write_user_stub "$stub"
+selector="$prefix/select.sh"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "example.invalid/castbot-runtime:0123456789abcdef0123456789abcdef01234567"' > "$selector"
+chmod 0755 "$selector"
+mkdir -p "$prefix/repo"
+: > "$prefix/stub.log"
+out=$(run_install "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_BINARY="$stub" \
+  CASTBOT_RUNTIME_REPO="$prefix/repo" \
+  CASTBOT_RUNTIME_IMAGE_SH="$selector")
+envfile="$prefix/etc/castbot/castbot.env"
+grep -q '^CASTBOT_HOST=docker$' "$envfile" || fail "docker selector host"
+grep -q '^CASTBOT_IMAGE=example.invalid/castbot-runtime:0123456789abcdef0123456789abcdef01234567$' "$envfile" || fail "docker selector image"
+rm -rf "$prefix"
+
+# Interactive selection of Docker on the Machine host prompt.
+prefix=$(mktemp -d)
+stub="$prefix/castbot"
+write_user_stub "$stub"
+: > "$prefix/stub.log"
+mkdir -p "$prefix/stubs"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$prefix/stubs/docker"
+chmod 0755 "$prefix/stubs/docker"
+python3 - "$install" "$prefix" "$stub" "$sha" "$email" "$name" "$password" <<'PY'
+import errno, os, pty, select, sys, time
+
+install, prefix, stub, sha, email, name, password = sys.argv[1:8]
+os.environ["CASTBOT_INSTALL_PREFIX"] = prefix
+os.environ["CASTBOT_ADMIN_EMAIL"] = email
+os.environ["CASTBOT_ADMIN_NAME"] = name
+os.environ["CASTBOT_ADMIN_PASSWORD"] = password
+os.environ["CASTBOT_PUBLIC_HOST"] = ""
+os.environ["CASTBOT_SHA"] = sha
+os.environ["CASTBOT_BINARY"] = stub
+os.environ["CASTBOT_IMAGE"] = "example.invalid/castbot-runtime:interactive-docker"
+os.environ["CASTBOT_HOST_STUB_DIR"] = prefix + "/stubs"
+os.environ["CASTBOT_STUB_LOG"] = prefix + "/stub.log"
+os.environ["CASTBOT_STUB_USER"] = prefix + "/stub.user"
+for name_var in (
+    "CASTBOT_INSTALL_NONINTERACTIVE",
+    "CASTBOT_HOST",
+    "CASTBOT_DO_TOKEN",
+    "CASTBOT_MODEL_PROVIDER",
+    "CASTBOT_MODEL_KEY",
+    "CASTBOT_MODEL",
+):
+    os.environ.pop(name_var, None)
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("/bin/bash", ["bash", install])
+
+buf = b""
+status = None
+
+def redact(raw):
+    return raw.decode("utf-8", "replace").replace(password, "[redacted]")
+
+def reap(block=False):
+    global status
+    if status is not None:
+        return
+    try:
+        wpid, got = os.waitpid(pid, 0 if block else os.WNOHANG)
+    except ChildProcessError:
+        return
+    if wpid != 0:
+        status = got
+
+def pump_once(timeout):
+    global buf
+    readable, _, _ = select.select([fd], [], [], timeout)
+    if readable:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError as err:
+            if err.errno == errno.EIO:
+                reap(block=True)
+                return False
+            raise
+        if not chunk:
+            reap(block=True)
+            return False
+        buf += chunk
+        return True
+    reap()
+    return status is None
+
+def wait_count(token, count, timeout=30):
+    deadline = time.time() + timeout
+    while buf.count(token) < count:
+        if time.time() > deadline or not pump_once(0.2):
+            if buf.count(token) >= count:
+                return
+            sys.stderr.write("timeout waiting for docker prompt\n")
+            sys.stderr.write(redact(buf))
+            sys.exit(1)
+
+wait_count(b"Machine host: ", 1)
+os.write(fd, b"2\n")
+wait_count(b"Model provider: ", 1)
+os.write(fd, b"\n")
+
+deadline = time.time() + 30
+while status is None:
+    if time.time() > deadline:
+        sys.stderr.write("timeout waiting for interactive docker exit\n")
+        sys.stderr.write(redact(buf))
+        sys.exit(1)
+    pump_once(0.2)
+while True:
+    readable, _, _ = select.select([fd], [], [], 0.2)
+    if not readable:
+        break
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+
+code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
+text = buf.decode("utf-8", "replace")
+if code != 0 or password in text:
+    sys.stderr.write("interactive docker installer failed\n")
+    sys.stderr.write(redact(buf))
+    sys.exit(1)
+for needle in (
+    "Docker (this host)",
+    "Using Docker on this host for agent machines.",
+    "castbot is installed.",
+):
+    if needle not in text:
+        sys.stderr.write("missing interactive docker text: " + needle + "\n")
+        sys.stderr.write(redact(buf))
+        sys.exit(1)
+PY
+envfile="$prefix/etc/castbot/castbot.env"
+grep -q '^CASTBOT_HOST=docker$' "$envfile" || fail "interactive docker host in env"
+grep -q '^CASTBOT_IMAGE=example.invalid/castbot-runtime:interactive-docker$' "$envfile" || fail "interactive docker image in env"
+if grep -q '^CASTBOT_DO_TOKEN=' "$envfile" || grep -q '^CASTBOT_PUBLIC_URL=' "$envfile"; then
+  fail "interactive docker env had DO token or public URL"
+fi
+rm -rf "$prefix"
+
+prefix=$(mktemp -d)
+out=$(run_release "$prefix" "$copy" CASTBOT_HOST=docker)
+printf '%s\n' "$out" | grep -q 'Runtime image: ghcr.io/scott/castbot-runtime:fedcba9876543210fedcba9876543210fedcba98' || fail "docker release image output"
+envfile="$prefix/etc/castbot/castbot.env"
+grep -q '^CASTBOT_HOST=docker$' "$envfile" || fail "docker release host in env"
+grep -q '^CASTBOT_IMAGE=ghcr.io/scott/castbot-runtime:fedcba9876543210fedcba9876543210fedcba98$' "$envfile" || fail "docker release image in env"
+if grep -q '^CASTBOT_DO_TOKEN=' "$envfile" || grep -q '^CASTBOT_PUBLIC_URL=' "$envfile"; then
+  fail "docker release env had DO token or public URL"
+fi
 rm -rf "$prefix"
 
 prefix=$(mktemp -d)
