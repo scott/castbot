@@ -610,7 +610,7 @@ func (s *Store) GetThread(ctx context.Context, userID, id string) (Thread, error
 
 // CreateThread adds a thread. AgentID, when set, must be the caller's agent.
 func (s *Store) CreateThread(ctx context.Context, userID, kind, agentID, title string) (Thread, error) {
-	if kind != "dm" && kind != "group" && kind != "routine" && kind != "cli" {
+	if kind != "dm" && kind != "group" && kind != "routine" && kind != "cli" && kind != ThreadKindExternal {
 		return Thread{}, ErrInvalid
 	}
 	user, err := s.GetUser(ctx, userID)
@@ -676,6 +676,9 @@ func (s *Store) DeleteThread(ctx context.Context, userID, id string) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_dispatches WHERE thread_id = ? AND user_id = ?`, id, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_thread_links WHERE thread_id = ? AND user_id = ?`, id, userID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM threads WHERE id = ? AND user_id = ?`, id, userID)

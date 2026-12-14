@@ -710,7 +710,7 @@ func (s *Server) gateApproval(ctx context.Context, userID, agentID string, call 
 	if len(call.Hash) != 64 {
 		return connect.ErrBad
 	}
-	if s.routineDeniesApproval(ctx, userID, agentID) {
+	if s.routineDeniesApproval(ctx, userID, agentID) || s.chatRouteDeniesApproval(ctx, userID, agentID) {
 		return connect.ErrDenied
 	}
 	if call.ApprovalID != "" {
