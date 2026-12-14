@@ -41,6 +41,12 @@ jobs:
             rm -f "$err"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Set up QEMU
+        if: steps.choose.outputs.publish == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        if: steps.choose.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the container registry
         if: steps.choose.outputs.publish == 'true'
         env:
@@ -52,13 +58,10 @@ jobs:
         if: steps.choose.outputs.publish == 'true'
         run: |
           set -euo pipefail
-          ref="ghcr.io/scott/castbot-runtime:${GITHUB_SHA}"
-          docker build --platform linux/amd64 --target runtime \
-            --label org.opencontainers.image.source=https://github.com/scott/castbot \
-            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
-            --label org.opencontainers.image.title=castbot-runtime \
-            -t "$ref" .
-          docker push "$ref"
+          scripts/runtime-image.sh build --push \
+            --platform linux/amd64,linux/arm64 \
+            --revision "${GITHUB_SHA}" \
+            --tag "ghcr.io/scott/castbot-runtime:${GITHUB_SHA}"
       - name: Make the package public
         if: steps.choose.outputs.publish == 'true'
         env:

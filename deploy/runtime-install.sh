@@ -1,11 +1,36 @@
 #!/bin/sh
-# Pins for the shared runtime image. URL artifacts are checked with SHA256.
+# Pins for the shared runtime image (linux/amd64 and linux/arm64).
+# URL artifacts are checked with SHA256.
 # Apt packages are pinned to the bookworm versions current on 12 November 2026.
 # The computer packages were pinned to bookworm on 4 December 2026.
 # Chromium and dbus-x11 follow the security pocket, which replaces the copy in main.
 # Their dependencies follow that snapshot of the Debian archive and are not
 # hashed one by one. The script fails closed if a checksum or a pin does not match.
 set -eu
+
+raw_arch="${TARGETARCH:-$(dpkg --print-architecture 2>/dev/null || uname -m)}"
+case "$raw_arch" in
+  amd64|x86_64)
+    arch=amd64
+    node_arch=x64
+    node_sum=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778
+    go_sum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+    gh_sum=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
+    doctl_sum=7027c4cc2738421d5d4391e2f1646bc773de08844cf78fd8c81ae1506fffa172
+    ;;
+  arm64|aarch64)
+    arch=arm64
+    node_arch=arm64
+    node_sum=80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d
+    go_sum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+    gh_sum=cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3
+    doctl_sum=bf07866c4c8ac21e9a49e86b98ed744dff19d749fdef4cf24fa549fd66fcbcfc
+    ;;
+  *)
+    printf 'runtime-install: unsupported architecture: %s (expected amd64 or arm64)\n' "$raw_arch" >&2
+    exit 1
+    ;;
+esac
 
 apt-get update
 apt-get install -y --no-install-recommends \
@@ -41,33 +66,33 @@ install_tarball() {
 mkdir -p /opt/castbot/libexec /opt /usr/local
 
 install_tarball \
-  https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.gz \
-  518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778 \
+  "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-${node_arch}.tar.gz" \
+  "$node_sum" \
   /tmp/node.tgz
 tar -xzf /tmp/node.tgz -C /opt
 rm -rf /opt/node
-mv /opt/node-v26.13.1-linux-x64 /opt/node
+mv "/opt/node-v26.13.1-linux-${node_arch}" /opt/node
 rm -f /tmp/node.tgz
 
 install_tarball \
-  https://go.dev/dl/go1.27.4.linux-amd64.tar.gz \
-  7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 \
+  "https://go.dev/dl/go1.27.4.linux-${arch}.tar.gz" \
+  "$go_sum" \
   /tmp/go.tgz
 rm -rf /usr/local/go
 tar -xzf /tmp/go.tgz -C /usr/local
 rm -f /tmp/go.tgz
 
 install_tarball \
-  https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_linux_amd64.tar.gz \
-  98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e \
+  "https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_linux_${arch}.tar.gz" \
+  "$gh_sum" \
   /tmp/gh.tgz
 tar -xzf /tmp/gh.tgz -C /tmp
-install -m 0755 /tmp/gh_2.104.0_linux_amd64/bin/gh /opt/castbot/libexec/gh
-rm -rf /tmp/gh.tgz /tmp/gh_2.104.0_linux_amd64
+install -m 0755 "/tmp/gh_2.104.0_linux_${arch}/bin/gh" /opt/castbot/libexec/gh
+rm -rf /tmp/gh.tgz "/tmp/gh_2.104.0_linux_${arch}"
 
 install_tarball \
-  https://github.com/digitalocean/doctl/releases/download/v2.4.0/doctl-2.4.0-linux-amd64.tar.gz \
-  7027c4cc2738421d5d4391e2f1646bc773de08844cf78fd8c81ae1506fffa172 \
+  "https://github.com/digitalocean/doctl/releases/download/v2.4.0/doctl-2.4.0-linux-${arch}.tar.gz" \
+  "$doctl_sum" \
   /tmp/doctl.tgz
 tar -xzf /tmp/doctl.tgz -C /tmp
 install -m 0755 /tmp/doctl /opt/castbot/libexec/doctl

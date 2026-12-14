@@ -27,7 +27,10 @@ func TestInstallerMachineHostMenu(t *testing.T) {
 		}
 		got = append(got, line)
 	}
-	want := []string{"digitalocean\tDigitalOcean\ttoken\tcloud machines, needs an API token"}
+	want := []string{
+		"digitalocean\tDigitalOcean\ttoken\tcloud machines, needs an API token",
+		"docker\tDocker (this host)\tlocal\tlocal containers on this host, needs Docker",
+	}
 	if len(got) != len(want) {
 		t.Fatalf("menu %q", got)
 	}
@@ -37,7 +40,7 @@ func TestInstallerMachineHostMenu(t *testing.T) {
 		}
 	}
 	lower := strings.ToLower(block)
-	for _, banned := range []string{"sprite", "docker", "ollama", "bedrock"} {
+	for _, banned := range []string{"sprite", "ollama", "bedrock"} {
 		if strings.Contains(lower, banned) {
 			t.Fatalf("menu offers %s", banned)
 		}

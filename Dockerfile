@@ -11,15 +11,18 @@
 # 25154fe10b8861cd68331ef385f475cfaa209136:
 #   python -m cast.runtime --agent-path PATH --port PORT --host HOST
 
-FROM golang:1.27.4 AS gobuild
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS gobuild
+ARG TARGETOS=linux
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/castlet ./cmd/castlet \
- && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/cast-standin ./cmd/cast-standin \
- && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/castbot-guest ./cmd/castbot-guest \
- && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/castbot-toolrun ./cmd/castbot-toolrun
+RUN arch="${TARGETARCH:-$(go env GOARCH)}" \
+ && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${arch}" go build -trimpath -ldflags='-s -w' -o /out/castlet ./cmd/castlet \
+ && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${arch}" go build -trimpath -ldflags='-s -w' -o /out/cast-standin ./cmd/cast-standin \
+ && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${arch}" go build -trimpath -ldflags='-s -w' -o /out/castbot-guest ./cmd/castbot-guest \
+ && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${arch}" go build -trimpath -ldflags='-s -w' -o /out/castbot-toolrun ./cmd/castbot-toolrun
 
 FROM python:3.11-slim-bookworm AS cast
 ARG CAST_COMMIT=25154fe10b8861cd68331ef385f475cfaa209136
@@ -54,8 +57,9 @@ WORKDIR /app
 ENTRYPOINT ["/usr/local/bin/castlet"]
 
 FROM python:3.11-slim-bookworm AS runtime
+ARG TARGETARCH
 COPY deploy/runtime-install.sh /tmp/runtime-install.sh
-RUN sh /tmp/runtime-install.sh && rm /tmp/runtime-install.sh \
+RUN TARGETARCH="${TARGETARCH}" sh /tmp/runtime-install.sh && rm /tmp/runtime-install.sh \
  && sed -i 's/^nobody:x:65534:65534:/nobody:x:65534:998:/' /etc/passwd \
  && printf '%s\n' 'agent:x:999:998::/app/agent:/usr/sbin/nologin' >> /etc/passwd \
  && printf '%s\n' 'desktop:x:997:997::/app/.desktop:/usr/sbin/nologin' >> /etc/passwd \
