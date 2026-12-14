@@ -303,7 +303,7 @@ func TestOllamaNeedsAReachableBase(t *testing.T) {
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
-		if r.URL.Path != "/models" {
+		if r.URL.Path != "/v1/models" {
 			t.Fatalf("path %s", r.URL.Path)
 		}
 		if n.Load() == 1 {
@@ -317,6 +317,9 @@ func TestOllamaNeedsAReachableBase(t *testing.T) {
 	if !OllamaConfigured() {
 		t.Fatal("base URL was ignored")
 	}
+	if gotBase, ok := OllamaBaseURL(); !ok || gotBase != srv.URL+"/v1" {
+		t.Fatalf("OllamaBaseURL %q %v", gotBase, ok)
+	}
 	if _, err := cat.List(context.Background(), "ollama", ""); err != ErrUnreachable || n.Load() != 1 {
 		t.Fatalf("err calls %d", n.Load())
 	}
@@ -326,6 +329,15 @@ func TestOllamaNeedsAReachableBase(t *testing.T) {
 	}
 	if _, err := cat.List(context.Background(), "ollama", ""); err != nil || n.Load() != 2 {
 		t.Fatalf("cache calls %d %v", n.Load(), err)
+	}
+	t.Setenv("OLLAMA_BASE_URL", srv.URL+"/v1/")
+	if gotBase, ok := OllamaBaseURL(); !ok || gotBase != srv.URL+"/v1" {
+		t.Fatalf("OllamaBaseURL with v1 %q %v", gotBase, ok)
+	}
+	cat2 := New()
+	got, err = cat2.List(context.Background(), "ollama", "")
+	if err != nil || len(got.Models) != 1 || got.Models[0].ID != "ollama/qwen3" || got.Fallback || n.Load() != 3 {
+		t.Fatalf("v1 suffix %+v calls %d %v", got, n.Load(), err)
 	}
 }
 

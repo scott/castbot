@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/scott/castbot/internal/castcfg"
+	"github.com/scott/castbot/internal/castcfg/modellist"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -27,6 +28,10 @@ const serverKeyShort = "Server key"
 // accountKeyShort is the label when a member runs on the owner's saved key.
 // The owner's label and the value stay off the member's pages.
 const accountKeyShort = "Account key"
+
+// localOllamaShort is the label for a keyless local Ollama model configured on
+// the server via OLLAMA_BASE_URL.
+const localOllamaShort = "Local Ollama"
 
 func isServerKey(label string) bool {
 	return strings.TrimSpace(label) == serverKeyLabel
@@ -146,7 +151,13 @@ func (s *Server) effectiveModelSecret(ctx context.Context, userID, model string)
 	if slotted {
 		_, vault, _ = s.accountVault(ctx, userID, []string{slot.ID, slot.Manifest})
 	}
-	if _, ok := castcfg.InferenceFor(model); ok {
+	if inf, ok := castcfg.InferenceFor(model); ok {
+		if inf.Keyless && inf.Key == "ollama" {
+			if !modellist.OllamaConfigured() && s.modelUpstream() == "" {
+				return "", "", "Local Ollama is not configured. Ask the admin to set OLLAMA_BASE_URL."
+			}
+			return "", "", ""
+		}
 		envName, value, missing = castcfg.ProviderSecretFrom(model, vault)
 		if envName != "" || missing != "" {
 			return envName, value, missing
@@ -179,6 +190,9 @@ func (s *Server) agentsUsingSlot(ctx context.Context, userID string, slot keySlo
 }
 
 func missingKeyRest(model string) string {
+	if inf, ok := castcfg.InferenceFor(model); ok && inf.Keyless && inf.Key == "ollama" {
+		return "Local Ollama is not configured on this server yet. Set OLLAMA_BASE_URL to enable it."
+	}
 	name := "model"
 	if slot, ok := slotForModel(model); ok && slot.Title != "" {
 		name = slot.Title
@@ -187,6 +201,9 @@ func missingKeyRest(model string) string {
 }
 
 func missingModelKeyCopy(model string) string {
+	if inf, ok := castcfg.InferenceFor(model); ok && inf.Keyless && inf.Key == "ollama" {
+		return "Local Ollama is not configured. Set OLLAMA_BASE_URL on the server first."
+	}
 	return "Add a model key first. " + missingKeyRest(model)
 }
 

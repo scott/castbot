@@ -28,10 +28,10 @@ func modelProxyBaseURL() string {
 	return "http://" + addr + "/model/v1"
 }
 
-// applyModelProxy removes provider keys from the runtime environment and
-// points every proxied provider at the local forwarder. gate is a per-boot
-// placeholder, not a key, and it is not copied into a command. A keyless
-// provider is left alone.
+// applyModelProxy removes provider keys and base URLs from the runtime
+// environment and points every proxied provider (including keyless providers
+// with a base URL env, such as Ollama) at the local forwarder. gate is a
+// per-boot placeholder, not a key, and it is not copied into a command.
 func applyModelProxy(env []string, base, gate string) []string {
 	drop := map[string]bool{}
 	for _, p := range castcfg.ProxyProviders() {
@@ -210,7 +210,7 @@ func cleanModelPath(raw string) (string, bool) {
 	}
 	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
 	switch cleaned {
-	case "/v1/chat/completions", "/v1/messages", "/v1/models":
+	case "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/models":
 		return cleaned, true
 	}
 	if strings.HasPrefix(cleaned, "/v1/models/") {

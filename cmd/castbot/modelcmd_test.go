@@ -56,6 +56,47 @@ func TestWriteModelListUsesTheKey(t *testing.T) {
 	}
 }
 
+func TestWriteModelListOllamaKeyless(t *testing.T) {
+	t.Setenv("OLLAMA_BASE_URL", "")
+	cat := modellist.New()
+	var buf bytes.Buffer
+	if err := writeModelList(context.Background(), cat, "ollama", "", &buf); err == nil {
+		t.Fatal("expected error when OLLAMA_BASE_URL is unset")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected auth header", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"qwen3"},{"id":"llama3.1"},{"id":"bge-m3"}]}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("OLLAMA_BASE_URL", srv.URL)
+	buf.Reset()
+	if err := writeModelList(context.Background(), modellist.New(), "ollama", "", &buf); err != nil {
+		t.Fatalf("ollama list failed: %v", err)
+	}
+	want := "ollama/qwen3\tqwen3\nollama/llama3.1\tllama3.1\n"
+	if buf.String() != want {
+		t.Fatalf("ollama list = %q, want %q", buf.String(), want)
+	}
+
+	t.Setenv("OLLAMA_BASE_URL", srv.URL+"/v1")
+	buf.Reset()
+	if err := writeModelList(context.Background(), modellist.New(), "ollama", "", &buf); err != nil {
+		t.Fatalf("ollama list with /v1 failed: %v", err)
+	}
+	if buf.String() != want {
+		t.Fatalf("ollama /v1 list = %q, want %q", buf.String(), want)
+	}
+}
+
 func TestApplyProviderKeyIsScoped(t *testing.T) {
 	secretKey := bytes.Repeat([]byte{7}, 32)
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), store.Options{

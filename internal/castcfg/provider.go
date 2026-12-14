@@ -222,7 +222,7 @@ const ModelProxyValue = "1"
 // The host replaces it. It is not a provider key.
 const ModelPlaceholder = "castbot-proxy"
 
-// ProxyProvider is one keyed provider the host can call on the machine's behalf.
+// ProxyProvider is one provider the host can call on the machine's behalf.
 type ProxyProvider struct {
 	Key        string
 	EnvVar     string
@@ -231,14 +231,19 @@ type ProxyProvider struct {
 	ConfigKey  string
 	Impl       string
 	Prefixes   []string
+	Keyless    bool
 }
 
-// ProxyProviders returns keyed providers with a base URL. Keyless and reserved
-// rows are left out, so a local model is not redirected through the host.
+// ProxyProviders returns providers with a base URL that the host can proxy,
+// including keyed providers and keyless providers with a base URL env (such as
+// local Ollama). Reserved rows are left out.
 func ProxyProviders() []ProxyProvider {
 	var out []ProxyProvider
 	for _, p := range manifestProviders() {
-		if p.Impl == "reserved" || p.Keyless || p.Key == "" {
+		if p.Impl == "reserved" || p.Key == "" {
+			continue
+		}
+		if p.Keyless && strings.TrimSpace(p.BaseURLEnv) == "" {
 			continue
 		}
 		if strings.TrimSpace(p.EnvVar) == "" || strings.TrimSpace(p.BaseURL) == "" {
@@ -250,12 +255,13 @@ func ProxyProviders() []ProxyProvider {
 			BaseURLEnv: strings.TrimSpace(p.BaseURLEnv),
 			ConfigKey:  strings.TrimSpace(p.ConfigKey),
 			Impl:       p.Impl, Prefixes: append([]string(nil), p.Prefixes...),
+			Keyless: p.Keyless,
 		})
 	}
 	return out
 }
 
-// ProxyProviderFor returns the keyed provider for a manifest key.
+// ProxyProviderFor returns the proxied provider for a manifest key.
 func ProxyProviderFor(key string) (ProxyProvider, bool) {
 	key = strings.TrimSpace(key)
 	for _, p := range ProxyProviders() {
@@ -267,11 +273,12 @@ func ProxyProviderFor(key string) (ProxyProvider, bool) {
 }
 
 // APIModelID splits a saved model id into the provider key and the id that
-// provider expects. digitalocean/deepseek-3.2 becomes deepseek-3.2.
+// provider expects. digitalocean/deepseek-3.2 becomes deepseek-3.2 and
+// ollama/llama3.1 becomes llama3.1.
 func APIModelID(model string) (providerKey, apiModel string, ok bool) {
 	model = strings.TrimSpace(model)
 	inf, found := InferenceFor(model)
-	if !found || inf.Keyless {
+	if !found {
 		return "", "", false
 	}
 	p, found := ProxyProviderFor(inf.Key)

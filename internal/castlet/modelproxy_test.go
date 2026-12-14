@@ -177,6 +177,50 @@ func TestEgressModelStreamsAndDropsTheGuestToken(t *testing.T) {
 	}
 }
 
+func TestApplyModelProxyRewritesOllama(t *testing.T) {
+	base := "http://127.0.0.1:8090/model/v1"
+	gate := "per-boot-gate-token"
+	in := []string{
+		"PATH=/usr/bin",
+		"OLLAMA_BASE_URL=http://127.0.0.1:11434/v1",
+		"OLLAMA_API_KEY=old-key",
+	}
+	out := applyModelProxy(in, base, gate)
+	env := map[string]string{}
+	for _, item := range out {
+		k, v, ok := strings.Cut(item, "=")
+		if ok {
+			env[k] = v
+		}
+	}
+	if env["OLLAMA_BASE_URL"] != base {
+		t.Fatalf("OLLAMA_BASE_URL = %q, want %q", env["OLLAMA_BASE_URL"], base)
+	}
+	if env["OLLAMA_API_KEY"] != gate {
+		t.Fatalf("OLLAMA_API_KEY = %q, want %q", env["OLLAMA_API_KEY"], gate)
+	}
+	if env["PATH"] != "/usr/bin" {
+		t.Fatalf("PATH = %q", env["PATH"])
+	}
+
+	root := t.TempDir()
+	agent := filepath.Join(root, "agent")
+	if err := os.MkdirAll(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeModelConfig(agent, base); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".cast", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSection := "  ollama:\n    base_url: \"http://127.0.0.1:8090/model/v1\"\n"
+	if !strings.Contains(string(raw), wantSection) {
+		t.Fatalf("config missing ollama proxy section:\n%s", raw)
+	}
+}
+
 func quote(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 }

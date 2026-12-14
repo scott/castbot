@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
+	"github.com/scott/castbot/internal/castcfg"
+	"github.com/scott/castbot/internal/castcfg/modellist"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/store"
 )
@@ -23,6 +26,7 @@ type vaultView struct {
 
 	Summary vaultSummary
 	Keys    []vaultKey
+	Ollama  vaultOllama
 	Rows    []vaultRow
 	Empty   bool
 
@@ -48,6 +52,15 @@ type vaultKey struct {
 	Slot, Title, Letter, Label, When, Used, UsedLabel, Href string
 	Added, Idle                                             bool
 	Avatars                                                 []vaultAv
+}
+
+type vaultOllama struct {
+	Show      bool
+	Host      string
+	Status    string
+	Used      string
+	UsedLabel string
+	Avatars   []vaultAv
 }
 
 type vaultAv struct {
@@ -385,6 +398,7 @@ func (s *Server) listView(r *http.Request, user store.User, form vaultForm, high
 			})
 		}
 	}
+	v.Ollama = s.ollamaView(agents)
 	for _, sec := range rows {
 		if sec.Provider != "" {
 			continue
@@ -430,6 +444,69 @@ func (s *Server) listView(r *http.Request, user store.User, form vaultForm, high
 		}
 	}
 	return v, nil
+}
+
+func (s *Server) ollamaView(agents []store.Agent) vaultOllama {
+	if !modellist.OllamaConfigured() {
+		return vaultOllama{}
+	}
+	v := vaultOllama{
+		Show:   true,
+		Host:   safeOllamaHost(),
+		Status: "No key needed. Configured on server.",
+	}
+	cat := s.modelCatalog()
+	if cat.HasLive("ollama", "") {
+		list := cat.Snapshot("ollama", "")
+		if len(list.Models) == 0 {
+			v.Status = "No key needed. Connected, no chat models found."
+		} else {
+			limit := len(list.Models)
+			if limit > 3 {
+				limit = 3
+			}
+			labels := make([]string, 0, limit)
+			for i := 0; i < limit; i++ {
+				label := strings.TrimSpace(list.Models[i].Label)
+				if label == "" {
+					label = list.Models[i].ID
+				}
+				labels = append(labels, label)
+			}
+			if len(list.Models) <= 3 {
+				v.Status = fmt.Sprintf("No key needed. %s: %s.", countPhrase(len(list.Models), "model", "models"), strings.Join(labels, ", "))
+			} else {
+				v.Status = fmt.Sprintf("No key needed. %s (%s, +%d more).", countPhrase(len(list.Models), "model", "models"), strings.Join(labels, ", "), len(list.Models)-3)
+			}
+		}
+	}
+	var users []store.Agent
+	for _, agent := range agents {
+		if inf, ok := castcfg.InferenceFor(agent.Model); ok && inf.Key == "ollama" {
+			users = append(users, agent)
+		}
+	}
+	if len(users) > 0 {
+		names := make([]string, len(users))
+		for i := range users {
+			names[i] = users[i].Name
+		}
+		v.Used, v.UsedLabel = usedLabel(names)
+		v.Avatars = avatars(users, 3)
+	}
+	return v
+}
+
+func safeOllamaHost() string {
+	raw, ok := modellist.OllamaBaseURL()
+	if !ok {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Host
 }
 
 func grantNote(picks []vaultPick) string {

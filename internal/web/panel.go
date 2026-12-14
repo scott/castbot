@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
@@ -330,7 +331,13 @@ func (s *Server) modelLine(r *http.Request, userID, model string) (string, strin
 		return "No model saved", "Keys stay on your account."
 	}
 	sub := "Keys stay on your account."
-	if slot, ok := slotForModel(model); ok {
+	if inf, ok := castcfg.InferenceFor(model); ok && inf.Keyless && inf.Key == "ollama" {
+		if s.ollamaReady() {
+			sub = "Local Ollama (no key needed)"
+		} else {
+			sub = "Local Ollama is not configured on this server."
+		}
+	} else if slot, ok := slotForModel(model); ok {
 		label, value, shared := s.accountVault(r.Context(), userID, []string{slot.ID, slot.Manifest})
 		if value != "" && shared {
 			sub = "Account key, shared by this workspace."

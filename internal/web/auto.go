@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/scott/castbot/internal/castcfg"
+	"github.com/scott/castbot/internal/castcfg/modellist"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/risk"
 	"github.com/scott/castbot/internal/run"
@@ -143,7 +144,15 @@ func (s *Server) autoJudge(ctx context.Context, userID, agentID string) (risk.Ju
 	if !ok {
 		return nil, false
 	}
-	if up := s.modelUpstream(); up != "" {
+	if inf.Keyless && inf.Key == "ollama" {
+		if up := s.modelUpstream(); up != "" {
+			endpoint = up + "/chat/completions"
+		} else if base, has := modellist.OllamaBaseURL(); has {
+			endpoint = base + "/chat/completions"
+		} else {
+			return nil, false
+		}
+	} else if up := s.modelUpstream(); up != "" {
 		endpoint = up + "/chat/completions"
 	}
 	if value != "" && strings.Contains(endpoint, value) {

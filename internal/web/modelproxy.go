@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/scott/castbot/internal/castcfg"
+	"github.com/scott/castbot/internal/castcfg/modellist"
 )
 
 const modelBodyCap = 8 << 20
@@ -48,7 +49,7 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inf, found := castcfg.InferenceFor(agent.Model)
-	if !found || inf.Keyless {
+	if !found {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
@@ -57,13 +58,22 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
-	cleaned, ok := cleanProxyPath(r.PathValue("path"))
+	isOllama := inf.Keyless && inf.Key == "ollama"
+	if inf.Keyless && !isOllama {
+		writeText(w, http.StatusNotFound, "Not found\n")
+		return
+	}
+	cleaned, ok := cleanProxyPath(route.Key, r.PathValue("path"))
 	if !ok {
 		writeText(w, http.StatusBadRequest, "Request refused\n")
 		return
 	}
 	if !methodAllows(r.Method, route.Key, cleaned) {
 		writeText(w, http.StatusBadRequest, "Request refused\n")
+		return
+	}
+	if isOllama && s.modelUpstream() == "" && !modellist.OllamaConfigured() {
+		writeText(w, http.StatusServiceUnavailable, "Ollama is not configured\n")
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, modelBodyCap+1))
@@ -93,18 +103,37 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.finishModelCall(agent.ID)
-	_, value, missing := s.effectiveModelSecret(r.Context(), userID, agent.Model)
-	if missing != "" || value == "" {
-		writeText(w, http.StatusConflict, "No key for this model.\n")
-		return
-	}
-	base := strings.TrimRight(route.BaseURL, "/")
-	if up := s.modelUpstream(); up != "" {
-		base = up
-	}
-	if !upstreamOK(base) {
-		writeText(w, http.StatusBadGateway, "Model unavailable\n")
-		return
+	var value string
+	var base string
+	if isOllama {
+		if up := s.modelUpstream(); up != "" {
+			base = up
+		} else if configured, ok := modellist.OllamaBaseURL(); ok {
+			base = configured
+		}
+		if base == "" {
+			writeText(w, http.StatusServiceUnavailable, "Ollama is not configured\n")
+			return
+		}
+		if !ollamaUpstreamOK(base) {
+			writeText(w, http.StatusBadGateway, "Model unavailable\n")
+			return
+		}
+	} else {
+		var missing string
+		_, value, missing = s.effectiveModelSecret(r.Context(), userID, agent.Model)
+		if missing != "" || value == "" {
+			writeText(w, http.StatusConflict, "No key for this model.\n")
+			return
+		}
+		base = strings.TrimRight(route.BaseURL, "/")
+		if up := s.modelUpstream(); up != "" {
+			base = up
+		}
+		if !upstreamOK(base) {
+			writeText(w, http.StatusBadGateway, "Model unavailable\n")
+			return
+		}
 	}
 	target := base + cleaned
 	if r.Method == http.MethodGet && r.URL.RawQuery != "" && len(r.URL.RawQuery) <= 256 && !strings.ContainsAny(r.URL.RawQuery, "\r\n") {
@@ -131,7 +160,7 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		up.Header.Set("x-api-key", value)
 		up.Header.Set("anthropic-version", version)
 		copyHeader(up.Header, r.Header, "anthropic-beta", 200)
-	} else {
+	} else if !isOllama {
 		up.Header.Set("Authorization", "Bearer "+value)
 	}
 	res, err := modelHTTP.Do(up)
@@ -141,7 +170,7 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
-	if ct := res.Header.Get("Content-Type"); ct != "" && !strings.ContainsAny(ct, "\r\n") && !strings.Contains(ct, value) {
+	if ct := res.Header.Get("Content-Type"); ct != "" && !strings.ContainsAny(ct, "\r\n") && (value == "" || !strings.Contains(ct, value)) {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -204,7 +233,7 @@ func (s *Server) finishModelCall(id string) {
 
 func methodAllows(method, provider, cleaned string) bool {
 	switch cleaned {
-	case "/chat/completions":
+	case "/chat/completions", "/responses":
 		return method == http.MethodPost && provider != "anthropic-api"
 	case "/messages":
 		return method == http.MethodPost && provider == "anthropic-api"
@@ -217,15 +246,20 @@ func methodAllows(method, provider, cleaned string) bool {
 	return false
 }
 
-func cleanProxyPath(raw string) (string, bool) {
+func cleanProxyPath(provider, raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.Contains(raw, "..") || strings.ContainsAny(raw, "\\\x00\r\n") {
 		return "", false
 	}
 	cleaned := "/" + strings.Trim(raw, "/")
+	if provider != "" && strings.HasPrefix(cleaned, "/"+provider+"/") {
+		cleaned = strings.TrimPrefix(cleaned, "/"+provider)
+	}
 	switch cleaned {
 	case "/v1/chat/completions", "/chat/completions":
 		return "/chat/completions", true
+	case "/v1/responses", "/responses":
+		return "/responses", true
 	case "/v1/messages", "/messages":
 		return "/messages", true
 	case "/v1/models", "/models":
@@ -267,7 +301,7 @@ func rewriteModel(body []byte, apiModel string) []byte {
 
 func upstreamOK(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return false
 	}
 	if u.Scheme == "https" {
@@ -278,6 +312,24 @@ func upstreamOK(raw string) bool {
 	}
 	host := u.Hostname()
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// ollamaUpstreamOK validates the administrator-configured OLLAMA_BASE_URL.
+// Both http and https are allowed for local, Docker bridge, or LAN Ollama hosts,
+// while rejecting credentials in the URL, query parameters, fragments, or
+// traversal segments.
+func ollamaUpstreamOK(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n\\\x00") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return !strings.Contains(u.Path, "..")
 }
 
 func copyHeader(dst, src http.Header, name string, limit int) {

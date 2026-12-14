@@ -247,6 +247,12 @@ func (s *Server) refreshCard(ctx context.Context, userID string, card *setupStat
 // A non-empty server provider key still counts and is labeled serverKeyShort.
 // The value is not copied onto the agent. Launch resolves it the same way.
 func (s *Server) userModelKey(ctx context.Context, userID, model string) (string, bool) {
+	if inf, ok := castcfg.InferenceFor(model); ok && inf.Keyless && inf.Key == "ollama" {
+		if s.ollamaReady() {
+			return localOllamaShort, true
+		}
+		return "", false
+	}
 	slot, ok := slotForModel(model)
 	if !ok {
 		return "", false
@@ -331,8 +337,13 @@ func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
 		v.Block = "You already have an agent named " + card.Name + ". Try " + card.Alt + " or another name."
 	}
 	if !card.HasKey {
-		v.Why = "Add a model key to create."
-		v.Block = "Add a model key first."
+		if inf, ok := castcfg.InferenceFor(card.Model); ok && inf.Keyless && inf.Key == "ollama" {
+			v.Why = "Configure Local Ollama on the server to create."
+			v.Block = "Local Ollama is not configured."
+		} else {
+			v.Why = "Add a model key to create."
+			v.Block = "Add a model key first."
+		}
 	}
 	v.KeyFine = keyFine{Line: v.KeyLine, Label: v.KeyLabel, Server: v.ServerKey}
 	v.Models = modelChoices(card.Model)
@@ -372,13 +383,16 @@ func modelLabel(id string) string {
 
 func sharedKeyLabel(label string) bool {
 	label = strings.TrimSpace(label)
-	return label == serverKeyShort || label == accountKeyShort
+	return label == serverKeyShort || label == accountKeyShort || label == localOllamaShort
 }
 
 func modelKeyLine(label string) string {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		return ""
+	}
+	if label == localOllamaShort {
+		return "Local Ollama (no key needed)"
 	}
 	if sharedKeyLabel(label) {
 		return label
