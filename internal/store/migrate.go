@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 45
+const SchemaVersion = 46
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS threads (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('dm', 'group', 'routine', 'cli', 'agent_dm', 'agent_chat')),
+  kind TEXT NOT NULL CHECK (kind IN ('dm', 'group', 'routine', 'cli', 'agent_dm', 'agent_chat', 'external')),
   agent_id TEXT,
   title TEXT NOT NULL DEFAULT '',
   cast_session_id TEXT NOT NULL DEFAULT '',
@@ -587,6 +587,11 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 45 adds routine trigger kinds, webhook delivery metadata,
 	// and per-routine inbound webhook credentials.
 	if err := s.migrateV45(); err != nil {
+		return err
+	}
+	// Version 46 adds external chat threads, inbound chat routes,
+	// thread links, event deduplication, and inbound run delivery tracking.
+	if err := s.migrateV46(); err != nil {
 		return err
 	}
 	return nil

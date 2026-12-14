@@ -157,6 +157,7 @@ func (s *Server) notifyPermission(job run.Job, appr store.Approval) {
 	}
 	agentName := s.agentDisplayName(ctx, job.UserID, fresh.AgentID)
 	summary := approvalNotifySummary(fresh.Tool, fresh.Arguments)
+	deepLink := "/approvals/" + url.PathEscape(fresh.ID)
 	s.emitNotify(ctx, notify.Event{
 		UserID:    job.UserID,
 		Kind:      notify.KindApproval,
@@ -165,9 +166,10 @@ func (s *Server) notifyPermission(job run.Job, appr store.Approval) {
 		AgentName: agentName,
 		Title:     agentName + " needs approval",
 		Body:      summary,
-		DeepLink:  "/approvals/" + url.PathEscape(fresh.ID),
+		DeepLink:  deepLink,
 		CreatedAt: fresh.CreatedAt,
 	})
+	s.notifyInboundChatApprovalWait(ctx, job.UserID, job.RunID, summary, deepLink)
 }
 
 func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row store.ConnectApproval) {
@@ -191,6 +193,7 @@ func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row s
 			body = connLabel
 		}
 	}
+	deepLink := "/connect-approvals/" + url.PathEscape(row.ID)
 	s.emitNotify(ctx, notify.Event{
 		UserID:    userID,
 		Kind:      notify.KindConnectApproval,
@@ -199,9 +202,12 @@ func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row s
 		AgentName: agentName,
 		Title:     agentName + " needs connection approval",
 		Body:      body,
-		DeepLink:  "/connect-approvals/" + url.PathEscape(row.ID),
+		DeepLink:  deepLink,
 		CreatedAt: row.CreatedAt,
 	})
+	if row.RunID != "" {
+		s.notifyInboundChatApprovalWait(ctx, userID, row.RunID, body, deepLink)
+	}
 }
 
 func (s *Server) notifySecretRequest(ctx context.Context, userID string, row store.SecretRequest) {

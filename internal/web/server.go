@@ -169,6 +169,12 @@ type Server struct {
 	hookByIP   map[string][]time.Time
 	hookIPRate int
 	hookWG     sync.WaitGroup
+
+	chatMu      sync.RWMutex
+	chatSenders map[string]ChatReplySender
+	chatQMu     sync.Mutex
+	chatQueues  map[string]*chatDeliveryQueue
+	chatWG      sync.WaitGroup
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -190,13 +196,16 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	s.runs.SetAfterRun(func(job run.Job, status string) {
 		s.settleRoutine(job, status)
 		s.settleGreetRun(job, status)
-		s.promoteAgent(context.Background(), job.UserID, job.AgentID)
 	})
 	s.runs.SetAfterRun(func(job run.Job, _ string) {
 		s.afterSecretRun(job)
 	})
 	s.runs.SetAfterRun(func(job run.Job, status string) {
 		s.settleTalk(job, status)
+	})
+	// After settleTalk, so reply fences are stripped and delivery links appended before reading the reply.
+	s.runs.SetAfterRun(func(job run.Job, status string) {
+		s.settleInboundChat(job, status)
 	})
 	// After settleTalk, so a specialist run that just started is still open.
 	s.runs.SetAfterRun(func(job run.Job, status string) {
@@ -205,7 +214,13 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	s.runs.SetAfterRun(func(job run.Job, status string) {
 		s.settleGroupLook(job, status)
 	})
+	// After settleTalk and settleInboundChat, so queued runs see settled replies
+	// and enqueue outbound replies strictly after the finished run.
+	s.runs.SetAfterRun(func(job run.Job, _ string) {
+		s.promoteAgent(context.Background(), job.UserID, job.AgentID)
+	})
 	s.runs.SetOnPermission(s.denyRoutinePermission)
+	s.runs.SetOnPermission(s.denyInboundChatPermission)
 	s.runs.SetOnPermission(s.autoPermission)
 	s.runs.SetOnPermission(s.grantPermission)
 	s.runs.SetOnPermission(s.notifyPermission)
@@ -375,6 +390,7 @@ func (s *Server) Close() {
 		s.prov.Wait()
 		s.reloadWG.Wait()
 		s.hookWG.Wait()
+		s.chatWG.Wait()
 		close(done)
 	}()
 	select {

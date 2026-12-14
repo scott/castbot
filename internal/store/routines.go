@@ -932,7 +932,7 @@ func (s *Store) CreateOriginMessage(ctx context.Context, userID, threadID, autho
 		origin = "web"
 	}
 	maxLen := 8000
-	if origin == "webhook" {
+	if origin == "webhook" || origin == ChatProviderSlack || origin == ChatProviderTelegram {
 		maxLen = 32768
 	}
 	body = strings.TrimSpace(body)
