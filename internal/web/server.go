@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	csp = "default-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	csp = "default-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 
 	cookieSession = "castbot_session"
 	cookieCSRF    = "castbot_csrf"
@@ -161,6 +161,7 @@ type Server struct {
 	doMCP       *connect.Remote
 	models      *modellist.Catalog
 	notify      *notify.Dispatcher
+	webpush     *notify.WebPushSender
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -206,6 +207,10 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 		StillActionable: s.notificationActionable,
 		Logger:          s.logger(),
 	})
+	s.webpush = notify.NewWebPushSender(st, notify.WebPushOptions{
+		PublicURL: s.publicBase,
+	})
+	s.notify.RegisterSender(notify.ChannelWebPush, s.webpush)
 	s.notify.Start(ctx)
 	go s.expireLoop()
 	go s.schedulerLoop()
@@ -477,6 +482,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/secrets/item/{id}/commands", s.vaultCommands)
 	mux.HandleFunc("GET /settings/sessions", s.sessionsConfirm)
 	mux.HandleFunc("POST /settings/sessions", s.sessionsEnd)
+	mux.HandleFunc("GET /settings/notifications/vapid-key", s.vapidKey)
+	mux.HandleFunc("POST /settings/notifications/push/subscribe", s.pushSubscribe)
+	mux.HandleFunc("POST /settings/notifications/push/unsubscribe", s.pushUnsubscribe)
 
 	mux.HandleFunc("GET /models/{provider}", s.providerModels)
 	mux.HandleFunc("GET /model-picker", s.modelPicker)
@@ -603,6 +611,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /messages/{id}", s.updateMessage)
 	mux.HandleFunc("POST /messages/{id}/delete", s.deleteMessage)
 
+	mux.HandleFunc("GET /manifest.webmanifest", s.serveManifest)
+	mux.HandleFunc("GET /sw.js", s.serveServiceWorker)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})

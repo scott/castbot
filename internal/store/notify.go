@@ -644,6 +644,27 @@ func (s *Store) DeletePushSubscription(ctx context.Context, userID, id string) e
 	return nil
 }
 
+// DeletePushSubscriptionByEndpoint deletes one push subscription matching the
+// endpoint SHA-256 hash, strictly scoped by user_id.
+func (s *Store) DeletePushSubscriptionByEndpoint(ctx context.Context, userID, endpoint string) error {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return ErrInvalid
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint_hash = ?`, userID, hashEndpoint(endpoint))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // EnqueueNotificationDelivery inserts a pending delivery idempotently on
 // (user_id, event_kind, event_id, channel_ref). inserted is false when an
 // existing row already occupies that idempotency key.
