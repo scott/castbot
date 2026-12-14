@@ -16,9 +16,14 @@ import (
 )
 
 const (
-	defaultAddr = "127.0.0.1:8080"
-	defaultDB   = "data/castbot.db"
-	defaultFile = "castbot.env"
+	defaultAddr              = "127.0.0.1:8080"
+	defaultDB                = "data/castbot.db"
+	defaultFile              = "castbot.env"
+	defaultDockerSocket      = "/var/run/docker.sock"
+	defaultDockerNetwork     = "castbot-agents"
+	defaultDockerControlPort = 8443
+	defaultDockerPauseMode   = "stop"
+	defaultDockerHostAddr    = "host.docker.internal"
 )
 
 // Config is the process configuration. The session key is read only from the env file.
@@ -50,6 +55,15 @@ type Config struct {
 	SMTPPass string
 	SMTPFrom string
 	SMTPTLS  string
+
+	// Host backend settings.
+	HostBackend       string
+	DockerSocket      string
+	DockerNetwork     string
+	DockerControlAddr string
+	DockerControlPort int
+	DockerPauseMode   string
+	DockerHostAddr    string
 }
 
 // Load reads CASTBOT_ENV_FILE (or castbot.env). The file must be mode 0600.
@@ -219,6 +233,78 @@ func LoadFile(path string) (Config, error) {
 	} else if cfg.SMTPHost != "" {
 		cfg.SMTPTLS = "starttls"
 	}
+
+	hostBackend := strings.ToLower(strings.TrimSpace(vals["CASTBOT_HOST"]))
+	if v, ok := os.LookupEnv("CASTBOT_HOST"); ok && strings.TrimSpace(v) != "" {
+		hostBackend = strings.ToLower(strings.TrimSpace(v))
+	}
+	switch hostBackend {
+	case "", "digitalocean", "docker":
+		cfg.HostBackend = hostBackend
+	default:
+		return Config{}, errors.New("CASTBOT_HOST must be digitalocean or docker")
+	}
+
+	cfg.DockerSocket = strings.TrimSpace(vals["CASTBOT_DOCKER_SOCKET"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_DOCKER_SOCKET")); v != "" {
+		cfg.DockerSocket = v
+	}
+	if cfg.DockerSocket == "" {
+		if v := strings.TrimSpace(os.Getenv("DOCKER_HOST")); v != "" {
+			cfg.DockerSocket = v
+		} else {
+			cfg.DockerSocket = defaultDockerSocket
+		}
+	}
+
+	cfg.DockerNetwork = strings.TrimSpace(vals["CASTBOT_DOCKER_NETWORK"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_DOCKER_NETWORK")); v != "" {
+		cfg.DockerNetwork = v
+	}
+	if cfg.DockerNetwork == "" {
+		cfg.DockerNetwork = defaultDockerNetwork
+	}
+
+	cfg.DockerControlAddr = strings.TrimSpace(vals["CASTBOT_DOCKER_CONTROL_ADDR"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_DOCKER_CONTROL_ADDR")); v != "" {
+		cfg.DockerControlAddr = v
+	}
+
+	dockerPortRaw := strings.TrimSpace(vals["CASTBOT_DOCKER_CONTROL_PORT"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_DOCKER_CONTROL_PORT")); v != "" {
+		dockerPortRaw = v
+	}
+	if dockerPortRaw != "" {
+		port, perr := strconv.Atoi(dockerPortRaw)
+		if perr != nil || port < 1 || port > 65535 {
+			return Config{}, errors.New("CASTBOT_DOCKER_CONTROL_PORT must be a number between 1 and 65535")
+		}
+		cfg.DockerControlPort = port
+	} else {
+		cfg.DockerControlPort = defaultDockerControlPort
+	}
+
+	dockerPause := strings.ToLower(strings.TrimSpace(vals["CASTBOT_DOCKER_PAUSE_MODE"]))
+	if v, ok := os.LookupEnv("CASTBOT_DOCKER_PAUSE_MODE"); ok && strings.TrimSpace(v) != "" {
+		dockerPause = strings.ToLower(strings.TrimSpace(v))
+	}
+	switch dockerPause {
+	case "", "stop":
+		cfg.DockerPauseMode = defaultDockerPauseMode
+	case "pause":
+		cfg.DockerPauseMode = "pause"
+	default:
+		return Config{}, errors.New("CASTBOT_DOCKER_PAUSE_MODE must be stop or pause")
+	}
+
+	cfg.DockerHostAddr = strings.TrimSpace(vals["CASTBOT_DOCKER_HOST_ADDR"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_DOCKER_HOST_ADDR")); v != "" {
+		cfg.DockerHostAddr = v
+	}
+	if cfg.DockerHostAddr == "" {
+		cfg.DockerHostAddr = defaultDockerHostAddr
+	}
+
 	// Propagate documented env-file keys that downstream packages read via
 	// os.Getenv (such as CASTBOT_OAUTH_* and CASTBOT_PROVIDER_KEY_*), keeping
 	// any explicitly set process environment value as higher priority.
@@ -258,6 +344,35 @@ func (c Config) RejectDevEcho() error {
 	default:
 		return errors.New("CASTBOT_DEV_ECHO is refused when CASTBOT_PUBLIC_URL is a public https URL")
 	}
+}
+
+// EffectiveHostBackend returns the active host backend name ("digitalocean" or "docker").
+// An empty HostBackend defaults to "digitalocean" for backwards compatibility.
+func (c Config) EffectiveHostBackend() string {
+	if strings.EqualFold(strings.TrimSpace(c.HostBackend), "docker") {
+		return "docker"
+	}
+	return "digitalocean"
+}
+
+// EffectiveDockerControlAddr returns the bind address for the internal castlet TLS listener.
+func (c Config) EffectiveDockerControlAddr() string {
+	if addr := strings.TrimSpace(c.DockerControlAddr); addr != "" {
+		return addr
+	}
+	port := c.DockerControlPort
+	if port <= 0 {
+		port = defaultDockerControlPort
+	}
+	return fmt.Sprintf(":%d", port)
+}
+
+// EffectiveDockerHostAddr returns the hostname or IP guests use to reach the control plane.
+func (c Config) EffectiveDockerHostAddr() string {
+	if h := strings.TrimSpace(c.DockerHostAddr); h != "" {
+		return h
+	}
+	return defaultDockerHostAddr
 }
 
 func allZero(b []byte) bool {

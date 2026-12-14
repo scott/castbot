@@ -266,10 +266,11 @@ func (s *Server) refreshForTool(ctx context.Context, user store.User, agent stor
 		return "The machine could not be checked. It was not woken.", true
 	}
 	lead := s.machineSentence(ctx, user, agent)
+	checked := s.refreshCopy()
 	if lead == "" {
-		return refreshChecked, false
+		return checked, false
 	}
-	return lead + "\n" + refreshChecked, false
+	return lead + "\n" + checked, false
 }
 
 func startErr(err error) string {

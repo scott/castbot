@@ -331,3 +331,128 @@ func TestLoadSMTPConfig(t *testing.T) {
 		t.Fatal("expected invalid smtp tls error")
 	}
 }
+
+func TestLoadHostBackendAndDockerConfig(t *testing.T) {
+	for _, k := range []string{
+		"CASTBOT_HOST",
+		"CASTBOT_DOCKER_SOCKET",
+		"CASTBOT_DOCKER_NETWORK",
+		"CASTBOT_DOCKER_CONTROL_ADDR",
+		"CASTBOT_DOCKER_CONTROL_PORT",
+		"CASTBOT_DOCKER_PAUSE_MODE",
+		"CASTBOT_DOCKER_HOST_ADDR",
+		"DOCKER_HOST",
+	} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "castbot.env")
+	base := "CASTBOT_SESSION_KEY=" + fakeSessionKey() + "\nCASTBOT_SECRETS_KEY=" + fakeSecretsKey() + "\n"
+
+	// Backwards compatible defaults when CASTBOT_HOST is unset.
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile defaults: %v", err)
+	}
+	if cfg.HostBackend != "" || cfg.EffectiveHostBackend() != "digitalocean" {
+		t.Fatalf("HostBackend=%q effective=%q", cfg.HostBackend, cfg.EffectiveHostBackend())
+	}
+	if cfg.DockerSocket != "/var/run/docker.sock" ||
+		cfg.DockerNetwork != "castbot-agents" ||
+		cfg.DockerControlAddr != "" ||
+		cfg.DockerControlPort != 8443 ||
+		cfg.EffectiveDockerControlAddr() != ":8443" ||
+		cfg.DockerPauseMode != "stop" ||
+		cfg.DockerHostAddr != "host.docker.internal" {
+		t.Fatalf("unexpected docker defaults: %+v", cfg)
+	}
+
+	// DOCKER_HOST fallback when CASTBOT_DOCKER_SOCKET is unset.
+	t.Setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile DOCKER_HOST fallback: %v", err)
+	}
+	if cfg.DockerSocket != "unix:///run/user/1000/docker.sock" {
+		t.Fatalf("DockerSocket = %q, want DOCKER_HOST fallback", cfg.DockerSocket)
+	}
+
+	// File settings for Docker backend and overrides.
+	body := base +
+		"CASTBOT_HOST=DOCKER\n" +
+		"CASTBOT_IMAGE=castbot-runtime:local\n" +
+		"CASTBOT_DOCKER_SOCKET=/tmp/custom-docker.sock\n" +
+		"CASTBOT_DOCKER_NETWORK=castbot-custom\n" +
+		"CASTBOT_DOCKER_CONTROL_ADDR=127.0.0.1:9443\n" +
+		"CASTBOT_DOCKER_CONTROL_PORT=9444\n" +
+		"CASTBOT_DOCKER_PAUSE_MODE=PAUSE\n" +
+		"CASTBOT_DOCKER_HOST_ADDR=172.17.0.1\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile docker config: %v", err)
+	}
+	if cfg.HostBackend != "docker" || cfg.EffectiveHostBackend() != "docker" {
+		t.Fatalf("HostBackend=%q effective=%q", cfg.HostBackend, cfg.EffectiveHostBackend())
+	}
+	if cfg.MachineToken != "" || cfg.PublicURL != "" {
+		t.Fatalf("docker mode should not require DO token or public URL")
+	}
+	if cfg.DockerSocket != "/tmp/custom-docker.sock" ||
+		cfg.DockerNetwork != "castbot-custom" ||
+		cfg.DockerControlAddr != "127.0.0.1:9443" ||
+		cfg.EffectiveDockerControlAddr() != "127.0.0.1:9443" ||
+		cfg.DockerControlPort != 9444 ||
+		cfg.DockerPauseMode != "pause" ||
+		cfg.DockerHostAddr != "172.17.0.1" {
+		t.Fatalf("unexpected docker file overrides: %+v", cfg)
+	}
+
+	// Process env overrides file values.
+	t.Setenv("CASTBOT_HOST", "digitalocean")
+	t.Setenv("CASTBOT_DOCKER_NETWORK", "env-net")
+	t.Setenv("CASTBOT_DOCKER_CONTROL_PORT", "8445")
+	t.Setenv("CASTBOT_DOCKER_PAUSE_MODE", "stop")
+	t.Setenv("CASTBOT_DOCKER_HOST_ADDR", "host.local.test")
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile env overrides: %v", err)
+	}
+	if cfg.HostBackend != "digitalocean" || cfg.EffectiveHostBackend() != "digitalocean" {
+		t.Fatalf("env CASTBOT_HOST override failed: %q", cfg.HostBackend)
+	}
+	if cfg.DockerNetwork != "env-net" || cfg.DockerControlPort != 8445 || cfg.DockerPauseMode != "stop" || cfg.DockerHostAddr != "host.local.test" {
+		t.Fatalf("env docker overrides failed: %+v", cfg)
+	}
+
+	// Invalid CASTBOT_HOST rejected.
+	t.Setenv("CASTBOT_HOST", "kubernetes")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected invalid CASTBOT_HOST error")
+	}
+	t.Setenv("CASTBOT_HOST", "docker")
+
+	// Invalid CASTBOT_DOCKER_PAUSE_MODE rejected.
+	t.Setenv("CASTBOT_DOCKER_PAUSE_MODE", "hibernate")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected invalid CASTBOT_DOCKER_PAUSE_MODE error")
+	}
+	t.Setenv("CASTBOT_DOCKER_PAUSE_MODE", "stop")
+
+	// Invalid CASTBOT_DOCKER_CONTROL_PORT rejected.
+	t.Setenv("CASTBOT_DOCKER_CONTROL_PORT", "70000")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected invalid CASTBOT_DOCKER_CONTROL_PORT error")
+	}
+	t.Setenv("CASTBOT_DOCKER_CONTROL_PORT", "0")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected zero CASTBOT_DOCKER_CONTROL_PORT error")
+	}
+}

@@ -114,9 +114,7 @@ func serve(args []string) {
 	}
 	app.RunReconciler(ctx, time.Minute)
 	app.RunStatusRefresh(ctx, 2*time.Second)
-	if cfg.PublicURL != "" {
-		app.SetPublicURL(cfg.PublicURL)
-	}
+	app.SetPublicURL(cfg.PublicURL)
 	if cfg.SMTPHost != "" {
 		app.SetSMTP(notify.SMTPConfig{
 			Host:    cfg.SMTPHost,
@@ -127,7 +125,7 @@ func serve(args []string) {
 			TLSMode: cfg.SMTPTLS,
 		})
 	}
-	attachMachine(app, cfg)
+	stopHost := attachMachine(app, cfg)
 	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	app.RecoverReplacements(recoverCtx)
 	recoverCancel()
@@ -166,6 +164,9 @@ func serve(args []string) {
 	log.Printf("castbot listening on %s", cfg.Addr)
 	select {
 	case err := <-errCh:
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		stopHost(shut)
+		cancel()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Print(err)
 			os.Exit(1)
@@ -177,10 +178,20 @@ func serve(args []string) {
 		if err := srv.Shutdown(shut); err != nil {
 			log.Print(err)
 		}
+		stopHost(shut)
 	}
 }
 
-func attachMachine(app *web.Server, cfg config.Config) {
+func attachMachine(app *web.Server, cfg config.Config) func(context.Context) {
+	stop, err := attachHost(app, cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return stop
+}
+
+func attachHost(app *web.Server, cfg config.Config) (func(context.Context), error) {
+	noop := func(context.Context) {}
 	if cfg.Trusted != "" {
 		var nets []*net.IPNet
 		var err error
@@ -190,29 +201,72 @@ func attachMachine(app *web.Server, cfg config.Config) {
 			nets, err = web.ParseTrustedProxies(cfg.Trusted)
 		}
 		if err != nil {
-			log.Fatal("trusted proxies")
+			return noop, errors.New("trusted proxies")
 		}
 		app.SetTrustedProxies(nets)
 		log.Printf("trusted proxies: %d", len(nets))
 	}
-	// The host stays off until a token, an image, and an https public URL
-	// are all set. A partial set must not exit: the UI still has to serve.
+
+	if cfg.EffectiveHostBackend() == "docker" {
+		if strings.TrimSpace(cfg.Image) == "" {
+			log.Print("machine host stays off")
+			return noop, nil
+		}
+		// Keep browser-facing PublicURL decoupled from the internal container control URL.
+		app.SetPublicURL(cfg.PublicURL)
+		caDir := filepath.Join(filepath.Dir(cfg.DBPath), "docker-ca")
+		hostAddr := cfg.EffectiveDockerHostAddr()
+		bundle, err := ensureDockerTLS(caDir, hostAddr, time.Now)
+		if err != nil {
+			return noop, fmt.Errorf("docker tls setup failed: %w", err)
+		}
+		boundPort, stopTLS, err := startCastletTLS(cfg.EffectiveDockerControlAddr(), bundle.ServerCert, app.CastletHandler())
+		if err != nil {
+			return noop, fmt.Errorf("castlet tls listener failed: %w", err)
+		}
+		dh, err := host.NewDocker(host.DockerOptions{
+			Host:      cfg.DockerSocket,
+			Network:   cfg.DockerNetwork,
+			CAFile:    bundle.CACertPath,
+			HostAddr:  dockerExtraHost(hostAddr),
+			PauseMode: cfg.DockerPauseMode,
+		})
+		if err != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = stopTLS(shutCtx)
+			cancel()
+			return noop, fmt.Errorf("docker host did not start: %w", err)
+		}
+		controlURL := dockerControlURL(hostAddr, boundPort)
+		app.SetHost(dh, cfg.Image, controlURL)
+		log.Printf("machine host enabled (docker, control plane %s)", controlURL)
+		return func(ctx context.Context) {
+			if err := stopTLS(ctx); err != nil {
+				log.Print(err)
+			}
+			_ = dh.Close()
+		}, nil
+	}
+
+	// DigitalOcean MicroVM mode: the host stays off until a token, an image,
+	// and an https public URL are all set. A partial set must not exit: the UI still has to serve.
 	if cfg.MachineToken == "" || cfg.Image == "" || cfg.PublicURL == "" {
 		if cfg.MachineToken != "" || cfg.Image != "" || cfg.PublicURL != "" {
 			log.Print("machine host stays off")
 		}
-		return
+		return noop, nil
 	}
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil || u.Host == "" || u.Scheme != "https" {
-		log.Fatal("machine host needs an https control plane URL")
+		return noop, errors.New("machine host needs an https control plane URL")
 	}
 	m, err := host.New(host.Options{Token: cfg.MachineToken})
 	if err != nil {
-		log.Fatal("machine host did not start")
+		return noop, errors.New("machine host did not start")
 	}
 	app.SetHost(m, cfg.Image, cfg.PublicURL)
 	log.Printf("machine host enabled")
+	return noop, nil
 }
 
 func openRuntime(cfg config.Config) (runtime.Client, func()) {

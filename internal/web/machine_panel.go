@@ -84,6 +84,14 @@ func (s *Server) monthEstimate(ctx context.Context, user store.User, agentID str
 }
 
 func (s *Server) fillAccountUsage(ctx context.Context, user store.User, p *page) {
+	meta := s.hostMeta()
+	p.ShowPricing = meta.ShowPricing
+	p.HostKind = meta.Kind
+	if !meta.ShowPricing {
+		p.Usage = ""
+		p.UsageLines = nil
+		return
+	}
 	p.Usage = formatUSD(0)
 	spans, err := s.store.UsageIn(ctx, user.ID, "", monthStart(s.store.Now(), userLocation(user.Timezone)), s.store.Now())
 	if err != nil {
@@ -123,7 +131,17 @@ func machinePanelShown(r *http.Request, p page) bool {
 }
 
 func (s *Server) fillMachineExtras(r *http.Request, user store.User, agent store.Agent, view *machineView) {
-	view.Estimate = s.monthEstimate(r.Context(), user, agent.ID)
+	meta := s.hostMeta()
+	view.ShowPricing = meta.ShowPricing
+	view.RegionLabel = meta.RegionLabel
+	view.HostKind = meta.Kind
+	view.RefreshNote = s.refreshCopy()
+	view.StateNote = s.machineStateCopy()
+	if meta.ShowPricing {
+		view.Estimate = s.monthEstimate(r.Context(), user, agent.ID)
+	} else {
+		view.Estimate = ""
+	}
 }
 
 func (s *Server) machineHistory(w http.ResponseWriter, r *http.Request) {

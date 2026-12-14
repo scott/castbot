@@ -70,7 +70,7 @@ func (s *Server) exportCLI(w http.ResponseWriter, r *http.Request) {
 			return
 		} else {
 			raw, err := json.MarshalIndent(importBlob{
-				Name: slug, DisplayName: agent.Name, AgentID: agent.ID, URL: endpoint, Provider: "microvm", Token: plain,
+				Name: slug, DisplayName: agent.Name, AgentID: agent.ID, URL: endpoint, Provider: s.hostMeta().Kind, Token: plain,
 			}, "", "  ")
 			if err != nil {
 				_ = s.store.RevokeCLIToken(r.Context(), user.ID, agent.ID, id)

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -346,6 +347,41 @@ func (s *Server) hostConfig() (host.AgentHost, string, string) {
 	return s.machine, s.image, s.controlURL
 }
 
+func (s *Server) hostMeta() host.HostInfo {
+	s.mu.Lock()
+	h := s.machine
+	s.mu.Unlock()
+	if mp, ok := h.(host.MetaProvider); ok {
+		meta := mp.HostMeta()
+		if meta.Kind == "" {
+			meta.Kind = "microvm"
+		}
+		if meta.RegionLabel == "" {
+			meta.RegionLabel = host.DefaultRegion
+		}
+		return meta
+	}
+	return host.HostInfo{
+		Kind:        "microvm",
+		RegionLabel: host.DefaultRegion,
+		ShowPricing: true,
+	}
+}
+
+func (s *Server) refreshCopy() string {
+	if s.hostMeta().Kind == "docker" {
+		return "Checks the machine with the machine host. This does not wake it."
+	}
+	return refreshChecked
+}
+
+func (s *Server) machineStateCopy() string {
+	if s.hostMeta().Kind == "docker" {
+		return "State from the machine host. Checking it does not wake the machine."
+	}
+	return "State from the cloud API. Checking it does not wake the machine."
+}
+
 func (s *Server) publicBase() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -645,6 +681,31 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))
 	return s.logRequests(s.wrap(mux))
+}
+
+// CastletHandler serves only /api/castlet/* routes for the internal container
+// TLS listener. Every other path, including path-traversal attempts, returns 404.
+func (s *Server) CastletHandler() http.Handler {
+	base := s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if !strings.HasPrefix(p, "/api/castlet/") || p != path.Clean(p) {
+			http.NotFound(w, r)
+			return
+		}
+		if raw := r.URL.RawPath; raw != "" {
+			lower := strings.ToLower(raw)
+			if !strings.HasPrefix(raw, "/api/castlet/") ||
+				strings.Contains(lower, "..") ||
+				strings.Contains(lower, "%2e") ||
+				strings.Contains(lower, "%2f") ||
+				strings.Contains(raw, "//") {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		base.ServeHTTP(w, r)
+	})
 }
 
 func postLimit(path string) int64 {
