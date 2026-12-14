@@ -3,13 +3,26 @@ package web
 import (
 	"context"
 	"strings"
+
+	"github.com/scott/castbot/internal/store"
 )
+
+// isUntrustedOrigin reports whether a message origin comes from an external
+// untrusted ingress source that must never invoke owner-scoped control-plane tools.
+func isUntrustedOrigin(origin string) bool {
+	switch strings.ToLower(strings.TrimSpace(origin)) {
+	case "webhook", "slack", "telegram":
+		return true
+	default:
+		return false
+	}
+}
 
 // runAllowsOwnerTools reports whether a run may invoke owner-scoped account
 // tools, post-run tool fences, secret request cards, or agent handoff.
-// Shared-bot grantee turns and multi-human group turns are rejected so a
-// workspace member chatting with a shared agent cannot exercise owner
-// privileges.
+// Shared-bot grantee turns, multi-human group turns, and runs triggered by
+// external untrusted sources (webhook, slack, telegram) are rejected so
+// untrusted input cannot exercise owner privileges.
 func (s *Server) runAllowsOwnerTools(ctx context.Context, userID, runID, messageID string) bool {
 	if userID == "" || runID == "" {
 		return false
@@ -18,21 +31,28 @@ func (s *Server) runAllowsOwnerTools(ctx context.Context, userID, runID, message
 	if err != nil {
 		return false
 	}
+	if runRow.RoutineRunID != "" {
+		if rr, err := s.store.GetRoutineRun(ctx, userID, runRow.RoutineRunID); err == nil {
+			if rr.Source == store.RoutineSourceWebhook {
+				return false
+			}
+		}
+	}
 	if messageID != "" {
 		if msg, err := s.store.GetMessage(ctx, userID, messageID); err == nil {
-			if msg.AuthorKind == "user" && msg.AuthorID != userID {
+			if (msg.AuthorKind == "user" && msg.AuthorID != userID) || isUntrustedOrigin(msg.Origin) {
 				return false
 			}
 		}
 	}
 	if msg, err := s.store.UserMessageForRun(ctx, userID, runID); err == nil {
-		if msg.AuthorID != userID {
+		if msg.AuthorID != userID || isUntrustedOrigin(msg.Origin) {
 			return false
 		}
 	}
 	if pid, err := s.store.PromptMessageID(ctx, userID, runID); err == nil && pid != "" {
 		if pmsg, err := s.store.GetMessage(ctx, userID, pid); err == nil {
-			if pmsg.AuthorKind == "user" && pmsg.AuthorID != userID {
+			if (pmsg.AuthorKind == "user" && pmsg.AuthorID != userID) || isUntrustedOrigin(pmsg.Origin) {
 				return false
 			}
 		}
@@ -56,6 +76,7 @@ func (s *Server) runAllowsOwnerTools(ctx context.Context, userID, runID, message
 // When an agent is shared with another workspace member, calls are accepted
 // only while an active owner-authored run is in progress, blocking both
 // grantee turns and background processes spawned by grantees after a turn ends.
+// Active runs triggered by external untrusted origins are always denied.
 func (s *Server) agentAllowsOwnerTools(ctx context.Context, userID, agentID string) bool {
 	userID = strings.TrimSpace(userID)
 	agentID = strings.TrimSpace(agentID)
@@ -87,7 +108,7 @@ func (s *Server) agentAllowsOwnerTools(ctx context.Context, userID, agentID stri
 			return false
 		}
 		msg, err := s.store.UserMessageForRun(ctx, userID, activeRunID)
-		if err != nil || msg.AuthorID != userID {
+		if err != nil || msg.AuthorID != userID || isUntrustedOrigin(msg.Origin) {
 			return false
 		}
 	}

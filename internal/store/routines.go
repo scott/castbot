@@ -28,6 +28,16 @@ const (
 
 	RoutineSourceSchedule = "schedule"
 	RoutineSourceManual   = "manual"
+	RoutineSourceWebhook  = "webhook"
+
+	TriggerSchedule = "schedule"
+	TriggerWebhook  = "webhook"
+	TriggerBoth     = "both"
+
+	WebhookSigNone        = "none"
+	WebhookSigHMACSHA256  = "hmac-sha256"
+	WebhookSigSHA256Pref  = "sha256-prefix"
+	WebhookSigTimestampV1 = "timestamp-v1"
 
 	// OnTimeWindow is how long after the scheduled minute a start still counts as on time.
 	OnTimeWindow = time.Hour
@@ -47,7 +57,7 @@ type errAgentBusy struct{}
 
 func (errAgentBusy) Error() string { return "agent busy" }
 
-// Routine is one cron prompt for one agent.
+// Routine is one cron or webhook prompt for one agent.
 type Routine struct {
 	ID             string
 	WorkspaceID    string
@@ -60,35 +70,38 @@ type Routine struct {
 	Enabled        bool
 	ApprovalPolicy string
 	MissedPolicy   string
+	TriggerKind    string
 	NextRunAt      string
 	LastRunAt      string
 	CreatedAt      string
 	DeletedAt      string
 }
 
-// RoutineRun is one scheduled time for a routine.
+// RoutineRun is one scheduled, manual, or webhook time for a routine.
 // RunID and ThreadID stay empty until a run actually starts.
 type RoutineRun struct {
-	ID           string
-	WorkspaceID  string
-	UserID       string
-	RoutineID    string
-	AgentID      string
-	RunID        string
-	ThreadID     string
-	ScheduledFor string
-	StartedAt    string
-	FinishedAt   string
-	Status       string
-	Detail       string
-	Source       string
-	Catchup      bool
-	PausedMS     int
-	WakeMS       int
-	OutageFrom   string
-	OutageTo     string
-	CreatedAt    string
-	Launch       bool
+	ID              string
+	WorkspaceID     string
+	UserID          string
+	RoutineID       string
+	AgentID         string
+	RunID           string
+	ThreadID        string
+	ScheduledFor    string
+	StartedAt       string
+	FinishedAt      string
+	Status          string
+	Detail          string
+	Source          string
+	Catchup         bool
+	PausedMS        int
+	WakeMS          int
+	OutageFrom      string
+	OutageTo        string
+	TriggerMetaJSON string
+	DeliveryKey     string
+	CreatedAt       string
+	Launch          bool
 }
 
 // RoutineInput is a create or update.
@@ -99,6 +112,7 @@ type RoutineInput struct {
 	Prompt         string
 	ApprovalPolicy string
 	MissedPolicy   string
+	TriggerKind    string
 	Enabled        bool
 }
 
@@ -193,15 +207,21 @@ func (s *Store) noteReplaceDone(userID, agentID string) {
 	}
 }
 
-// CreateRoutine stores a schedule. next_run_at is the first fire after now.
+// CreateRoutine stores a routine. next_run_at is the first fire after now for scheduled routines.
 func (s *Store) CreateRoutine(ctx context.Context, userID, agentID string, in RoutineInput) (Routine, error) {
-	agent, sched, loc, err := s.prepRoutine(ctx, userID, agentID, in)
+	agent, sched, loc, triggerKind, err := s.prepRoutine(ctx, userID, agentID, in)
 	if err != nil {
 		return Routine{}, err
 	}
-	next, ok := sched.Next(s.Now(), loc)
-	if !ok {
-		return Routine{}, ErrInvalid
+	var nextAny any
+	cronRaw := ""
+	if triggerKind != TriggerWebhook {
+		next, ok := sched.Next(s.Now(), loc)
+		if !ok {
+			return Routine{}, ErrInvalid
+		}
+		nextAny = s.stamp(next)
+		cronRaw = sched.Raw
 	}
 	id, err := newID()
 	if err != nil {
@@ -211,9 +231,9 @@ func (s *Store) CreateRoutine(ctx context.Context, userID, agentID string, in Ro
 	if in.Enabled {
 		enabled = 1
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO routines(id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enabled, approval_policy, missed_policy, next_run_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, agent.WorkspaceID, userID, agentID, strings.TrimSpace(in.Name), sched.Raw, loc.String(), strings.TrimSpace(in.Prompt), enabled, policyOr(in.ApprovalPolicy, ApprovalWait), policyMissed(in.MissedPolicy), s.stamp(next), s.stamp(s.Now()))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO routines(id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enabled, approval_policy, missed_policy, trigger_kind, next_run_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, agent.WorkspaceID, userID, agentID, strings.TrimSpace(in.Name), cronRaw, loc.String(), strings.TrimSpace(in.Prompt), enabled, policyOr(in.ApprovalPolicy, ApprovalWait), policyMissed(in.MissedPolicy), triggerKind, nextAny, s.stamp(s.Now()))
 	if err != nil {
 		return Routine{}, err
 	}
@@ -227,23 +247,29 @@ func (s *Store) UpdateRoutine(ctx context.Context, userID, id string, in Routine
 	if err != nil {
 		return Routine{}, err
 	}
-	_, sched, loc, err := s.prepRoutine(ctx, userID, cur.AgentID, in)
+	_, sched, loc, triggerKind, err := s.prepRoutine(ctx, userID, cur.AgentID, in)
 	if err != nil {
 		return Routine{}, err
 	}
-	next, ok := sched.Next(s.Now(), loc)
-	if !ok {
-		return Routine{}, ErrInvalid
-	}
 	enabled := 0
 	var nextAny any
+	cronRaw := ""
 	if in.Enabled {
 		enabled = 1
-		nextAny = s.stamp(next)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE routines SET name = ?, cron = ?, timezone = ?, prompt = ?, enabled = ?, approval_policy = ?, missed_policy = ?, next_run_at = ?
+	if triggerKind != TriggerWebhook {
+		next, ok := sched.Next(s.Now(), loc)
+		if !ok {
+			return Routine{}, ErrInvalid
+		}
+		cronRaw = sched.Raw
+		if in.Enabled {
+			nextAny = s.stamp(next)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE routines SET name = ?, cron = ?, timezone = ?, prompt = ?, enabled = ?, approval_policy = ?, missed_policy = ?, trigger_kind = ?, next_run_at = ?
 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-		strings.TrimSpace(in.Name), sched.Raw, loc.String(), strings.TrimSpace(in.Prompt), enabled, policyOr(in.ApprovalPolicy, ApprovalWait), policyMissed(in.MissedPolicy), nextAny, id, userID)
+		strings.TrimSpace(in.Name), cronRaw, loc.String(), strings.TrimSpace(in.Prompt), enabled, policyOr(in.ApprovalPolicy, ApprovalWait), policyMissed(in.MissedPolicy), triggerKind, nextAny, id, userID)
 	if err != nil {
 		return Routine{}, err
 	}
@@ -262,6 +288,16 @@ func (s *Store) SetRoutineEnabled(ctx context.Context, userID, id string, on boo
 	}
 	if !on {
 		res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 0 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID)
+		if err != nil {
+			return Routine{}, err
+		}
+		if err := rowsAffected(res); err != nil {
+			return Routine{}, err
+		}
+		return s.GetRoutine(ctx, userID, id)
+	}
+	if cur.TriggerKind == TriggerWebhook {
+		res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 1, next_run_at = NULL WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID)
 		if err != nil {
 			return Routine{}, err
 		}
@@ -297,11 +333,15 @@ func (s *Store) DeleteRoutine(ctx context.Context, userID, id string) error {
 	if _, err := s.GetRoutine(ctx, userID, id); err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 0, deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, s.stamp(s.Now()), id, userID)
+	now := s.stamp(s.Now())
+	res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 0, deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, now, id, userID)
 	if err != nil {
 		return err
 	}
 	if err := rowsAffected(res); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE routine_webhooks SET revoked_at = ? WHERE user_id = ? AND routine_id = ? AND revoked_at = ''`, now, userID, id); err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE threads SET title = 'deleted routine' WHERE user_id = ? AND id IN (SELECT thread_id FROM routine_runs WHERE user_id = ? AND routine_id = ? AND thread_id IS NOT NULL AND thread_id != '')`, userID, userID, id)
@@ -457,7 +497,7 @@ func (s *Store) ClaimDue(ctx context.Context) ([]RoutineRun, error) {
 	if err := conn.QueryRowContext(ctx, `SELECT last_tick_at FROM scheduler_meta WHERE id = 1`).Scan(&last); err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, routineSelect+` WHERE enabled = 1 AND deleted_at IS NULL AND next_run_at IS NOT NULL AND next_run_at != '' AND next_run_at <= ? ORDER BY next_run_at, id`, s.stamp(now))
+	rows, err := conn.QueryContext(ctx, routineSelect+` WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both') AND next_run_at IS NOT NULL AND next_run_at != '' AND next_run_at <= ? ORDER BY next_run_at, id`, s.stamp(now))
 	if err != nil {
 		return nil, err
 	}
@@ -484,6 +524,9 @@ ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at`, s.stamp(now
 }
 
 func (s *Store) claimOne(ctx context.Context, conn *sql.Conn, routine Routine, now time.Time, lastTick string, busy map[string]bool) ([]RoutineRun, error) {
+	if routine.TriggerKind == TriggerWebhook || strings.TrimSpace(routine.Cron) == "" {
+		return nil, nil
+	}
 	sched, err := cron.Parse(routine.Cron)
 	if err != nil {
 		return nil, nil
@@ -881,20 +924,38 @@ func (s *Store) FinishRoutineRun(ctx context.Context, userID, runID, status, det
 }
 
 // CreateOriginMessage appends a message with an explicit origin.
-// origin routine is the routine prompt. Other origins stay web.
+// origin routine is the routine prompt, origin webhook is a webhook routine prompt.
+// Other origins stay web.
 func (s *Store) CreateOriginMessage(ctx context.Context, userID, threadID, authorKind, authorID, body, origin string) (Message, error) {
-	msg, err := s.CreateMessage(ctx, userID, threadID, authorKind, authorID, body)
-	if err != nil {
-		return Message{}, err
-	}
 	origin = strings.TrimSpace(origin)
 	if origin == "" {
 		origin = "web"
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE messages SET origin = ? WHERE id = ? AND user_id = ?`, origin, msg.ID, userID); err != nil {
+	maxLen := 8000
+	if origin == "webhook" {
+		maxLen = 32768
+	}
+	body = strings.TrimSpace(body)
+	if body == "" || len(body) > maxLen {
+		return Message{}, ErrInvalid
+	}
+	if authorKind != "user" && authorKind != "agent" && authorKind != "system" {
+		return Message{}, ErrInvalid
+	}
+	th, err := s.GetThread(ctx, userID, threadID)
+	if err != nil {
 		return Message{}, err
 	}
-	return s.GetMessage(ctx, userID, msg.ID)
+	id, err := newID()
+	if err != nil {
+		return Message{}, err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO messages(id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, th.WorkspaceID, userID, threadID, authorKind, authorID, body, origin, s.stamp(s.Now()))
+	if err != nil {
+		return Message{}, err
+	}
+	return s.GetMessage(ctx, userID, id)
 }
 
 // LastTick is the scheduler clock stored by the previous claim. Tests read it.
@@ -907,38 +968,62 @@ func (s *Store) LastTick(ctx context.Context) (string, error) {
 	return last, err
 }
 
-func (s *Store) prepRoutine(ctx context.Context, userID, agentID string, in RoutineInput) (Agent, cron.Schedule, *time.Location, error) {
+func normalizeTriggerKind(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return TriggerSchedule, true
+	}
+	switch v {
+	case TriggerSchedule, TriggerWebhook, TriggerBoth:
+		return v, true
+	default:
+		return "", false
+	}
+}
+
+func (s *Store) prepRoutine(ctx context.Context, userID, agentID string, in RoutineInput) (Agent, cron.Schedule, *time.Location, string, error) {
 	agent, err := s.GetAgent(ctx, userID, agentID)
 	if err != nil {
-		return Agent{}, cron.Schedule{}, nil, err
+		return Agent{}, cron.Schedule{}, nil, "", err
+	}
+	triggerKind, ok := normalizeTriggerKind(in.TriggerKind)
+	if !ok {
+		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
 	name := strings.TrimSpace(in.Name)
 	prompt := strings.TrimSpace(in.Prompt)
 	if name == "" || len(name) > 80 || prompt == "" || len(prompt) > 8000 {
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
+		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
-	sched, err := cron.Parse(in.Cron)
+	tz := strings.TrimSpace(in.Timezone)
+	if tz == "" && triggerKind == TriggerWebhook {
+		tz = "UTC"
+	}
+	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
+		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
-	loc, err := time.LoadLocation(strings.TrimSpace(in.Timezone))
-	if err != nil {
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
-	}
-	if cron.TooFrequent(sched, loc) {
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
+	var sched cron.Schedule
+	if triggerKind != TriggerWebhook {
+		sched, err = cron.Parse(in.Cron)
+		if err != nil {
+			return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
+		}
+		if cron.TooFrequent(sched, loc) {
+			return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
+		}
 	}
 	switch policyOr(in.ApprovalPolicy, ApprovalWait) {
 	case ApprovalWait, ApprovalDeny:
 	default:
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
+		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
 	switch policyMissed(in.MissedPolicy) {
 	case MissedOnce, MissedSkip:
 	default:
-		return Agent{}, cron.Schedule{}, nil, ErrInvalid
+		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
-	return agent, sched, loc, nil
+	return agent, sched, loc, triggerKind, nil
 }
 
 func (s *Store) beginImmediate(ctx context.Context) (*sql.Conn, error) {
@@ -1016,14 +1101,14 @@ func loadLoc(name string) *time.Location {
 	return loc
 }
 
-const routineSelect = `SELECT id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enabled, approval_policy, missed_policy, COALESCE(next_run_at, ''), COALESCE(last_run_at, ''), created_at, COALESCE(deleted_at, '') FROM routines`
+const routineSelect = `SELECT id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enabled, approval_policy, missed_policy, trigger_kind, COALESCE(next_run_at, ''), COALESCE(last_run_at, ''), created_at, COALESCE(deleted_at, '') FROM routines`
 
-const routineRunSelect = `SELECT id, workspace_id, user_id, routine_id, agent_id, COALESCE(run_id, ''), COALESCE(thread_id, ''), scheduled_for, COALESCE(started_at, ''), COALESCE(finished_at, ''), status, detail, source, catchup, paused_ms, wake_ms, outage_from, outage_to, created_at FROM routine_runs`
+const routineRunSelect = `SELECT id, workspace_id, user_id, routine_id, agent_id, COALESCE(run_id, ''), COALESCE(thread_id, ''), scheduled_for, COALESCE(started_at, ''), COALESCE(finished_at, ''), status, detail, source, catchup, paused_ms, wake_ms, outage_from, outage_to, trigger_meta_json, delivery_key, created_at FROM routine_runs`
 
 func scanRoutine(row interface{ Scan(...any) error }) (Routine, error) {
 	var r Routine
 	var enabled int
-	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.AgentID, &r.Name, &r.Cron, &r.Timezone, &r.Prompt, &enabled, &r.ApprovalPolicy, &r.MissedPolicy, &r.NextRunAt, &r.LastRunAt, &r.CreatedAt, &r.DeletedAt)
+	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.AgentID, &r.Name, &r.Cron, &r.Timezone, &r.Prompt, &enabled, &r.ApprovalPolicy, &r.MissedPolicy, &r.TriggerKind, &r.NextRunAt, &r.LastRunAt, &r.CreatedAt, &r.DeletedAt)
 	if err != nil {
 		return Routine{}, scanErr(err)
 	}
@@ -1046,7 +1131,7 @@ func scanRoutines(rows *sql.Rows) ([]Routine, error) {
 func scanRoutineRun(row interface{ Scan(...any) error }) (RoutineRun, error) {
 	var r RoutineRun
 	var catch int
-	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.RoutineID, &r.AgentID, &r.RunID, &r.ThreadID, &r.ScheduledFor, &r.StartedAt, &r.FinishedAt, &r.Status, &r.Detail, &r.Source, &catch, &r.PausedMS, &r.WakeMS, &r.OutageFrom, &r.OutageTo, &r.CreatedAt)
+	err := row.Scan(&r.ID, &r.WorkspaceID, &r.UserID, &r.RoutineID, &r.AgentID, &r.RunID, &r.ThreadID, &r.ScheduledFor, &r.StartedAt, &r.FinishedAt, &r.Status, &r.Detail, &r.Source, &catch, &r.PausedMS, &r.WakeMS, &r.OutageFrom, &r.OutageTo, &r.TriggerMetaJSON, &r.DeliveryKey, &r.CreatedAt)
 	if err != nil {
 		return RoutineRun{}, scanErr(err)
 	}

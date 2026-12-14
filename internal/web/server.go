@@ -163,6 +163,12 @@ type Server struct {
 	notify      *notify.Dispatcher
 	webpush     *notify.WebPushSender
 	smtp        notify.SMTPConfig
+
+	hookMu     sync.Mutex
+	hookByID   map[string][]time.Time
+	hookByIP   map[string][]time.Time
+	hookIPRate int
+	hookWG     sync.WaitGroup
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -368,6 +374,7 @@ func (s *Server) Close() {
 	go func() {
 		s.prov.Wait()
 		s.reloadWG.Wait()
+		s.hookWG.Wait()
 		close(done)
 	}()
 	select {
@@ -415,6 +422,7 @@ func (s *Server) keepaliveEvery() time.Duration {
 // Handler is the application router with security headers.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /hooks/r/{token}", s.postRoutineWebhook)
 	mux.HandleFunc("GET /p/{token}", s.hostedPage)
 	mux.HandleFunc("POST /p/{token}/share", s.hostedShare)
 	mux.HandleFunc("POST /p/{token}/delete", s.hostedDelete)
@@ -549,6 +557,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/toggle", s.toggleRoutine)
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/run", s.runRoutine)
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/delete", s.deleteRoutine)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/rotate", s.rotateRoutineWebhook)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/config", s.configRoutineWebhook)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/revoke", s.revokeRoutineWebhook)
 	mux.HandleFunc("GET /agents/{id}/files", s.redirectAgentPanel)
 	mux.HandleFunc("GET /agents/{id}/workspace", s.notFound)
 	mux.HandleFunc("GET /agents/{id}/workspace/{path...}", s.notFound)
@@ -653,9 +664,9 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
-		// Static files do not need a session. Skip the cookie and the user lookup
-		// so a stylesheet does not take the database connection.
-		if staticRequest(r.URL.Path) {
+		// Static files and inbound webhooks do not use browser sessions or CSRF.
+		// Webhook handlers read raw body bytes directly for HMAC verification.
+		if staticRequest(r.URL.Path) || hookRequest(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -708,8 +719,15 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 	})
 }
 
+func hookRequest(path string) bool {
+	return strings.HasPrefix(path, "/hooks/")
+}
+
 func (s *Server) loadState(w http.ResponseWriter, r *http.Request) requestState {
 	st := requestState{}
+	if hookRequest(r.URL.Path) {
+		return st
+	}
 	if c, err := r.Cookie(cookieSession); err == nil {
 		if id, ok := openSeal("session", c.Value, s.key); ok {
 			sess, err := s.store.GetSession(r.Context(), id)

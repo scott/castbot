@@ -44,6 +44,7 @@ type routineEditor struct {
 	PreviewURL                                                     string
 	Presets                                                        []presetChoice
 	Zones                                                          []cron.Zone
+	TriggerSchedule, TriggerWebhook, TriggerBoth, HideSchedule     bool
 	MissedOnce, MissedSkip, ApprovalWait, ApprovalDeny             bool
 	Preview                                                        routinePreview
 	SaveOff                                                        bool
@@ -64,6 +65,7 @@ type routineDetail struct {
 	On                                               bool
 	RunNowOff                                        bool
 	RunNowWhy, RunHref, EditHref, DeleteHref, Toggle string
+	Webhook                                          webhookDetailView
 	History                                          []historyRow
 	SeeAll                                           bool
 	AllHref                                          string
@@ -71,9 +73,34 @@ type routineDetail struct {
 	Siblings                                         []siblingView
 }
 
+type webhookDetailView struct {
+	Show             bool
+	Active           bool
+	CreatedURL       string
+	Note             string
+	Err              string
+	SigFormat        string
+	SigFormatLabel   string
+	SigHeader        string
+	HasSecret        bool
+	RateLimitPerMin  int
+	LastTriggered    string
+	TriggerCount     int
+	TriggerCountText string
+	RotateAction     string
+	ConfigAction     string
+	RevokeAction     string
+	Formats          []sigFormatChoice
+}
+
+type sigFormatChoice struct {
+	Value, Label string
+	On           bool
+}
+
 type historyRow struct {
-	Pill, Class, When, Detail, Href string
-	Current                         bool
+	Pill, Class, SourceBadge, When, Detail, Meta, Href string
+	Current                                            bool
 }
 
 type siblingView struct {
@@ -111,7 +138,7 @@ func (s *Server) attachRoutines(r *http.Request, user store.User, agent store.Ag
 	loc := userLocation(user.Timezone)
 	now := s.store.Now()
 	for i := range p.Messages {
-		if p.Messages[i].Origin == "routine" && p.Messages[i].Author == "user" {
+		if (p.Messages[i].Origin == "routine" || p.Messages[i].Origin == "webhook") && p.Messages[i].Author == "user" {
 			p.Messages[i].Prompt = true
 		}
 	}
@@ -224,6 +251,7 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 	}
 	name, cronExpr, prompt := ideaDraft(r.URL.Query().Get("idea"))
 	ed.Name, ed.Cron, ed.Prompt = name, cronExpr, prompt
+	triggerKind := store.TriggerSchedule
 	if id != "" && id != "new" {
 		if cur, err := s.store.GetLiveRoutine(r.Context(), user.ID, id); err == nil {
 			ed.ID = cur.ID
@@ -233,6 +261,9 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 			ed.Cron = cur.Cron
 			ed.Prompt = cur.Prompt
 			ed.Zone = cur.Timezone
+			if cur.TriggerKind != "" {
+				triggerKind = cur.TriggerKind
+			}
 			ed.MissedOnce = cur.MissedPolicy != store.MissedSkip
 			ed.MissedSkip = cur.MissedPolicy == store.MissedSkip
 			ed.ApprovalWait = cur.ApprovalPolicy != store.ApprovalDeny
@@ -240,18 +271,28 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 			ed.Action = "/agents/" + url.PathEscape(agent.ID) + "/routines"
 		}
 	}
-	if r.FormValue("draft_name") != "" || r.FormValue("draft_cron") != "" || r.FormValue("routine_error") != "" {
+	if r.FormValue("draft_name") != "" || r.FormValue("draft_cron") != "" || r.FormValue("draft_trigger") != "" || r.FormValue("routine_error") != "" {
 		ed.Name = r.FormValue("draft_name")
 		ed.Cron = r.FormValue("draft_cron")
 		ed.Prompt = r.FormValue("draft_prompt")
 		if r.FormValue("draft_tz") != "" {
 			ed.Zone = r.FormValue("draft_tz")
 		}
+		if r.FormValue("draft_trigger") != "" {
+			triggerKind = r.FormValue("draft_trigger")
+		}
 		ed.MissedOnce = r.FormValue("draft_missed") != store.MissedSkip
 		ed.MissedSkip = r.FormValue("draft_missed") == store.MissedSkip
 		ed.ApprovalWait = r.FormValue("draft_approval") != store.ApprovalDeny
 		ed.ApprovalDeny = r.FormValue("draft_approval") == store.ApprovalDeny
 		ed.Err = r.FormValue("routine_error")
+	}
+	ed.TriggerSchedule = triggerKind == store.TriggerSchedule || triggerKind == ""
+	ed.TriggerWebhook = triggerKind == store.TriggerWebhook
+	ed.TriggerBoth = triggerKind == store.TriggerBoth
+	ed.HideSchedule = ed.TriggerWebhook
+	if ed.Cron == "" && !ed.TriggerWebhook {
+		ed.Cron = "0 8 * * 1-5"
 	}
 	ed.Presets = append([]presetChoice(nil), routinePresets...)
 	matched := false
@@ -271,8 +312,13 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 	if ed.Zone == user.Timezone {
 		ed.Help = "Your zone. 8:00 AM stays 8:00 AM when daylight saving time changes."
 	}
-	ed.Preview = previewSchedule(ed.Cron, ed.Zone, s.store.Now())
-	ed.SaveOff = !ed.Preview.OK
+	if ed.TriggerWebhook {
+		ed.Preview = previewSchedule("0 8 * * 1-5", ed.Zone, s.store.Now())
+		ed.SaveOff = false
+	} else {
+		ed.Preview = previewSchedule(ed.Cron, ed.Zone, s.store.Now())
+		ed.SaveOff = !ed.Preview.OK
+	}
 	return ed
 }
 
@@ -312,10 +358,19 @@ func (s *Server) listRows(r *http.Request, user store.User, agent store.Agent, n
 		if loaded, err := time.LoadLocation(routine.Timezone); err == nil {
 			rloc = loaded
 		}
-		sched, _ := cron.Parse(routine.Cron)
+		schedDesc := ""
+		if routine.TriggerKind == store.TriggerWebhook {
+			schedDesc = "Webhook trigger"
+		} else {
+			sched, _ := cron.Parse(routine.Cron)
+			schedDesc = cron.Describe(sched)
+			if routine.TriggerKind == store.TriggerBoth {
+				schedDesc += " · Webhook"
+			}
+		}
 		row := routineListRow{
 			Name:     routine.Name,
-			Schedule: cron.Describe(sched),
+			Schedule: schedDesc,
 			Href:     routineDetailPath(agent.ID, routine.ID),
 			Toggle:   "/agents/" + url.PathEscape(agent.ID) + "/routines/" + url.PathEscape(routine.ID) + "/toggle",
 			On:       routine.Enabled,
@@ -324,6 +379,16 @@ func (s *Server) listRows(r *http.Request, user store.User, agent store.Agent, n
 		if !routine.Enabled {
 			row.Next = "Paused · no runs until you turn it on"
 			row.NextClass = "paused"
+		} else if routine.TriggerKind == store.TriggerWebhook {
+			if wh, werr := s.store.GetRoutineWebhook(r.Context(), user.ID, routine.ID); werr == nil {
+				if wh.TriggerCount > 0 {
+					row.Next = "Webhook active · " + formatTriggerCount(wh.TriggerCount)
+				} else {
+					row.Next = "Webhook active · ready for POST"
+				}
+			} else {
+				row.Next = "Webhook revoked"
+			}
 		} else if t, err := time.Parse(time.RFC3339, routine.NextRunAt); err == nil {
 			row.Next = "Next: " + routineWhen(t, now, rloc)
 		}
@@ -428,12 +493,19 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 		return routineDetail{}, routineDelete{}
 	}
 	loc := userLocation(routine.Timezone)
-	sched, _ := cron.Parse(routine.Cron)
 	runs, _ := s.store.ListRoutineRuns(r.Context(), user.ID, routine.ID, routineHistory)
 	count, _ := s.store.CountRoutineRuns(r.Context(), user.ID, routine.ID)
+	whenText := "Webhook trigger"
+	if routine.TriggerKind != store.TriggerWebhook {
+		sched, _ := cron.Parse(routine.Cron)
+		whenText = cron.Describe(sched) + " · " + cron.Friendly(routine.Timezone)
+		if routine.TriggerKind == store.TriggerBoth {
+			whenText += " · Webhook"
+		}
+	}
 	d := routineDetail{
 		Name:       routine.Name,
-		When:       cron.Describe(sched) + " · " + cron.Friendly(routine.Timezone),
+		When:       whenText,
 		On:         routine.Enabled,
 		Prompt:     routine.Prompt,
 		RunHref:    "/agents/" + url.PathEscape(agent.ID) + "/routines/" + url.PathEscape(routine.ID) + "/run",
@@ -442,7 +514,14 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 		DeleteHref: routineDetailPath(agent.ID, routine.ID) + "&delete=1",
 		Runs:       runsSince(runs, count, loc),
 	}
-	if routine.MissedPolicy == store.MissedSkip {
+	if routine.TriggerKind == store.TriggerWebhook {
+		d.Missed = "Not used"
+		if routine.Enabled {
+			d.Next = "On incoming POST"
+		} else {
+			d.Next = "Paused"
+		}
+	} else if routine.MissedPolicy == store.MissedSkip {
 		d.Missed = "Skip it"
 	} else {
 		d.Missed = "Run once when back"
@@ -452,9 +531,14 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 	} else {
 		d.Approval = "Wait 10 min, then deny"
 	}
-	if t, err := time.Parse(time.RFC3339, routine.NextRunAt); err == nil && routine.Enabled {
-		d.Next = routineWhen(t, now, loc)
-		d.History = append(d.History, historyRow{Pill: "Scheduled", Class: "sched", When: d.Next, Detail: "Next run"})
+	if routine.TriggerKind != store.TriggerWebhook {
+		if t, err := time.Parse(time.RFC3339, routine.NextRunAt); err == nil && routine.Enabled {
+			d.Next = routineWhen(t, now, loc)
+			d.History = append(d.History, historyRow{Pill: "Scheduled", Class: "sched", When: d.Next, Detail: "Next run"})
+		}
+	}
+	if routine.TriggerKind == store.TriggerWebhook || routine.TriggerKind == store.TriggerBoth {
+		d.Webhook = s.webhookDetail(r, user.ID, agent.ID, routine.ID, now, loc)
 	}
 	for _, row := range runs {
 		d.History = append(d.History, s.historyItem(r, user, agent, routine, row, linked, now, loc))
@@ -507,6 +591,10 @@ func runsSince(shown []store.RoutineRun, count int, loc *time.Location) string {
 
 func (s *Server) historyItem(r *http.Request, user store.User, agent store.Agent, routine store.Routine, row store.RoutineRun, linked store.RoutineRun, now time.Time, loc *time.Location) historyRow {
 	item := historyRow{When: rowWhen(row, now, loc), Detail: row.Detail}
+	if row.Source == store.RoutineSourceWebhook {
+		item.SourceBadge = "Webhook"
+		item.Meta = webhookMetaSummary(row.TriggerMetaJSON)
+	}
 	if row.ThreadID != "" {
 		item.Href = "/agents/" + url.PathEscape(agent.ID) + "?thread=" + url.QueryEscape(row.ThreadID)
 	}
@@ -565,6 +653,12 @@ func (s *Server) historyItem(r *http.Request, user store.User, agent store.Agent
 }
 
 func runningDetail(row store.RoutineRun) string {
+	if row.Source == store.RoutineSourceWebhook {
+		if row.PausedMS >= 0 {
+			return "Triggered by webhook · woke the machine"
+		}
+		return "Triggered by webhook"
+	}
 	if row.Source == store.RoutineSourceManual {
 		if row.PausedMS >= 0 {
 			return "Run now by you · woke the machine"
@@ -601,6 +695,8 @@ func (s *Server) runBar(r *http.Request, user store.User, agent store.Agent, row
 	source := ""
 	if row.Source == store.RoutineSourceManual {
 		source = " · Run now by you"
+	} else if row.Source == store.RoutineSourceWebhook {
+		source = " · Triggered by webhook"
 	}
 	bar.When = "Routine run · " + when + source + " · " + cron.Friendly(routine.Timezone)
 	switch {
@@ -980,4 +1076,65 @@ func joinDays(days []string) string {
 		return days[0] + " and " + days[1]
 	}
 	return strings.Join(days[:len(days)-1], ", ") + ", and " + days[len(days)-1]
+}
+
+func (s *Server) webhookDetail(r *http.Request, userID, agentID, routineID string, now time.Time, loc *time.Location) webhookDetailView {
+	base := "/agents/" + url.PathEscape(agentID) + "/routines/" + url.PathEscape(routineID) + "/webhook"
+	v := webhookDetailView{
+		Show:            true,
+		SigFormat:       store.WebhookSigNone,
+		SigFormatLabel:  webhookSigFormatLabel(store.WebhookSigNone),
+		RateLimitPerMin: store.DefaultWebhookRateLimit,
+		LastTriggered:   "Never",
+		RotateAction:    base + "/rotate",
+		ConfigAction:    base + "/config",
+		RevokeAction:    base + "/revoke",
+	}
+	if flash, ok := r.Context().Value(webhookFlashKey{}).(webhookFlash); ok {
+		v.CreatedURL = flash.URL
+		v.Note = flash.Note
+		v.Err = flash.Err
+	}
+	if wh, err := s.store.GetRoutineWebhook(r.Context(), userID, routineID); err == nil {
+		v.Active = true
+		v.SigFormat = wh.SigFormat
+		v.SigFormatLabel = webhookSigFormatLabel(wh.SigFormat)
+		v.SigHeader = wh.SigHeader
+		v.HasSecret = wh.HasSecret
+		v.RateLimitPerMin = wh.RateLimitPerMin
+		v.TriggerCount = wh.TriggerCount
+		v.TriggerCountText = formatTriggerCount(wh.TriggerCount)
+		if wh.LastTriggeredAt != "" {
+			if t, terr := time.Parse(time.RFC3339, wh.LastTriggeredAt); terr == nil {
+				v.LastTriggered = routineWhen(t, now, loc)
+			}
+		}
+	}
+	v.Formats = []sigFormatChoice{
+		{Value: store.WebhookSigNone, Label: webhookSigFormatLabel(store.WebhookSigNone), On: v.SigFormat == store.WebhookSigNone},
+		{Value: store.WebhookSigHMACSHA256, Label: webhookSigFormatLabel(store.WebhookSigHMACSHA256), On: v.SigFormat == store.WebhookSigHMACSHA256},
+		{Value: store.WebhookSigSHA256Pref, Label: webhookSigFormatLabel(store.WebhookSigSHA256Pref), On: v.SigFormat == store.WebhookSigSHA256Pref},
+		{Value: store.WebhookSigTimestampV1, Label: webhookSigFormatLabel(store.WebhookSigTimestampV1), On: v.SigFormat == store.WebhookSigTimestampV1},
+	}
+	return v
+}
+
+func webhookSigFormatLabel(format string) string {
+	switch format {
+	case store.WebhookSigHMACSHA256:
+		return "Standard HMAC-SHA256"
+	case store.WebhookSigSHA256Pref:
+		return "Header sha256=hex"
+	case store.WebhookSigTimestampV1:
+		return "Timestamped HMAC-SHA256"
+	default:
+		return "None (URL token only)"
+	}
+}
+
+func formatTriggerCount(n int) string {
+	if n == 1 {
+		return "1 trigger"
+	}
+	return strconv.Itoa(n) + " triggers"
 }

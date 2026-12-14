@@ -184,6 +184,21 @@
         t.form.submit();
         return;
       }
+      if (t && t.name === "trigger_kind" && t.form) {
+        var sched = t.form.querySelector("[data-sched-fields]");
+        var webhookOnly = t.value === "webhook";
+        if (sched) {
+          sched.hidden = webhookOnly;
+        }
+        var saveBtn = document.getElementById("routine-save");
+        if (saveBtn) {
+          var prevEl = document.getElementById("routine-preview");
+          var bad = !webhookOnly && prevEl && prevEl.classList.contains("dim");
+          saveBtn.disabled = !!bad;
+          saveBtn.setAttribute("aria-disabled", bad ? "true" : "false");
+        }
+        return;
+      }
       if (!t || t.name !== "preset" || !t.form) {
         return;
       }
@@ -209,7 +224,9 @@
       if (!prev || !save) {
         return;
       }
-      var bad = prev.classList.contains("dim");
+      var trig = document.querySelector('#routine-editor input[name="trigger_kind"]:checked');
+      var webhookOnly = !!(trig && trig.value === "webhook");
+      var bad = !webhookOnly && prev.classList.contains("dim");
       save.disabled = bad;
       save.setAttribute("aria-disabled", bad ? "true" : "false");
     });

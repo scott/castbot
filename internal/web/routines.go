@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -84,14 +85,20 @@ func (s *Server) launchLocked(ctx context.Context, row store.RoutineRun) {
 	if err != nil {
 		return
 	}
-	msg, err := s.store.CreateOriginMessage(ctx, row.UserID, th.ID, "user", row.UserID, routine.Prompt, "routine")
+	promptText := routine.Prompt
+	origin := "routine"
+	if rr.Source == store.RoutineSourceWebhook {
+		origin = "webhook"
+		promptText = buildWebhookPrompt(routine.Prompt, rr.TriggerMetaJSON)
+	}
+	msg, err := s.store.CreateOriginMessage(ctx, row.UserID, th.ID, "user", row.UserID, promptText, origin)
 	if err != nil {
 		return
 	}
 	if err := s.store.SetMessageRun(ctx, row.UserID, msg.ID, runRow.ID); err != nil {
 		return
 	}
-	s.runs.Start(runJob(row.UserID, th.ID, row.AgentID, runRow.ID, msg.ID, routine.Prompt, th.CastSessionID, nil))
+	s.runs.Start(runJob(row.UserID, th.ID, row.AgentID, runRow.ID, msg.ID, promptText, th.CastSessionID, nil))
 }
 
 func (s *Server) promoteAgent(ctx context.Context, userID, agentID string) {
@@ -266,7 +273,14 @@ func (s *Server) saveRoutine(w http.ResponseWriter, r *http.Request) {
 		Prompt:         r.FormValue("prompt"),
 		MissedPolicy:   r.FormValue("missed"),
 		ApprovalPolicy: r.FormValue("approval"),
+		TriggerKind:    strings.TrimSpace(r.FormValue("trigger_kind")),
 		Enabled:        true,
+	}
+	if in.TriggerKind == "" {
+		in.TriggerKind = store.TriggerSchedule
+	}
+	if in.Timezone == "" && in.TriggerKind == store.TriggerWebhook {
+		in.Timezone = user.Timezone
 	}
 	if in.MissedPolicy == "" {
 		in.MissedPolicy = store.MissedOnce
@@ -299,6 +313,19 @@ func (s *Server) saveRoutine(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	if saved.TriggerKind == store.TriggerWebhook || saved.TriggerKind == store.TriggerBoth {
+		if _, werr := s.store.GetRoutineWebhook(r.Context(), user.ID, saved.ID); errors.Is(werr, store.ErrNotFound) {
+			if _, rawToken, cerr := s.store.CreateRoutineWebhook(r.Context(), user.ID, saved.ID); cerr == nil {
+				s.renderRoutineDetailWithFlash(w, r, user, agent, saved.ID, webhookFlash{
+					URL:  s.webhookURL(rawToken),
+					Note: "Copy this webhook URL now. It is shown once.",
+				}, http.StatusOK)
+				return
+			}
+		}
+	} else if id != "" {
+		_ = s.store.RevokeRoutineWebhook(r.Context(), user.ID, saved.ID)
+	}
 	http.Redirect(w, r, routineDetailPath(agent.ID, saved.ID), http.StatusSeeOther)
 }
 
@@ -319,6 +346,7 @@ func (s *Server) renderRoutineEditor(w http.ResponseWriter, r *http.Request, use
 	r.Form.Set("draft_prompt", in.Prompt)
 	r.Form.Set("draft_missed", in.MissedPolicy)
 	r.Form.Set("draft_approval", in.ApprovalPolicy)
+	r.Form.Set("draft_trigger", in.TriggerKind)
 	s.renderAgent(w, r, user, agent.ID, false, "chat", status, "")
 }
 
@@ -326,16 +354,31 @@ func routineInputError(in store.RoutineInput) string {
 	if strings.TrimSpace(in.Name) == "" || len(strings.TrimSpace(in.Name)) > 80 {
 		return "Name is required."
 	}
-	sched, err := cron.Parse(in.Cron)
-	if err != nil {
-		return cron.BadSchedule
+	triggerKind := strings.TrimSpace(in.TriggerKind)
+	if triggerKind == "" {
+		triggerKind = store.TriggerSchedule
 	}
-	loc, err := time.LoadLocation(strings.TrimSpace(in.Timezone))
-	if err != nil {
-		return "Pick a time zone."
+	switch triggerKind {
+	case store.TriggerSchedule, store.TriggerWebhook, store.TriggerBoth:
+	default:
+		return "Pick how this routine is triggered."
 	}
-	if cron.TooFrequent(sched, loc) {
-		return cron.TooClose
+	if triggerKind != store.TriggerWebhook {
+		sched, err := cron.Parse(in.Cron)
+		if err != nil {
+			return cron.BadSchedule
+		}
+		loc, err := time.LoadLocation(strings.TrimSpace(in.Timezone))
+		if err != nil {
+			return "Pick a time zone."
+		}
+		if cron.TooFrequent(sched, loc) {
+			return cron.TooClose
+		}
+	} else if tz := strings.TrimSpace(in.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return "Pick a time zone."
+		}
 	}
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" || len(prompt) > 8000 {

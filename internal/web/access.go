@@ -47,6 +47,9 @@ func requestLogPath(p string) string {
 	if p == "/invite" || strings.HasPrefix(p, "/invite/") {
 		return "/invite/redacted"
 	}
+	if p == "/hooks" || strings.HasPrefix(p, "/hooks/") {
+		return "/hooks/redacted"
+	}
 	return p
 }
 

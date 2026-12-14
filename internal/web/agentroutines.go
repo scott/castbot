@@ -228,6 +228,7 @@ func (s *Server) updateRoutineTool(ctx context.Context, user store.User, caller 
 		Prompt:         cur.Prompt,
 		MissedPolicy:   cur.MissedPolicy,
 		ApprovalPolicy: cur.ApprovalPolicy,
+		TriggerKind:    cur.TriggerKind,
 		Enabled:        cur.Enabled,
 	}
 	if args.Name != nil {

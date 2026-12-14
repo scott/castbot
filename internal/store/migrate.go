@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 44
+const SchemaVersion = 45
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -582,6 +582,11 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 44 adds notification preferences, channels, push subscriptions,
 	// durable deliveries, and instance-level encrypted secrets.
 	if err := s.migrateV44(); err != nil {
+		return err
+	}
+	// Version 45 adds routine trigger kinds, webhook delivery metadata,
+	// and per-routine inbound webhook credentials.
+	if err := s.migrateV45(); err != nil {
 		return err
 	}
 	return nil
