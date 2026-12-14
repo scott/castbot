@@ -18,6 +18,7 @@ type connPage struct {
 	Back                 bool
 	Cards                []connCard
 	Detail               connDetail
+	Routes               chatRoutesSection
 }
 
 type connCard struct {
@@ -45,8 +46,13 @@ func (s *Server) connectionsList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	routes, err := s.chatRoutesSection(r.Context(), user.ID)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
 	s.renderConnections(w, r, user, connPage{
-		Phone: "Connections", Cards: cards,
+		Phone: "Connections", Cards: cards, Routes: routes,
 		Notice: connectionNotice(r.URL.Query().Get("notice")),
 		Error:  connectionError(r.URL.Query().Get("error")),
 	}, http.StatusOK)
@@ -252,7 +258,13 @@ func (s *Server) replyConnection(w http.ResponseWriter, r *http.Request, user st
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
+		routes, err := s.chatRoutesSection(r.Context(), user.ID)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
 		view.Cards = cards
+		view.Routes = routes
 	}
 	w.Header().Set("HX-Push-Url", push)
 	s.renderConnections(w, r, user, view, http.StatusOK)
@@ -421,6 +433,18 @@ func connectionNotice(kind string) string {
 		return "Connected. The SSH key could not be registered yet."
 	case "ssh-saved":
 		return "Saved. The SSH key could not be registered yet."
+	case "route-created":
+		return "Inbound chat route created."
+	case "route-updated":
+		return "Inbound chat route updated."
+	case "route-toggled":
+		return "Inbound chat route status updated."
+	case "route-deleted":
+		return "Inbound chat route deleted."
+	case "tg-webhook-set":
+		return "Telegram webhook registered."
+	case "tg-webhook-removed":
+		return "Telegram webhook removed."
 	default:
 		return ""
 	}

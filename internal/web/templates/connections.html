@@ -3,7 +3,7 @@
 <div class="page-h"><div class="grow"><h1 class="dt-only">Settings</h1><p class="sub">Your account. Other people on this castbot have their own.</p></div><span class="dt-only"><button type="button" class="ibtn sclose" data-sclose aria-label="Close settings" title="Close (Esc)">{{template "xsvg" .}}</button></span></div>
 {{template "settingsNav" .}}
 {{else}}{{template "settingsChrome" .}}{{end}}
-<div class="page-b set-wrap">
+<div class="page-b set-wrap" id="conn-page">
 {{if .Connections.Notice}}<div class="banner ok" role="status"><span class="grow">{{.Connections.Notice}}</span></div>{{end}}
 {{if .Connections.Error}}<div class="banner err" role="alert"><span class="grow">{{.Connections.Error}}</span></div>{{end}}
 {{if .Connections.Detail.ID}}
@@ -41,6 +41,167 @@
 <p class="muted small">A connection applies to every agent you own. A running agent reloads. No new machine.</p>
 <div class="conn-grid" id="conn-grid">
 {{range .Connections.Cards}}<article class="card conn-card"><div class="card-h"><h3>{{.Title}}</h3><span class="side">{{.Status}}</span></div><p class="muted small">{{.Blurb}}</p><a class="btn sm{{if not .On}} pri{{end}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">{{.Action}}</a></article>{{end}}
+</div>
+</section>
+
+<section class="card chat-routes-sec" id="chat-routes-card" aria-labelledby="chat-routes-h">
+<div class="card-h"><h3 id="chat-routes-h">Inbound chat routing</h3><span class="side">{{if .Connections.Routes.Routes}}{{len .Connections.Routes.Routes}} configured{{else}}None configured{{end}}</span></div>
+<p class="muted small">Route incoming Slack Events API mentions or direct messages and Telegram webhooks to your agents. Replies post back through your connected Slack or Telegram bot.</p>
+
+{{if .Connections.Routes.FlashSecret}}
+<div class="chat-route-once" id="chat-route-secret-once" role="status">
+<p class="chat-route-once-note">{{.Connections.Routes.FlashNote}}</p>
+{{if .Connections.Routes.FlashURL}}
+<div class="chat-route-copy-row"><span class="chat-route-copy-lab">Webhook URL</span><code class="chat-route-code">{{.Connections.Routes.FlashURL}}</code><button class="btn sm" type="button" data-copy-link="{{.Connections.Routes.FlashURL}}"><span>Copy</span></button></div>
+{{end}}
+<div class="chat-route-copy-row"><span class="chat-route-copy-lab">Webhook secret token</span><code class="chat-route-code">{{.Connections.Routes.FlashSecret}}</code><button class="btn sm" type="button" data-copy-link="{{.Connections.Routes.FlashSecret}}"><span>Copy</span></button></div>
+</div>
+{{end}}
+
+{{if .Connections.Routes.Routes}}
+<div class="chat-routes-list" id="chat-routes-list">
+{{range .Connections.Routes.Routes}}
+<article class="chat-route-row{{if not .Enabled}} is-off{{end}}" data-chat-route-id="{{.ID}}">
+<div class="chat-route-head">
+<div class="chat-route-title">
+<span class="chat-route-badge {{.Provider}}">{{.ProviderLabel}}</span>
+<span class="chat-route-agent">{{.AgentName}}</span>
+</div>
+<span class="chat-route-status{{if .Enabled}} on{{else}} off{{end}}">{{.Status}}</span>
+</div>
+
+<div class="chat-route-url-box">
+<span class="chat-route-copy-lab">Webhook URL</span>
+<div class="chat-route-url-line">
+<code class="chat-route-code">{{.WebhookURL}}</code>
+<button class="btn sm" type="button" data-copy-link="{{.WebhookURL}}"><span>Copy</span></button>
+</div>
+</div>
+
+<dl class="chat-route-meta">
+<div><dt>Scope</dt><dd class="mono">{{if .ExternalScopeID}}{{.ExternalScopeID}}{{else}}Any scope{{end}}</dd></div>
+<div><dt>Allowed senders</dt><dd class="mono">{{if .AllowedSenders}}{{.AllowedSenders}}{{else}}None (blocked until set){{end}}</dd></div>
+<div><dt>Reply mode</dt><dd>{{.ReplyModeLabel}}</dd></div>
+<div><dt>Approvals</dt><dd>{{.ApprovalLabel}}</dd></div>
+<div><dt>Verification</dt><dd>{{if eq .Provider "slack"}}{{if .HasSigningSecret}}Signing secret saved{{else}}Signing secret missing{{end}}{{else}}{{if .HasWebhookSecret}}Webhook secret configured{{else}}Webhook secret missing{{end}}{{end}}</dd></div>
+</dl>
+
+<div class="acts chat-route-acts">
+<form method="post" action="/settings/connections/routes/{{.ID}}/toggle" hx-post="/settings/connections/routes/{{.ID}}/toggle" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button class="btn sm" type="submit" data-wait="Updating">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+</form>
+{{if eq .Provider "telegram"}}
+{{if .CanRegTelegram}}
+<form method="post" action="/settings/connections/routes/{{.ID}}/telegram-webhook" hx-post="/settings/connections/routes/{{.ID}}/telegram-webhook" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="action" value="register">
+<button class="btn sm pri" type="submit" data-wait="Registering">Register webhook</button>
+</form>
+<form method="post" action="/settings/connections/routes/{{.ID}}/telegram-webhook" hx-post="/settings/connections/routes/{{.ID}}/telegram-webhook" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="action" value="remove">
+<button class="btn sm" type="submit" data-wait="Removing">Remove webhook</button>
+</form>
+{{else}}
+<span class="fineprint">Connect Telegram and set an HTTPS public URL to register this webhook automatically.</span>
+{{end}}
+{{end}}
+<form method="post" action="/settings/connections/routes/{{.ID}}/delete" hx-post="/settings/connections/routes/{{.ID}}/delete" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button class="btn sm danger-ghost" type="submit" data-wait="Deleting">Delete</button>
+</form>
+</div>
+
+<details class="chat-route-edit">
+<summary class="link">Edit route</summary>
+<form class="chat-route-form" method="post" action="/settings/connections/routes/{{.ID}}/update" hx-post="/settings/connections/routes/{{.ID}}/update" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<div class="chat-route-grid">
+<div class="field">
+<label class="lab" for="route-agent-{{.ID}}">Target agent</label>
+{{$routeAgent := .AgentID}}
+<div class="selwrap"><select class="sel" id="route-agent-{{.ID}}" name="agent_id">{{range $.Connections.Routes.Agents}}<option value="{{.ID}}"{{if eq .ID $routeAgent}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+</div>
+<div class="field">
+<label class="lab" for="route-scope-{{.ID}}">Scope ID</label>
+<div class="inp"><input id="route-scope-{{.ID}}" type="text" name="external_scope_id" value="{{.ExternalScopeID}}" maxlength="128" autocomplete="off" spellcheck="false" placeholder="{{if eq .Provider "slack"}}T012345 or C012345{{else}}-1001234567890{{end}}"></div>
+</div>
+<div class="field">
+<label class="lab" for="route-senders-{{.ID}}">Allowed sender IDs</label>
+<div class="inp"><input id="route-senders-{{.ID}}" type="text" name="allowed_senders" value="{{.AllowedSenders}}" autocomplete="off" spellcheck="false" placeholder="{{if eq .Provider "slack"}}U012345, U067890{{else}}123456789, 987654321{{end}}"></div>
+</div>
+<div class="field">
+<label class="lab" for="route-reply-{{.ID}}">Reply mode</label>
+<div class="selwrap"><select class="sel" id="route-reply-{{.ID}}" name="reply_mode"><option value="thread"{{if eq .ReplyMode "thread"}} selected{{end}}>Reply in thread</option><option value="channel"{{if eq .ReplyMode "channel"}} selected{{end}}>Reply in channel</option></select></div>
+</div>
+<div class="field">
+<label class="lab" for="route-approval-{{.ID}}">Approval policy</label>
+<div class="selwrap"><select class="sel" id="route-approval-{{.ID}}" name="approval_policy"><option value="wait"{{if eq .ApprovalPolicy "wait"}} selected{{end}}>Wait (10 min)</option><option value="deny"{{if eq .ApprovalPolicy "deny"}} selected{{end}}>Deny immediately</option></select></div>
+</div>
+{{if eq .Provider "slack"}}
+<div class="field">
+<label class="lab" for="route-secret-{{.ID}}">Rotate signing secret <span class="opt">(optional)</span></label>
+<div class="inp"><input id="route-secret-{{.ID}}" type="password" name="signing_secret" autocomplete="new-password" spellcheck="false" placeholder="Leave blank to keep saved secret"></div>
+</div>
+{{end}}
+</div>
+<div class="acts chat-route-acts"><button class="btn sm pri" type="submit" data-wait="Saving">Save changes</button></div>
+</form>
+</details>
+</article>
+{{end}}
+</div>
+{{else}}
+<p class="fineprint">No inbound chat routes yet. Add a Slack or Telegram route below to talk to an agent directly from chat.</p>
+{{end}}
+
+<div class="chat-route-create">
+<h4 class="chat-route-subh">Add inbound route</h4>
+{{if .Connections.Routes.Agents}}
+<form class="chat-route-form" id="chat-route-new-form" method="post" action="/settings/connections/routes" hx-post="/settings/connections/routes" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="chat-route-grid">
+<div class="field">
+<label class="lab" for="chat-route-provider">Provider</label>
+<div class="selwrap"><select class="sel" id="chat-route-provider" name="provider" data-chat-route-provider><option value="slack">Slack (Events API)</option><option value="telegram">Telegram (Webhook)</option></select></div>
+</div>
+<div class="field">
+<label class="lab" for="chat-route-agent">Target agent</label>
+<div class="selwrap"><select class="sel" id="chat-route-agent" name="agent_id">{{range .Connections.Routes.Agents}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+</div>
+<div class="field">
+<label class="lab" for="chat-route-scope">Scope ID <span class="opt">(optional)</span></label>
+<div class="inp"><input id="chat-route-scope" type="text" name="external_scope_id" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Slack T.../C.../team:channel or Telegram chat ID"></div>
+<p class="help">Limits this route to one Slack workspace/channel or one Telegram chat.</p>
+</div>
+<div class="field">
+<label class="lab" for="chat-route-senders">Allowed sender IDs</label>
+<div class="inp"><input id="chat-route-senders" type="text" name="allowed_senders" autocomplete="off" spellcheck="false" placeholder="U01234567, U09876543 or 123456789"></div>
+<p class="help">Comma-separated Slack user IDs or Telegram numeric user IDs allowed to trigger runs.</p>
+</div>
+<div class="field">
+<label class="lab" for="chat-route-reply">Reply mode</label>
+<div class="selwrap"><select class="sel" id="chat-route-reply" name="reply_mode"><option value="thread">Reply in thread</option><option value="channel">Reply in channel</option></select></div>
+</div>
+<div class="field">
+<label class="lab" for="chat-route-approval">Approval policy</label>
+<div class="selwrap"><select class="sel" id="chat-route-approval" name="approval_policy"><option value="wait">Wait for approval (10 min)</option><option value="deny">Deny automatically</option></select></div>
+</div>
+</div>
+<div class="field" data-chat-route-slack>
+<label class="lab" for="chat-route-signing-secret">Slack signing secret</label>
+<div class="inp"><input id="chat-route-signing-secret" type="password" name="signing_secret" autocomplete="new-password" spellcheck="false" placeholder="Paste from Slack App Basic Information"></div>
+<p class="help">Stored encrypted in your account and never shown again.</p>
+</div>
+<div class="field" data-chat-route-telegram hidden>
+<p class="fineprint">A random 32-byte Telegram webhook secret token will be generated automatically and shown once after you add the route.</p>
+</div>
+<div class="acts chat-route-acts"><button class="btn pri" id="chat-route-add" type="submit" data-wait="Adding">Add route</button></div>
+</form>
+{{else}}
+<p class="fineprint">Create an agent first before adding an inbound chat route.</p>
+{{end}}
 </div>
 </section>
 {{end}}

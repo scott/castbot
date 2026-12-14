@@ -269,3 +269,77 @@ func telegramCtxNow(t *testing.T, token, chat string) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+func TestTelegramWebhookHelpersAndConflict409(t *testing.T) {
+	const token = "100000004:DDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+	const secret = "tg_secret_token_demo_1234567890"
+	const chat = "-1001234567890"
+
+	var mu sync.Mutex
+	var calls []string
+	var lastBody string
+	telegramServer(t, func(w http.ResponseWriter, r *http.Request) {
+		buf, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls = append(calls, r.URL.Path)
+		lastBody = string(buf)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/setWebhook"):
+			if strings.Contains(string(buf), "fail.example") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"ok":false,"description":"bad webhook for `+token+` and `+secret+`"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+		case strings.HasSuffix(r.URL.Path, "/deleteWebhook"):
+			_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, nil)
+
+	ctx, cancel := telegramCtx(token, chat)
+	defer cancel()
+
+	if err := TelegramSetWebhook(ctx, token, "http://insecure.example/hooks/telegram/k", secret, nil); !errors.Is(err, ErrBad) {
+		t.Fatalf("http webhook err = %v, want ErrBad", err)
+	}
+	if err := TelegramSetWebhook(ctx, token, "https://castbot.example/hooks/telegram/k", "bad secret!", nil); !errors.Is(err, ErrBad) {
+		t.Fatalf("bad secret err = %v, want ErrBad", err)
+	}
+	if err := TelegramSetWebhook(ctx, token, "https://castbot.example/hooks/telegram/k", secret, nil); err != nil {
+		t.Fatalf("setWebhook failed: %v", err)
+	}
+	mu.Lock()
+	gotBody := lastBody
+	mu.Unlock()
+	if !strings.Contains(gotBody, `"url":"https://castbot.example/hooks/telegram/k"`) || !strings.Contains(gotBody, `"secret_token":"`+secret+`"`) {
+		t.Fatalf("unexpected setWebhook body: %s", gotBody)
+	}
+
+	err := TelegramSetWebhook(ctx, token, "https://fail.example/hooks/telegram/k", secret, nil)
+	if err == nil {
+		t.Fatal("expected setWebhook error for fail.example")
+	}
+	if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), secret) {
+		t.Fatalf("setWebhook error leaked secrets: %v", err)
+	}
+
+	if err := TelegramDeleteWebhook(ctx, token, nil); err != nil {
+		t.Fatalf("deleteWebhook failed: %v", err)
+	}
+
+	out, err := HandleRPC(ctx, Telegram, rpcCall("telegram_read", map[string]any{}), true, nil)
+	if err != nil {
+		t.Fatalf("telegram_read 409 rpc err: %v", err)
+	}
+	text := rpcText(t, out)
+	if !strings.Contains(text, "inbound webhook routing is active") || strings.Contains(text, token) {
+		t.Fatalf("unexpected 409 message: %s", text)
+	}
+}

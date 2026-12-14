@@ -30,7 +30,7 @@ func slackEntry() Entry {
 		OAuth: &OAuthSpec{
 			AuthorizeURL: "https://slack.com/oauth/v2/authorize",
 			TokenURL:     "https://slack.com/api/oauth.v2.access",
-			Scopes:       []string{"channels:read", "channels:history", "groups:read", "groups:history", "chat:write"},
+			Scopes:       []string{"channels:read", "channels:history", "groups:read", "groups:history", "app_mentions:read", "chat:write"},
 			Auth:         "body",
 			PKCE:         true,
 		},
