@@ -7,6 +7,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -21,6 +22,11 @@ type machineView struct {
 	CanStart, CanPause, CanWake, CanRetry, CanDelete bool
 	State                                            string
 	Estimate                                         string
+	ShowPricing                                      bool
+	RegionLabel                                      string
+	HostKind                                         string
+	RefreshNote                                      string
+	StateNote                                        string
 }
 
 type usageLine struct {
@@ -193,6 +199,8 @@ type page struct {
 	AgentCount          int
 	Usage               string
 	UsageLines          []usageLine
+	ShowPricing         bool
+	HostKind            string
 	Glance              []glanceRow
 	AgentPages          []pageLinkView
 	OwnedPages          []pageLinkView
@@ -417,6 +425,10 @@ func letter(name string) string {
 }
 
 func presentAgent(a store.Agent, on bool, loc *time.Location) agentView {
+	return presentAgentWithRegion(a, on, loc, host.DefaultRegion)
+}
+
+func presentAgentWithRegion(a store.Agent, on bool, loc *time.Location, region string) agentView {
 	v := agentView{
 		ID: a.ID, Name: a.Name, Title: a.Title, Letter: letter(a.Name), Color: a.Color,
 		Model: a.Model, Status: a.Status, Approvals: a.Approvals, Unread: a.Unread, On: on,
@@ -428,7 +440,7 @@ func presentAgent(a store.Agent, on bool, loc *time.Location) agentView {
 		v.Color = "c0"
 	}
 	v.Sub, v.SubClass = agentSub(a)
-	v.Dot, v.ChipClass, v.ChipLabel, v.ChipMeta = statusBits(a)
+	v.Dot, v.ChipClass, v.ChipLabel, v.ChipMeta = statusBitsWithRegion(a, region)
 	return v
 }
 
@@ -460,7 +472,14 @@ func joinDot(title, state string) string {
 }
 
 func statusBits(a store.Agent) (dot, class, label, meta string) {
-	meta = "mkc1 · " + sizeLabel(a.Size)
+	return statusBitsWithRegion(a, host.DefaultRegion)
+}
+
+func statusBitsWithRegion(a store.Agent, region string) (dot, class, label, meta string) {
+	if strings.TrimSpace(region) == "" {
+		region = host.DefaultRegion
+	}
+	meta = region + " · " + sizeLabel(a.Size)
 	switch a.Status {
 	case "ready":
 		return "run", "run", "Running", meta
@@ -469,11 +488,11 @@ func statusBits(a store.Agent) (dot, class, label, meta string) {
 		if label == "" {
 			label = "Starting"
 		}
-		return "start", "start", label, "mkc1"
+		return "start", "start", label, region
 	case "paused":
 		return "pause", "pause", "Paused", meta
 	case "failed":
-		return "err", "err", "Failed", "mkc1"
+		return "err", "err", "Failed", region
 	default:
 		return "pause", "pause", "Draft", "no machine yet"
 	}

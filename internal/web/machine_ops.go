@@ -182,9 +182,13 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 	}
 	started := time.Now()
 	cpu, mem := sizePair(agent.Size)
+	region := s.hostMeta().RegionLabel
+	if region == "" {
+		region = host.DefaultRegion
+	}
 	created, err := h.Create(ctx, host.CreateSpec{
 		Name: host.MachineName(agent.Name, agent.ID), AgentID: agent.ID, Image: image,
-		Region: host.DefaultRegion, CPU: cpu, MemoryMiB: mem,
+		Region: region, CPU: cpu, MemoryMiB: mem,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: publicURL, Bootstrap: boot,
 		Tags: []string{host.InstanceTag(inst)},
@@ -338,7 +342,7 @@ func failedLead(agent store.Agent) string {
 
 // paintAgent keeps a machine that is not ready to chat off the green ready dot.
 func (s *Server) paintAgent(ctx context.Context, userID string, a store.Agent, on bool, loc *time.Location) agentView {
-	v := presentAgent(a, on, loc)
+	v := presentAgentWithRegion(a, on, loc, s.hostMeta().RegionLabel)
 	if v.Dot != "run" {
 		return v
 	}
@@ -585,7 +589,15 @@ func (s *Server) syncMachine(ctx context.Context, userID string, agent *store.Ag
 // queue records the machine for a background Status refresh. That refresh
 // does not wake the guest.
 func (s *Server) machineFromStore(ctx context.Context, userID string, agent *store.Agent, queue bool) machineView {
-	view := machineView{Lead: "No machine is attached."}
+	meta := s.hostMeta()
+	view := machineView{
+		Lead:        "No machine is attached.",
+		ShowPricing: meta.ShowPricing,
+		RegionLabel: meta.RegionLabel,
+		HostKind:    meta.Kind,
+		RefreshNote: s.refreshCopy(),
+		StateNote:   s.machineStateCopy(),
+	}
 	h, image, publicURL := s.hostConfig()
 	vm, err := s.store.LiveVM(ctx, userID, agent.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {

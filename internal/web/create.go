@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/scott/castbot/internal/castcfg"
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -20,6 +21,8 @@ const (
 type createView struct {
 	Placeholder  string
 	ShowAdvanced bool
+	ShowPricing  bool
+	HostKind     string
 	Examples     []chipFill
 	Turns        []createTurn
 	Card         setupView
@@ -49,6 +52,8 @@ type setupView struct {
 	Idle                                                            int
 	IdleLabel, HourCost, DayCost, Lead                              string
 	Auto, Stripped, Conflict, HasKey, Editing, ServerKey            bool
+	ShowPricing                                                     bool
+	HostKind                                                        string
 	Alt, Block, Why, ModelErr                                       string
 	Models                                                          []modelChoice
 	Pick                                                            modelPick
@@ -121,9 +126,12 @@ func (s *Server) createPage(w http.ResponseWriter, r *http.Request, user store.U
 	}
 	p.Page = "create"
 	p.Title = "New agent"
+	meta := s.hostMeta()
 	view := createView{
 		Placeholder:  "Describe your agent. For example: a helper named Scout that checks our docs for broken links.",
 		ShowAdvanced: true,
+		ShowPricing:  meta.ShowPricing,
+		HostKind:     meta.Kind,
 		Examples:     exampleChips(),
 	}
 	if doc, id, err := s.loadDraft(r.Context(), user.ID); err == nil {
@@ -155,8 +163,11 @@ func (s *Server) saveDraft(ctx context.Context, userID string, doc draftDoc) err
 }
 
 func (s *Server) presentDraft(ctx context.Context, user store.User, doc draftDoc, id string) createView {
+	meta := s.hostMeta()
 	view := createView{
 		Placeholder: "Reply to change something, or describe a different agent.",
+		ShowPricing: meta.ShowPricing,
+		HostKind:    meta.Kind,
 		Examples:    exampleChips(),
 		DraftID:     id,
 		Editing:     doc.Editing && doc.Card != nil,
@@ -190,7 +201,7 @@ func (s *Server) presentDraft(ctx context.Context, user store.User, doc draftDoc
 		if card.ModelHold != "" {
 			shown = card.ModelHold
 		}
-		view.Card = presentSetup(card, doc.Editing)
+		view.Card = presentSetup(card, doc.Editing, meta)
 		view.Card.ModelErr = card.ModelErr
 		view.Card.Pick = s.modelPick(ctx, user.ID, shown, "setup")
 	}
@@ -297,8 +308,11 @@ func leadFor(card setupState) string {
 	return "Here is what I understood. Check it, then create " + card.Name + "."
 }
 
-func presentSetup(card setupState, editing bool) setupView {
-	hour, day := costCopy(card.Size)
+func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
+	var hour, day string
+	if meta.ShowPricing {
+		hour, day = costCopy(card.Size)
+	}
 	v := setupView{
 		Name: card.Name, Title: card.Title, Instructions: card.Instructions, Job: card.Job,
 		Schedule: card.Schedule, Reason: card.Reason, Model: card.Model,
@@ -306,6 +320,7 @@ func presentSetup(card setupState, editing bool) setupView {
 		Size: card.Size, SizeLabel: machineLine(card.Size), Idle: card.Idle,
 		IdleLabel: pauseLine(card.Idle), HourCost: hour, DayCost: day, Lead: card.Lead,
 		Auto: card.Auto, Stripped: card.Stripped, Conflict: card.Conflict, HasKey: card.HasKey, ServerKey: sharedKeyLabel(card.KeyLabel),
+		ShowPricing: meta.ShowPricing, HostKind: meta.Kind,
 		Alt: card.Alt, Editing: editing, Letter: letter(card.Name), Color: card.Color,
 	}
 	if v.Job == "" {
@@ -321,10 +336,18 @@ func presentSetup(card setupState, editing bool) setupView {
 	}
 	v.KeyFine = keyFine{Line: v.KeyLine, Label: v.KeyLabel, Server: v.ServerKey}
 	v.Models = modelChoices(card.Model)
-	v.Sizes = []sizeChoice{
-		{createSize, "Small · $0.039/h", card.Size == createSize || card.Size == ""},
-		{"2:4096", "Medium · $0.078/h", card.Size == "2:4096"},
-		{"8:16384", "Large · $0.312/h", card.Size == "8:16384"},
+	if meta.ShowPricing {
+		v.Sizes = []sizeChoice{
+			{createSize, "Small · $0.039/h", card.Size == createSize || card.Size == ""},
+			{"2:4096", "Medium · $0.078/h", card.Size == "2:4096"},
+			{"8:16384", "Large · $0.312/h", card.Size == "8:16384"},
+		}
+	} else {
+		v.Sizes = []sizeChoice{
+			{createSize, "Small · 1 vCPU / 2 GiB", card.Size == createSize || card.Size == ""},
+			{"2:4096", "Medium · 2 vCPU / 4 GiB", card.Size == "2:4096"},
+			{"8:16384", "Large · 8 vCPU / 16 GiB", card.Size == "8:16384"},
+		}
 	}
 	v.Idles = []idleChoice{
 		{900, "15 minutes", card.Idle == 900 || card.Idle == 0},

@@ -394,9 +394,15 @@ func (r *runner) create() error {
 	if c, m, ok := host.ParseSize(size); ok {
 		cpu, mem = c, m
 	}
+	region := host.DefaultRegion
+	if mp, ok := r.h.(host.MetaProvider); ok {
+		if label := strings.TrimSpace(mp.HostMeta().RegionLabel); label != "" {
+			region = label
+		}
+	}
 	created, err := r.h.Create(r.ctx, host.CreateSpec{
 		Name: name, AgentID: r.opt.AgentID, Image: r.opt.Image,
-		Region: host.DefaultRegion, CPU: cpu, MemoryMiB: mem,
+		Region: region, CPU: cpu, MemoryMiB: mem,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: r.opt.PublicURL, Bootstrap: boot,
 		Tags: []string{host.InstanceTag(inst), host.ReplaceTag(r.row.ID)},

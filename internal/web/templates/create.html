@@ -114,8 +114,8 @@
 <div><dt>Job</dt><dd>{{if .Create.Card.Job}}{{.Create.Card.Job}}{{else}}Not set yet. It will ask you after it starts.{{end}}</dd></div>
 <div><dt>Model</dt><dd>{{.Create.Card.ModelLabel}}</dd></div>
 <div class="wide"><dt>Instructions</dt><dd><span class="instr">{{.Create.Card.Instructions}}</span></dd></div>
-<div><dt>Machine</dt><dd>{{.Create.Card.SizeLabel}}<div class="t2">{{.Create.Card.HourCost}}</div></dd></div>
-<div><dt>Pause</dt><dd>{{.Create.Card.IdleLabel}}<div class="t2">{{.Create.Card.DayCost}}</div></dd></div>
+<div><dt>Machine</dt><dd>{{.Create.Card.SizeLabel}}{{if .Create.Card.HourCost}}<div class="t2">{{.Create.Card.HourCost}}</div>{{end}}</dd></div>
+<div><dt>Pause</dt><dd>{{.Create.Card.IdleLabel}}{{if .Create.Card.DayCost}}<div class="t2">{{.Create.Card.DayCost}}</div>{{end}}</dd></div>
 {{if .Create.Card.KeyLine}}<div><dt>Model key</dt><dd>{{.Create.Card.KeyLine}}</dd></div>{{end}}
 </dl>
 {{if .Create.Card.Schedule}}<p class="rhint2"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>You said {{.Create.Card.Schedule}}. Once {{.Create.Card.Name}} is running, it can set that up as a routine for you.</span></p>{{end}}

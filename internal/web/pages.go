@@ -298,7 +298,7 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	default:
 		p.Page = tab
 		p.Tab = tab
-		p.StubTitle, p.StubBody = tabCopy(tab)
+		p.StubTitle, p.StubBody = s.tabCopy(tab)
 	}
 	p.Title = agent.Name
 	p.StartMachine = machine.CanStart && !machine.CanRetry
@@ -382,14 +382,14 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	return s.render(w, status, name, finish(p))
 }
 
-func tabCopy(tab string) (string, string) {
+func (s *Server) tabCopy(tab string) (string, string) {
 	switch tab {
 	case "agent-routines":
 		return "Routines", "Open the Routines tab in the agent panel. Each run wakes the machine and gets its own thread."
 	case "agent-files":
 		return "Files", "Files arrive in a later update."
 	default:
-		return "Machine", "State from the cloud API. Checking it does not wake the machine."
+		return "Machine", s.machineStateCopy()
 	}
 }
 
