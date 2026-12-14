@@ -171,11 +171,14 @@ type Server struct {
 	hookIPRate int
 	hookWG     sync.WaitGroup
 
-	chatMu      sync.RWMutex
-	chatSenders map[string]ChatReplySender
-	chatQMu     sync.Mutex
-	chatQueues  map[string]*chatDeliveryQueue
-	chatWG      sync.WaitGroup
+	chatMu          sync.RWMutex
+	chatSenders     map[string]ChatReplySender
+	slackAPIBase    string
+	telegramAPIBase string
+	chatHTTPClient  *http.Client
+	chatQMu         sync.Mutex
+	chatQueues      map[string]*chatDeliveryQueue
+	chatWG          sync.WaitGroup
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -242,6 +245,8 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	}))
 	s.notify.RegisterSender(notify.ChannelEmail, notify.NewEmailSender(st, notify.EmailOptions{}))
 	s.notify.Start(ctx)
+	s.SetChatReplySender(store.ChatProviderSlack, &slackChatReplySender{srv: s})
+	s.SetChatReplySender(store.ChatProviderTelegram, &telegramChatReplySender{srv: s})
 	go s.expireLoop()
 	go s.schedulerLoop()
 	return s
@@ -475,6 +480,8 @@ func (s *Server) keepaliveEvery() time.Duration {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hooks/r/{token}", s.postRoutineWebhook)
+	mux.HandleFunc("POST /hooks/slack/{routeKey}", s.postSlackWebhook)
+	mux.HandleFunc("POST /hooks/telegram/{routeKey}", s.postTelegramWebhook)
 	mux.HandleFunc("GET /p/{token}", s.hostedPage)
 	mux.HandleFunc("POST /p/{token}/share", s.hostedShare)
 	mux.HandleFunc("POST /p/{token}/delete", s.hostedDelete)
@@ -530,6 +537,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/connections/{id}/oauth/start", s.connectionOAuthStart)
 	mux.HandleFunc("GET /settings/connections/oauth/callback", s.connectionOAuthCallback)
 	mux.HandleFunc("GET /settings/connections", s.connectionsList)
+	mux.HandleFunc("POST /settings/connections/routes", s.chatRouteCreate)
+	mux.HandleFunc("POST /settings/connections/routes/{id}/toggle", s.chatRouteToggle)
+	mux.HandleFunc("POST /settings/connections/routes/{id}/update", s.chatRouteUpdate)
+	mux.HandleFunc("POST /settings/connections/routes/{id}/delete", s.chatRouteDelete)
+	mux.HandleFunc("POST /settings/connections/routes/{id}/telegram-webhook", s.chatRouteTelegramWebhook)
 	mux.HandleFunc("GET /settings/connections/{id}", s.connectionShow)
 	mux.HandleFunc("POST /settings/connections/{id}", s.connectionSave)
 	mux.HandleFunc("POST /settings/connections/{id}/disconnect", s.connectionDisconnect)

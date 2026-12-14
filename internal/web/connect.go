@@ -497,6 +497,25 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if server == connect.Telegram && msg.Method == "tools/call" && rpcTool(msg) == "telegram_read" && s.hasActiveTelegramWebhookRoute(r.Context(), userID) {
+		noticePayload, _ := json.Marshal(map[string]string{"error": connect.TelegramWebhookActiveError})
+		respObj := map[string]any{
+			"jsonrpc": "2.0",
+			"result": map[string]any{
+				"content": []map[string]string{{"type": "text", "text": string(noticePayload)}},
+				"isError": false,
+			},
+		}
+		if len(msg.ID) > 0 {
+			respObj["id"] = msg.ID
+		}
+		rawOut, _ := json.Marshal(respObj)
+		_ = s.store.RecordConnectAudit(r.Context(), userID, "connection.mcp", agentID, map[string]string{
+			"connection": server, "outcome": connect.OutcomeOK, "tool": clipAudit(rpcTool(msg)),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"message": json.RawMessage(rawOut)})
+		return
+	}
 	rawVault, err := s.store.ConnectionValue(r.Context(), userID, server)
 	if err != nil {
 		writeMCPFail(w, msg.ID, "not_connected", "")

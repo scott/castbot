@@ -15,7 +15,7 @@ func TestSlackAuthorizeScopes(t *testing.T) {
 	if host != "slack.com" || path != "/oauth/v2/authorize" {
 		t.Fatalf("url %s %s", host, path)
 	}
-	if q.Get("scope") != "channels:read channels:history groups:read groups:history chat:write" {
+	if q.Get("scope") != "channels:read channels:history groups:read groups:history app_mentions:read chat:write" {
 		t.Fatal("scope")
 	}
 	if q.Get("user_scope") != "" || q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {

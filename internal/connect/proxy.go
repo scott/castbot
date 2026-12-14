@@ -231,6 +231,11 @@ func clientFor(connection, token string, tr *Dial, public bool) *http.Client {
 // fallback does not depend on the same resolver.
 var publicResolvers = []string{"1.1.1.1:53", "8.8.8.8:53"}
 
+// DialPublic resolves host and connects only to public IP addresses.
+func DialPublic(ctx context.Context, host, port string) (net.Conn, error) {
+	return dialPublic(ctx, host, port)
+}
+
 func dialPublic(ctx context.Context, host, port string) (net.Conn, error) {
 	ips, err := resolvePublic(ctx, host)
 	if err != nil || len(ips) == 0 {

@@ -199,6 +199,10 @@
         }
         return;
       }
+      if (t && t.hasAttribute && t.hasAttribute("data-chat-route-provider") && t.form) {
+        syncChatRouteProvider(t.form);
+        return;
+      }
       if (!t || t.name !== "preset" || !t.form) {
         return;
       }
@@ -219,6 +223,7 @@
       }
     });
     document.body.addEventListener("htmx:afterSwap", function () {
+      syncAllChatRouteProviders();
       var prev = document.getElementById("routine-preview");
       var save = document.getElementById("routine-save");
       if (!prev || !save) {
@@ -230,6 +235,23 @@
       save.disabled = bad;
       save.setAttribute("aria-disabled", bad ? "true" : "false");
     });
+
+    function syncChatRouteProvider(form) {
+      var sel = form && form.querySelector("[data-chat-route-provider]");
+      if (!sel) return;
+      var isTelegram = sel.value === "telegram";
+      var slackEl = form.querySelector("[data-chat-route-slack]");
+      var tgEl = form.querySelector("[data-chat-route-telegram]");
+      if (slackEl) slackEl.hidden = isTelegram;
+      if (tgEl) tgEl.hidden = !isTelegram;
+    }
+    function syncAllChatRouteProviders() {
+      var sels = document.querySelectorAll("[data-chat-route-provider]");
+      for (var i = 0; i < sels.length; i++) {
+        if (sels[i].form) syncChatRouteProvider(sels[i].form);
+      }
+    }
+    syncAllChatRouteProviders();
 
     var swatches = document.querySelector(".swatches");
     var preview = document.getElementById("color-preview");
