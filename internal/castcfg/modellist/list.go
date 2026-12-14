@@ -180,12 +180,23 @@ func DefaultID(provider string) string {
 // OllamaConfigured reports whether a base URL was set for ollama.
 // The keyless flag in the manifest does not count as configured.
 func OllamaConfigured() bool {
+	_, ok := OllamaBaseURL()
+	return ok
+}
+
+// OllamaBaseURL returns the normalized /v1 base URL when OLLAMA_BASE_URL is
+// set. Both http://127.0.0.1:11434 and http://127.0.0.1:11434/v1 normalize to
+// http://127.0.0.1:11434/v1.
+func OllamaBaseURL() (string, bool) {
 	e, ok := findEntry("ollama")
 	if !ok {
-		return false
+		return "", false
 	}
-	_, ok = configuredBase(e)
-	return ok
+	v, ok := configuredBase(e)
+	if !ok {
+		return "", false
+	}
+	return modelListRoot(e, v), true
 }
 
 // Snapshot is the list for a page render. It returns a warm cache entry or
@@ -452,7 +463,10 @@ func modelHeaders(e entry, token string) http.Header {
 
 func modelListRoot(e entry, base string) string {
 	root := strings.TrimRight(strings.TrimSpace(base), "/")
-	if e.NormalizeV1Base && !strings.HasSuffix(root, "/v1") {
+	if root == "" {
+		return ""
+	}
+	if (e.NormalizeV1Base || e.Key == "ollama") && !strings.HasSuffix(root, "/v1") {
 		root += "/v1"
 	}
 	return root

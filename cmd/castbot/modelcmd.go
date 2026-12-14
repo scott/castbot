@@ -21,9 +21,13 @@ func listModels(args []string) {
 	fs := flag.NewFlagSet("list-models", flag.ExitOnError)
 	provider := fs.String("provider", "", "provider id")
 	_ = fs.Parse(args)
-	key, err := readLine()
-	if err != nil {
-		log.Fatal("could not read the model key")
+	var key string
+	if strings.TrimSpace(*provider) != "ollama" {
+		var err error
+		key, err = readLine()
+		if err != nil {
+			log.Fatal("could not read the model key")
+		}
 	}
 	cat := modellist.New()
 	if err := writeModelList(context.Background(), cat, *provider, key, os.Stdout); err != nil {
@@ -60,11 +64,18 @@ func saveProviderKey(args []string) {
 func writeModelList(ctx context.Context, cat *modellist.Catalog, provider, key string, w io.Writer) error {
 	provider = strings.TrimSpace(provider)
 	key = strings.TrimSpace(key)
-	if !keyedProvider(provider) {
-		return errors.New("unknown provider")
-	}
-	if !oneToken(key) {
-		return errors.New("model key is not a single token")
+	if provider == "ollama" {
+		if !modellist.OllamaConfigured() {
+			return errors.New("OLLAMA_BASE_URL is not configured")
+		}
+		key = ""
+	} else {
+		if !keyedProvider(provider) {
+			return errors.New("unknown provider")
+		}
+		if !oneToken(key) {
+			return errors.New("model key is not a single token")
+		}
 	}
 	list, err := cat.List(ctx, provider, key)
 	if err != nil || list.Fallback {
@@ -74,7 +85,7 @@ func writeModelList(ctx context.Context, cat *modellist.Catalog, provider, key s
 	for _, model := range list.Models {
 		id := strings.TrimSpace(model.ID)
 		label := strings.TrimSpace(model.Label)
-		if id == "" || strings.Contains(id, key) || strings.Contains(label, key) {
+		if id == "" || (key != "" && (strings.Contains(id, key) || strings.Contains(label, key))) {
 			continue
 		}
 		if label == "" {
