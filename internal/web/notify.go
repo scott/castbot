@@ -23,6 +23,39 @@ func (s *Server) SetNotifySender(kind string, sender notify.Sender) {
 	}
 }
 
+// SetSMTP configures instance-level SMTP delivery for email alerts.
+func (s *Server) SetSMTP(cfg notify.SMTPConfig) {
+	s.mu.Lock()
+	s.smtp = cfg
+	s.mu.Unlock()
+	if s.notify != nil {
+		s.notify.RegisterSender(notify.ChannelEmail, notify.NewEmailSender(s.store, notify.EmailOptions{
+			SMTP: cfg,
+		}))
+	}
+}
+
+func (s *Server) smtpConfig() notify.SMTPConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.smtp
+}
+
+func (s *Server) notifyConnectionToken(ctx context.Context, userID, connID string) (string, string, error) {
+	on, err := s.store.ConnectionSwitchedOn(ctx, userID, connID)
+	if err != nil {
+		return "", "", err
+	}
+	if !on {
+		return "", "", connect.ErrNoGrant
+	}
+	raw, err := s.store.ConnectionValue(ctx, userID, connID)
+	if err != nil {
+		return "", "", err
+	}
+	return s.connectionAccess(ctx, userID, connID, raw)
+}
+
 // Notifier returns the server's notification dispatcher.
 func (s *Server) Notifier() *notify.Dispatcher {
 	return s.notify

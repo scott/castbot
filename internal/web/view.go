@@ -280,6 +280,7 @@ type page struct {
 	PendingTool         string
 	Vault               vaultView
 	Connections         connPage
+	Notifications       notifyPage
 	Panel               string
 	Computer            bool
 	Desk                string
@@ -355,7 +356,7 @@ func finish(p page) page {
 		if p.Replace.Confirm || p.Replace.RollbackConfirm {
 			p.BodyClass += " p-confirm"
 		}
-	case "settings", "password", "stub", "new", "edit", "connections", "group-new", "pages", "page", "person":
+	case "settings", "password", "stub", "new", "edit", "connections", "notifications", "group-new", "pages", "page", "person":
 		p.BodyClass = "p-main no-bnav"
 	case "group":
 		p.BodyClass = "p-chat"

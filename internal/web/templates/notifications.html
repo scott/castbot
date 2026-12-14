@@ -1,0 +1,136 @@
+{{define "notifyTestBanner"}}
+<div id="notify-test-result" aria-live="polite">{{if .Show}}<div class="banner {{if .OK}}ok{{else}}err{{end}}" role="{{if .OK}}status{{else}}alert{{end}}"><span class="grow">{{.Message}}</span></div>{{end}}</div>
+{{end}}
+{{define "notifyTestBannerHX"}}{{template "notifyTestBanner" .Notifications.TestBanner}}{{end}}
+
+{{define "notificationsMain"}}
+{{template "settingsChrome" .}}
+<div class="page-b set-wrap" id="notify-page">
+{{if .Notifications.Notice}}<div class="banner ok" role="status"><span class="grow">{{.Notifications.Notice}}</span></div>{{end}}
+{{if .Notifications.Error}}<div class="banner err" role="alert"><span class="grow">{{.Notifications.Error}}</span></div>{{end}}
+{{template "notifyTestBanner" .Notifications.TestBanner}}
+
+<section class="card" id="notify-prefs-card" aria-labelledby="notify-prefs-h">
+<div class="card-h"><h3 id="notify-prefs-h">Events</h3><span class="side">When to alert you</span></div>
+<p class="muted small">Choose which agent events send notifications across your enabled channels and push devices.</p>
+<form id="notify-prefs-form" method="post" action="/settings/notifications/prefs" hx-post="/settings/notifications/prefs" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="glist">
+<label class="check gpick"><input class="vh" type="checkbox" name="on_approval" value="1"{{if .Notifications.Prefs.OnApproval}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">Approvals</span><span class="t2">Tool and connection requests waiting on your decision.</span></span></label>
+<label class="check gpick"><input class="vh" type="checkbox" name="on_secret_request" value="1"{{if .Notifications.Prefs.OnSecretRequest}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">Secret requests</span><span class="t2">Requests from an agent to add or delete a secret.</span></span></label>
+<label class="check gpick"><input class="vh" type="checkbox" name="on_routine_failure" value="1"{{if .Notifications.Prefs.OnRoutineFailure}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">Routine failures</span><span class="t2">Scheduled routines that fail or expire before finishing.</span></span></label>
+<label class="check gpick"><input class="vh" type="checkbox" name="on_routine_success" value="1"{{if .Notifications.Prefs.OnRoutineSuccess}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span class="grow"><span class="t1">Routine completions</span><span class="t2">Scheduled routines that finish normally.</span></span></label>
+</div>
+<div class="acts notify-acts"><button class="btn pri" type="submit" data-wait="Saving">Save preferences</button></div>
+</form>
+</section>
+
+<section class="card" id="notify-push-card" aria-labelledby="notify-push-h">
+<div class="card-h"><h3 id="notify-push-h">Browser push</h3><span class="side" id="notify-push-state">Checking browser</span></div>
+<p class="muted small">Get alerts on this browser or installed app even when castbot is closed. Tapping an alert opens the exact item in castbot.</p>
+<div class="field">
+<label class="lab" for="notify-push-label">This device label <span class="opt">(optional)</span></label>
+<div class="inp"><input id="notify-push-label" type="text" maxlength="120" placeholder="Laptop Chrome or Work Phone" autocomplete="off"></div>
+</div>
+<div class="acts notify-acts">
+<button class="btn pri" type="button" id="notify-push-enable" data-push-enable>Enable on this browser</button>
+<button class="btn" type="button" id="notify-push-disable" data-push-disable hidden>Disable on this browser</button>
+</div>
+<p class="fineprint" id="notify-push-msg" role="status" aria-live="polite" hidden></p>
+{{if .Notifications.Push}}
+<div class="notify-devices" aria-label="Subscribed push devices">
+{{range .Notifications.Push}}
+<div class="grow-row notify-dev-row">
+<div class="grow">
+<div class="t1">{{.Label}}</div>
+<div class="t2">{{.Created}} · {{.Status}}</div>
+</div>
+<div class="acts notify-dev-acts">
+<form method="post" action="/settings/notifications/test" hx-post="/settings/notifications/test" hx-target="#notify-test-result" hx-swap="outerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="target" value="webpush:{{.ID}}"><button class="btn sm" type="submit" data-wait="Sending"{{if .Disabled}} disabled{{end}}>Send test</button></form>
+<form method="post" action="/settings/notifications/push/remove" hx-post="/settings/notifications/push/remove" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm danger-ghost" type="submit" data-wait="Removing">Remove</button></form>
+</div>
+</div>
+{{end}}
+</div>
+{{else}}
+<p class="fineprint">No browser push devices registered yet.</p>
+{{end}}
+</section>
+
+<section class="card" id="notify-slack-card" aria-labelledby="notify-slack-h">
+<div class="card-h"><h3 id="notify-slack-h">Slack</h3><span class="side">{{.Notifications.Slack.Status}}</span></div>
+<p class="muted small">Deliver alerts to a Slack channel using your existing Slack connection or an incoming webhook URL.</p>
+<form id="notify-slack-form" method="post" action="/settings/notifications/channels/slack" hx-post="/settings/notifications/channels/slack" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input class="vh" type="checkbox" name="enabled" value="1"{{if .Notifications.Slack.Enabled}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span>Enable Slack alerts</span></label>
+<div class="field">
+<span class="lab">Delivery method</span>
+<div class="glist">
+<label class="check gpick"><input class="vh" type="radio" name="mode" value="connection" data-slack-mode{{if ne .Notifications.Slack.Mode "webhook"}} checked{{end}}><span class="box"></span><span class="grow"><span class="t1">Slack connection</span><span class="t2">{{if .Notifications.Slack.Connected}}Connected in Settings, Connections.{{else}}Not connected yet. Configure it in Connections.{{end}}</span></span></label>
+<label class="check gpick"><input class="vh" type="radio" name="mode" value="webhook" data-slack-mode{{if eq .Notifications.Slack.Mode "webhook"}} checked{{end}}><span class="box"></span><span class="grow"><span class="t1">Incoming webhook</span><span class="t2">Post directly to a Slack webhook URL stored encrypted in your account.</span></span></label>
+</div>
+{{if not .Notifications.Slack.Connected}}<p class="help">To use your Slack bot connection, connect Slack in <a class="link" href="/settings/connections/slack" hx-get="/settings/connections/slack" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/connections/slack">Connections</a>.</p>{{end}}
+</div>
+<div class="field" data-slack-connection-fields{{if eq .Notifications.Slack.Mode "webhook"}} hidden{{end}}>
+<label class="lab" for="notify-slack-channel">Channel ID</label>
+<div class="inp"><input id="notify-slack-channel" type="text" name="channel_id" value="{{.Notifications.Slack.ChannelID}}" maxlength="32" placeholder="C0123456789" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+<p class="help">Public (C...) or private (G...) channel ID that your Slack bot has joined.</p>
+</div>
+<div class="field" data-slack-webhook-fields{{if ne .Notifications.Slack.Mode "webhook"}} hidden{{end}}>
+<label class="lab" for="notify-slack-webhook">Webhook URL</label>
+{{if .Notifications.Slack.HasSecret}}<p class="fineprint">A webhook URL is saved and hidden. Leave blank to keep it, or paste a new URL to replace it.</p>{{end}}
+<div class="inp"><input id="notify-slack-webhook" type="password" name="webhook_url" placeholder="https://hooks.slack.com/services/..." autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+<p class="help">Stored encrypted and never shown again after saving.</p>
+</div>
+</form>
+<div class="acts notify-acts">
+<button class="btn pri" type="submit" form="notify-slack-form" data-wait="Saving">Save</button>
+{{if .Notifications.Slack.Configured}}
+<form method="post" action="/settings/notifications/test" hx-post="/settings/notifications/test" hx-target="#notify-test-result" hx-swap="outerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="target" value="slack:{{.Notifications.Slack.ID}}"><button class="btn" type="submit" data-wait="Sending">Send test</button></form>
+<form method="post" action="/settings/notifications/channels/{{.Notifications.Slack.ID}}/delete" hx-post="/settings/notifications/channels/{{.Notifications.Slack.ID}}/delete" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit" data-wait="Removing">Remove</button></form>
+{{end}}
+</div>
+</section>
+
+<section class="card" id="notify-telegram-card" aria-labelledby="notify-telegram-h">
+<div class="card-h"><h3 id="notify-telegram-h">Telegram</h3><span class="side">{{.Notifications.Telegram.Status}}</span></div>
+<p class="muted small">{{if .Notifications.Telegram.Connected}}Uses your Telegram connection from Settings, Connections.{{else}}Connect Telegram in <a class="link" href="/settings/connections/telegram" hx-get="/settings/connections/telegram" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/connections/telegram">Connections</a> to deliver Telegram alerts.{{end}}</p>
+<form id="notify-telegram-form" method="post" action="/settings/notifications/channels/telegram" hx-post="/settings/notifications/channels/telegram" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input class="vh" type="checkbox" name="enabled" value="1"{{if .Notifications.Telegram.Enabled}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span>Enable Telegram alerts</span></label>
+<div class="field">
+<label class="lab" for="notify-telegram-chat">Chat ID override <span class="opt">(optional)</span></label>
+<div class="inp"><input id="notify-telegram-chat" type="text" name="chat_id" value="{{.Notifications.Telegram.ChatID}}" maxlength="20" placeholder="-1001234567890" autocomplete="off" spellcheck="false"></div>
+<p class="help">Leave blank to use the default chat ID from your Telegram connection.</p>
+</div>
+</form>
+<div class="acts notify-acts">
+<button class="btn pri" type="submit" form="notify-telegram-form" data-wait="Saving">Save</button>
+{{if .Notifications.Telegram.Configured}}
+<form method="post" action="/settings/notifications/test" hx-post="/settings/notifications/test" hx-target="#notify-test-result" hx-swap="outerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="target" value="telegram:{{.Notifications.Telegram.ID}}"><button class="btn" type="submit" data-wait="Sending">Send test</button></form>
+<form method="post" action="/settings/notifications/channels/{{.Notifications.Telegram.ID}}/delete" hx-post="/settings/notifications/channels/{{.Notifications.Telegram.ID}}/delete" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit" data-wait="Removing">Remove</button></form>
+{{end}}
+</div>
+</section>
+
+<section class="card" id="notify-email-card" aria-labelledby="notify-email-h">
+<div class="card-h"><h3 id="notify-email-h">Email</h3><span class="side">{{.Notifications.Email.Status}}</span></div>
+{{if .Notifications.Email.SMTPConfigured}}
+<p class="muted small">Instance SMTP is configured. Alerts are sent to your account email <span class="mono">{{.Notifications.Email.Address}}</span>.</p>
+{{else}}
+<p class="muted small">Instance SMTP is not configured on this server. Set CASTBOT_SMTP_HOST and CASTBOT_SMTP_FROM in castbot.env to enable email delivery to <span class="mono">{{.Notifications.Email.Address}}</span>.</p>
+{{end}}
+<form id="notify-email-form" method="post" action="/settings/notifications/channels/email" hx-post="/settings/notifications/channels/email" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input class="vh" type="checkbox" name="enabled" value="1"{{if .Notifications.Email.Enabled}} checked{{end}}><span class="box">{{template "checksvg" .}}</span><span>Enable email alerts</span></label>
+</form>
+<div class="acts notify-acts">
+<button class="btn pri" type="submit" form="notify-email-form" data-wait="Saving">Save</button>
+{{if .Notifications.Email.Configured}}
+<form method="post" action="/settings/notifications/test" hx-post="/settings/notifications/test" hx-target="#notify-test-result" hx-swap="outerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="target" value="email:{{.Notifications.Email.ID}}"><button class="btn" type="submit" data-wait="Sending"{{if not .Notifications.Email.SMTPConfigured}} disabled{{end}}>Send test</button></form>
+<form method="post" action="/settings/notifications/channels/{{.Notifications.Email.ID}}/delete" hx-post="/settings/notifications/channels/{{.Notifications.Email.ID}}/delete" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" type="submit" data-wait="Removing">Remove</button></form>
+{{end}}
+</div>
+</section>
+</div>
+{{end}}

@@ -162,6 +162,7 @@ type Server struct {
 	models      *modellist.Catalog
 	notify      *notify.Dispatcher
 	webpush     *notify.WebPushSender
+	smtp        notify.SMTPConfig
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -211,6 +212,13 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 		PublicURL: s.publicBase,
 	})
 	s.notify.RegisterSender(notify.ChannelWebPush, s.webpush)
+	s.notify.RegisterSender(notify.ChannelSlack, notify.NewSlackSender(st, notify.SlackOptions{
+		ConnectionToken: s.notifyConnectionToken,
+	}))
+	s.notify.RegisterSender(notify.ChannelTelegram, notify.NewTelegramSender(st, notify.TelegramOptions{
+		ConnectionToken: s.notifyConnectionToken,
+	}))
+	s.notify.RegisterSender(notify.ChannelEmail, notify.NewEmailSender(st, notify.EmailOptions{}))
 	s.notify.Start(ctx)
 	go s.expireLoop()
 	go s.schedulerLoop()
@@ -482,6 +490,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/secrets/item/{id}/commands", s.vaultCommands)
 	mux.HandleFunc("GET /settings/sessions", s.sessionsConfirm)
 	mux.HandleFunc("POST /settings/sessions", s.sessionsEnd)
+	mux.HandleFunc("GET /settings/notifications", s.notificationsShow)
+	mux.HandleFunc("POST /settings/notifications/prefs", s.notificationsSavePrefs)
+	mux.HandleFunc("POST /settings/notifications/push/remove", s.notificationsRemovePush)
+	mux.HandleFunc("POST /settings/notifications/channels/slack", s.notificationsSaveSlack)
+	mux.HandleFunc("POST /settings/notifications/channels/telegram", s.notificationsSaveTelegram)
+	mux.HandleFunc("POST /settings/notifications/channels/email", s.notificationsSaveEmail)
+	mux.HandleFunc("POST /settings/notifications/channels/{id}/delete", s.notificationsDeleteChannel)
+	mux.HandleFunc("POST /settings/notifications/test", s.notificationsSendTest)
 	mux.HandleFunc("GET /settings/notifications/vapid-key", s.vapidKey)
 	mux.HandleFunc("POST /settings/notifications/push/subscribe", s.pushSubscribe)
 	mux.HandleFunc("POST /settings/notifications/push/unsubscribe", s.pushUnsubscribe)

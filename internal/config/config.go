@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/scott/castbot/internal/update"
@@ -41,6 +42,14 @@ type Config struct {
 	// so the stored owner choice, or prompt, still applies. The key is
 	// optional. A file without it still loads.
 	UpdateMode string
+
+	// Instance-level SMTP settings for alert emails.
+	SMTPHost string
+	SMTPPort int
+	SMTPUser string
+	SMTPPass string
+	SMTPFrom string
+	SMTPTLS  string
 }
 
 // Load reads CASTBOT_ENV_FILE (or castbot.env). The file must be mode 0600.
@@ -165,6 +174,50 @@ func LoadFile(path string) (Config, error) {
 		if mode, good := update.ParseMode(v); good {
 			cfg.UpdateMode = mode
 		}
+	}
+	cfg.SMTPHost = strings.TrimSpace(vals["CASTBOT_SMTP_HOST"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_HOST")); v != "" {
+		cfg.SMTPHost = v
+	}
+	cfg.SMTPUser = strings.TrimSpace(vals["CASTBOT_SMTP_USER"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_USER")); v != "" {
+		cfg.SMTPUser = v
+	}
+	cfg.SMTPPass = vals["CASTBOT_SMTP_PASS"]
+	if v, ok := os.LookupEnv("CASTBOT_SMTP_PASS"); ok && v != "" {
+		cfg.SMTPPass = v
+	}
+	cfg.SMTPFrom = strings.TrimSpace(vals["CASTBOT_SMTP_FROM"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_FROM")); v != "" {
+		cfg.SMTPFrom = v
+	}
+	smtpPortRaw := strings.TrimSpace(vals["CASTBOT_SMTP_PORT"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_PORT")); v != "" {
+		smtpPortRaw = v
+	}
+	smtpTLSRaw := strings.TrimSpace(vals["CASTBOT_SMTP_TLS"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_TLS")); v != "" {
+		smtpTLSRaw = v
+	}
+	if smtpPortRaw != "" {
+		port, perr := strconv.Atoi(smtpPortRaw)
+		if perr != nil || port < 1 || port > 65535 {
+			return Config{}, errors.New("CASTBOT_SMTP_PORT must be a number between 1 and 65535")
+		}
+		cfg.SMTPPort = port
+	} else if cfg.SMTPHost != "" {
+		cfg.SMTPPort = 587
+	}
+	if smtpTLSRaw != "" {
+		mode := strings.ToLower(smtpTLSRaw)
+		switch mode {
+		case "starttls", "implicit", "none":
+			cfg.SMTPTLS = mode
+		default:
+			return Config{}, errors.New("CASTBOT_SMTP_TLS must be starttls, implicit, or none")
+		}
+	} else if cfg.SMTPHost != "" {
+		cfg.SMTPTLS = "starttls"
 	}
 	// Propagate documented env-file keys that downstream packages read via
 	// os.Getenv (such as CASTBOT_OAUTH_* and CASTBOT_PROVIDER_KEY_*), keeping

@@ -222,6 +222,20 @@ func (d *Dispatcher) sender(kind string) (Sender, bool) {
 	return s, ok
 }
 
+// SendDirect invokes the currently registered Sender for chKind synchronously.
+// Callers must verify user ownership of targetID before calling SendDirect.
+func (d *Dispatcher) SendDirect(ctx context.Context, userID, chKind, targetID string, payload Payload) error {
+	if d == nil {
+		return &DeliveryError{Code: "dispatcher_unavailable", Permanent: true}
+	}
+	chKind = strings.ToLower(strings.TrimSpace(chKind))
+	sender, ok := d.sender(chKind)
+	if !ok {
+		return &DeliveryError{Code: "sender_unavailable", Permanent: true}
+	}
+	return sender.Send(ctx, userID, targetID, payload)
+}
+
 // Start launches the background worker loop. Calling Start while already
 // running is a no-op.
 func (d *Dispatcher) Start(ctx context.Context) {
