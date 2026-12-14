@@ -182,6 +182,19 @@ type GuestSharer interface {
 	ShareGuestRead(ctx context.Context, id string) error
 }
 
+// HostInfo describes host-level display metadata for the UI.
+type HostInfo struct {
+	Kind        string
+	RegionLabel string
+	ShowPricing bool
+}
+
+// MetaProvider is an optional interface for hosts that report their kind,
+// region label, and pricing visibility.
+type MetaProvider interface {
+	HostMeta() HostInfo
+}
+
 // Unreadable is one archive path the guest could not read.
 // Path is a relative archive name such as memory/notes.md. It has no contents.
 type Unreadable struct {

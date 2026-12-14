@@ -47,6 +47,23 @@ type MicroVM struct {
 	cache map[string]statusHit
 }
 
+var (
+	_ AgentHost     = (*MicroVM)(nil)
+	_ StateCopier   = (*MicroVM)(nil)
+	_ PartialCopier = (*MicroVM)(nil)
+	_ GuestSharer   = (*MicroVM)(nil)
+	_ MetaProvider  = (*MicroVM)(nil)
+)
+
+// HostMeta reports MicroVM host metadata for display.
+func (m *MicroVM) HostMeta() HostInfo {
+	return HostInfo{
+		Kind:        "microvm",
+		RegionLabel: DefaultRegion,
+		ShowPricing: true,
+	}
+}
+
 type statusHit struct {
 	at time.Time
 	vm Machine
