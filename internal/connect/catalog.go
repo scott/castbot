@@ -26,6 +26,8 @@ const (
 
 	RequestTTL = 60 // minutes, documented for callers that do not import time
 
+	// AuthNone sends no authentication header.
+	AuthNone = "none"
 	// AuthBearer sends Authorization: Bearer. It is the default.
 	AuthBearer = "bearer"
 	// AuthGitHub sends bearer on the API host, basic x-access-token on the
@@ -267,6 +269,9 @@ func VaultName(name string) bool {
 	if name == "" {
 		return false
 	}
+	if IsCustomVaultName(name) {
+		return true
+	}
 	for _, e := range Catalog() {
 		if strings.EqualFold(e.SecretName, name) {
 			return true
@@ -300,6 +305,9 @@ func ProviderEnv(name string) (string, bool) {
 // token names people paste as environment variables are, so a mistaken grant
 // cannot become an environment variable.
 func BlocksGuest(name string) bool {
+	if IsCustomVaultName(name) {
+		return true
+	}
 	_, ok := ProviderEnv(name)
 	return ok
 }
