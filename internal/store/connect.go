@@ -516,7 +516,8 @@ func (s *Store) finishSecret(ctx context.Context, userID, id, status string) (Se
 
 // CreateConnectApproval opens a host approval card for a mutating call.
 func (s *Store) CreateConnectApproval(ctx context.Context, userID, agentID, threadID, runID, connection, action, method, path, requestHash string, expires time.Time) (ConnectApproval, error) {
-	if _, ok := connect.Lookup(connection); !ok || action == "" || method == "" || !hashOK(requestHash) {
+	_, known := connect.Lookup(connection)
+	if (!known && !connect.CustomSlugOK(connection)) || action == "" || method == "" || !hashOK(requestHash) {
 		return ConnectApproval{}, ErrInvalid
 	}
 	agent, err := s.GetAgent(ctx, userID, agentID)
