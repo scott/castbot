@@ -13,6 +13,7 @@ import (
 	"github.com/scott/castbot/internal/agentskill"
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -42,6 +43,8 @@ type agentForm struct {
 	JobErr                        string
 	Color, ColorErr, Letter       string
 	CanDelegate                   bool
+	SupportsBrowser               bool
+	VisionSnapshots               bool
 	Colors                        []colorSwatch
 	Idle                          int
 	Advanced, Prefill             bool
@@ -124,6 +127,10 @@ func (s *Server) formFromAgent(ctx context.Context, user store.User, agent store
 	f.Title = agent.Title
 	f.Job = agent.Description
 	f.CanDelegate = agent.CanDelegate
+	f.SupportsBrowser = host.SupportsBrowser(agent.Size)
+	if f.SupportsBrowser {
+		f.VisionSnapshots, _ = s.store.AgentVisionSnapshots(ctx, user.ID, agent.ID)
+	}
 	f.SectionID = agent.SectionID
 	f.Model = agent.Model
 	f.HasAvatar = agent.AvatarPath != ""
@@ -305,6 +312,9 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 		}
 		return
 	}
+	if host.SupportsBrowser(f.Size) && f.VisionSnapshots {
+		_ = s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, true)
+	}
 	_, scopesPosted := r.Form["scopes"]
 	mergeScopes(&spec, f.Scopes, scopesPosted, nil)
 	if _, err := s.storeBundle(r.Context(), user.ID, agent.ID, spec, false); err != nil {
@@ -395,6 +405,14 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if host.SupportsBrowser(agent.Size) {
+		if err := s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, f.VisionSnapshots); err != nil {
+			if s.missing(w, err) {
+				return
+			}
+			return
+		}
+	}
 	before, err := s.store.EnabledConnections(r.Context(), user.ID, agent.ID)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -405,6 +423,9 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		if parsed, perr := castcfg.ParseYAML(current.YAML); perr == nil {
 			previous = parsed.Permissions
 		}
+	}
+	if host.SupportsBrowser(f.Size) && f.VisionSnapshots {
+		_ = s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, true)
 	}
 	_, scopesPosted := r.Form["scopes"]
 	mergeScopes(&spec, f.Scopes, scopesPosted, previous)
@@ -664,6 +685,7 @@ func (s *Server) readForm(r *http.Request, f agentForm) (agentForm, castcfg.Spec
 	f.Instructions = r.FormValue("instructions")
 	f.Job, _ = redactSecrets(strings.TrimSpace(r.FormValue("job")))
 	f.CanDelegate = r.FormValue("can_delegate") == "1"
+	f.VisionSnapshots = r.FormValue("vision_snapshots") == "1"
 	f.Version = r.FormValue("version")
 	f.GitHub = strings.TrimSpace(r.FormValue("github"))
 	f.Notice = ""

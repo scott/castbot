@@ -622,18 +622,18 @@ func resizeTarget(r *http.Request) string {
 
 func upgradeOffers(current string) []sizeOffer {
 	var out []sizeOffer
-	if host.Larger(current, "2:4096") {
+	if host.Larger(current, host.MediumSize) {
 		out = append(out, sizeOffer{
-			Value:  "2:4096",
+			Value:  host.MediumSize,
 			Title:  "Upgrade to Medium",
-			Detail: "2 vCPU / 4 GiB. Starts a new machine at this size and copies memory and workspace files.",
+			Detail: "2 vCPU / 4 GiB. Includes a lightweight browser session. Starts a new machine at this size and copies memory and workspace files.",
 		})
 	}
 	if host.Larger(current, host.LargeSize) {
 		out = append(out, sizeOffer{
 			Value:  host.LargeSize,
 			Title:  "Upgrade to Large",
-			Detail: "8 vCPU / 16 GiB. Starts a new machine at this size and copies memory and workspace files. The computer is on a large machine.",
+			Detail: "8 vCPU / 16 GiB. Starts a new machine at this size and copies memory and workspace files. Full desktop computer is on a large machine.",
 		})
 	}
 	return out

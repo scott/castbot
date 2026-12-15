@@ -166,7 +166,16 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
 		panel = "machine"
 	}
-	p.Computer = agent.Size == host.LargeSize
+	p.Computer = host.SupportsBrowser(agent.Size)
+	p.BrowserOnly = isBrowserOnly(agent.Size)
+	if p.BrowserOnly {
+		p.ComputerLabel = "Browser"
+	} else if p.Computer {
+		p.ComputerLabel = "Computer"
+	}
+	if p.Computer {
+		p.VisionSnapshots, _ = s.store.AgentVisionSnapshots(r.Context(), user.ID, agent.ID)
+	}
 	if panel == "computer" && !p.Computer {
 		panel = "machine"
 	}
@@ -322,7 +331,11 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	fileTitle, fileSub := s.fileGlance(r, user, agent, loc)
 	rows = append(rows, glanceRow{Title: fileTitle, Sub: fileSub, Href: base + "?panel=files"})
 	if p.Computer {
-		rows = append(rows, glanceRow{Title: "Computer", Sub: "Open the screen", Href: base + "?panel=computer"})
+		if p.BrowserOnly {
+			rows = append(rows, glanceRow{Title: "Browser", Sub: "Open the live browser", Href: base + "?panel=computer"})
+		} else {
+			rows = append(rows, glanceRow{Title: "Computer", Sub: "Open the screen", Href: base + "?panel=computer"})
+		}
 	}
 	p.Glance = rows
 }
