@@ -212,7 +212,7 @@
 <div class="body">
 <div class="cards" sse-swap="card" hx-swap="innerHTML">{{template "liveCards" .}}</div>
 <div sse-swap="approvals" hx-swap="none" hidden></div>
-<p class="stream" sse-swap="text" hx-swap="beforeend" hidden></p>
+<p class="stream" hidden></p>
 <div class="tools" sse-swap="tools" hx-swap="innerHTML">{{.Tools}}</div>
 <div class="beats-slot" sse-swap="log" hx-swap="innerHTML">{{.Log}}</div>
 <div class="md" id="md-{{.RunID}}" aria-busy="true" sse-swap="block" hx-swap="beforeend">{{.Blocks}}</div>

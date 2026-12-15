@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/md"
 	"github.com/scott/castbot/internal/store"
 	"github.com/scott/castbot/internal/turn"
 )
@@ -27,6 +28,13 @@ type liveSend struct {
 	lastTail   string
 	lastTailAt time.Time
 	heldTail   string
+	heldBlock  md.Block
+	heldHide   bool
+	heldFull   bool
+	heldLazy   bool
+	splitPos   int
+	splitUncom int
+	hadClosed  bool
 	csrf       string
 	stopID     string
 	viewer     store.User
@@ -91,6 +99,10 @@ func (s *Server) primeLive(ctx context.Context, user store.User, st *liveSend, c
 				st.fold.apply(ev)
 			}
 		}
+		closed, _, safeBytes, safeClosed := md.SplitIncremental(st.fold.answer())
+		st.splitPos = safeBytes
+		st.splitUncom = len(closed) - safeClosed
+		st.hadClosed = len(closed) > 0
 	}
 	out, elapsed := s.activityNow(st)
 	st.noteAct(out, elapsed)
@@ -195,10 +207,26 @@ func (s *Server) syncActivity(w io.Writer, st *liveSend) error {
 	return st.putAct(nil, w, out, elapsed)
 }
 
+func renderTailHTML(tail md.Block, hideThread, hasFull bool) string {
+	inner := ""
+	if strings.TrimSpace(tail.Raw) != "" {
+		inner = md.RenderTail(tail)
+	}
+	if hideThread {
+		if inner == "" && hasFull {
+			inner = `<span class="caret" aria-hidden="true"></span>`
+		}
+	} else {
+		inner = strings.ReplaceAll(inner, `<span class="caret" aria-hidden="true"></span>`, "")
+	}
+	return inner
+}
+
 // emitTail sends the open markdown immediately on the first frame and on
 // a block, tool, or approval. Other text chunks are held so the tail is
 // swapped at most once per tailGap.
 func (st *liveSend) emitTail(w io.Writer, inner string, immediate bool) error {
+	st.heldLazy = false
 	if !immediate && !st.lastTailAt.IsZero() && time.Since(st.lastTailAt) < tailGap {
 		if inner == st.lastTail {
 			st.heldTail = ""
@@ -210,8 +238,34 @@ func (st *liveSend) emitTail(w io.Writer, inner string, immediate bool) error {
 	return st.sendTail(w, inner)
 }
 
+// emitTailLazy defers md.RenderTail until a frame is actually sent or flushed,
+// avoiding wasted Markdown and HTML parse passes during the tailGap window.
+func (st *liveSend) emitTailLazy(w io.Writer, tail md.Block, hideThread, hasFull, immediate bool) error {
+	if !immediate && !st.lastTailAt.IsZero() && time.Since(st.lastTailAt) < tailGap {
+		st.heldBlock = tail
+		st.heldHide = hideThread
+		st.heldFull = hasFull
+		st.heldLazy = true
+		if strings.TrimSpace(tail.Raw) != "" {
+			st.heldTail = tail.Raw
+		} else if hideThread && hasFull {
+			st.heldTail = `<span class="caret" aria-hidden="true"></span>`
+		} else {
+			st.heldTail = ""
+			st.heldLazy = false
+		}
+		return nil
+	}
+	st.heldLazy = false
+	return st.sendTail(w, renderTailHTML(tail, hideThread, hasFull))
+}
+
 // flushTail writes a tail that was held for the cadence window.
 func (st *liveSend) flushTail(w io.Writer) error {
+	if st.heldLazy {
+		st.heldLazy = false
+		return st.sendTail(w, renderTailHTML(st.heldBlock, st.heldHide, st.heldFull))
+	}
 	if st.heldTail == "" {
 		return nil
 	}
@@ -220,6 +274,7 @@ func (st *liveSend) flushTail(w io.Writer) error {
 
 func (st *liveSend) sendTail(w io.Writer, inner string) error {
 	st.heldTail = ""
+	st.heldLazy = false
 	if inner == st.lastTail {
 		return nil
 	}

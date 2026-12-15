@@ -74,6 +74,8 @@ func transformDoc(n *nethtml.Node, resolveLink func(string) string, seenIDs map[
 				wrapCode(c, false)
 			case "table":
 				wrapTable(c)
+			case "th", "td":
+				markNumCell(c)
 			}
 			if c.Parent != nil {
 				transformDoc(c, resolveLink, seenIDs)
@@ -81,7 +83,6 @@ func transformDoc(n *nethtml.Node, resolveLink func(string) string, seenIDs map[
 		}
 		c = next
 	}
-	markNums(n)
 }
 
 func assignHeadingID(n *nethtml.Node, seen map[string]int) {

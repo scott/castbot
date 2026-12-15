@@ -17,8 +17,18 @@ type Block struct {
 // Split divides src into blocks that can no longer change and one open tail.
 // Growing src only appends to the closed list. A closed block's raw text stays put.
 func Split(src string) (closed []Block, tail Block) {
+	closed, tail, _, _ = SplitIncremental(src)
+	return closed, tail
+}
+
+// SplitIncremental divides src into closed blocks and one open tail, and also
+// returns safeBytes (a complete-line byte offset where no block is open) and
+// safeClosed (the number of closed blocks located strictly before safeBytes).
+// Callers streaming growing text can advance their slice by safeBytes on each
+// chunk instead of re-splitting the entire prefix from byte 0.
+func SplitIncremental(src string) (closed []Block, tail Block, safeBytes int, safeClosed int) {
 	if src == "" {
-		return nil, Block{}
+		return nil, Block{}, 0, 0
 	}
 	ended := strings.HasSuffix(src, "\n")
 	lines := strings.Split(src, "\n")
@@ -37,47 +47,76 @@ func Split(src string) (closed []Block, tail Block) {
 	}
 
 	var cur *Block
+	var curBuf strings.Builder
+	startBlock := func(b Block) {
+		curBuf.Reset()
+		curBuf.WriteString(b.Raw)
+		b.Raw = ""
+		cur = &b
+	}
+	finishCur := func() Block {
+		b := *cur
+		b.Raw = curBuf.String()
+		return b
+	}
 	commit := func() {
 		if cur == nil {
 			return
 		}
-		closed = append(closed, *cur)
+		closed = append(closed, finishCur())
 		cur = nil
+		curBuf.Reset()
 	}
 	add := func(line string) {
-		if cur.Raw == "" {
-			cur.Raw = line
+		if curBuf.Len() == 0 {
+			curBuf.WriteString(line)
 			return
 		}
-		cur.Raw += "\n" + line
+		curBuf.WriteByte('\n')
+		curBuf.WriteString(line)
 	}
 
+	pos := 0
 	for _, line := range complete {
+		lineStart := pos
+		lineEnd := pos + len(line) + 1
+		pos = lineEnd
+
 		if cur != nil && cur.Kind == "fence" {
 			add(line)
 			if fenceClose(line, cur.Mark) {
 				cur.Open = false
 				commit()
+				safeBytes = lineEnd
+				safeClosed = len(closed)
 			}
 			continue
 		}
 		if isBlank(line) {
 			commit()
+			safeBytes = lineEnd
+			safeClosed = len(closed)
 			continue
 		}
 		if ok, mark, lang := fenceOpen(line); ok {
 			commit()
-			cur = &Block{Kind: "fence", Raw: line, Lang: lang, Mark: mark, Open: true}
+			safeBytes = lineStart
+			safeClosed = len(closed)
+			startBlock(Block{Kind: "fence", Raw: line, Lang: lang, Mark: mark, Open: true})
 			continue
 		}
 		if isATX(line) {
 			commit()
 			closed = append(closed, Block{Kind: "heading", Raw: line})
+			safeBytes = lineEnd
+			safeClosed = len(closed)
 			continue
 		}
 		if isRule(line) {
 			commit()
 			closed = append(closed, Block{Kind: "rule", Raw: line})
+			safeBytes = lineEnd
+			safeClosed = len(closed)
 			continue
 		}
 		if cur != nil && cur.Kind == "list" && (isList(line) || isCont(line)) {
@@ -97,26 +136,29 @@ func Split(src string) (closed []Block, tail Block) {
 			continue
 		}
 		commit()
+		safeBytes = lineStart
+		safeClosed = len(closed)
 		switch {
 		case isList(line):
-			cur = &Block{Kind: "list", Raw: line}
+			startBlock(Block{Kind: "list", Raw: line})
 		case isQuote(line):
-			cur = &Block{Kind: "quote", Raw: line}
+			startBlock(Block{Kind: "quote", Raw: line})
 		case isTable(line):
-			cur = &Block{Kind: "table", Raw: line}
+			startBlock(Block{Kind: "table", Raw: line})
 		default:
-			cur = &Block{Kind: "para", Raw: line}
+			startBlock(Block{Kind: "para", Raw: line})
 		}
 	}
 
 	if !hasPartial {
 		if cur != nil {
-			if cur.Kind == "fence" {
-				cur.Open = true
+			out := finishCur()
+			if out.Kind == "fence" {
+				out.Open = true
 			}
-			return closed, *cur
+			return closed, out, safeBytes, safeClosed
 		}
-		return closed, Block{}
+		return closed, Block{}, safeBytes, safeClosed
 	}
 
 	if cur != nil && cur.Kind == "fence" {
@@ -124,30 +166,31 @@ func Split(src string) (closed []Block, tail Block) {
 			add(partial)
 			cur.Open = false
 			commit()
-			return closed, Block{}
+			return closed, Block{}, safeBytes, safeClosed
 		}
 		add(partial)
-		cur.Open = true
-		return closed, *cur
+		out := finishCur()
+		out.Open = true
+		return closed, out, safeBytes, safeClosed
 	}
 	if ok, mark, lang := fenceOpen(partial); ok {
 		commit()
-		return closed, Block{Kind: "fence", Raw: partial, Lang: lang, Mark: mark, Open: true}
+		return closed, Block{Kind: "fence", Raw: partial, Lang: lang, Mark: mark, Open: true}, safeBytes, safeClosed
 	}
 	if cur != nil && sameKind(cur, partial) {
 		add(partial)
-		out := *cur
+		out := finishCur()
 		if out.Kind == "fence" {
 			out.Open = true
 		}
-		return closed, out
+		return closed, out, safeBytes, safeClosed
 	}
 	if blockStart(partial) || cur == nil || (cur.Kind == "para" && blockStart(partial)) {
 		commit()
-		return closed, partialBlock(partial)
+		return closed, partialBlock(partial), safeBytes, safeClosed
 	}
 	add(partial)
-	return closed, *cur
+	return closed, finishCur(), safeBytes, safeClosed
 }
 
 func sameKind(cur *Block, line string) bool {

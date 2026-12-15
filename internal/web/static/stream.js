@@ -20,10 +20,11 @@
     return el.scrollHeight - el.scrollTop - el.clientHeight < 64;
   }
   document.addEventListener("scroll", function (ev) {
-    var el = box();
-    if (!el) return;
-    if (ev.target === el || ev.target === document) stick = nearBottom(el);
-  }, true);
+    var t = ev.target;
+    if (t !== document && !(t && t.classList && t.classList.contains("ch-body"))) return;
+    var el = t === document ? box() : t;
+    if (el) stick = nearBottom(el);
+  }, { capture: true, passive: true });
   function pinRetry() {
     var el = box();
     var btns = el && el.querySelectorAll(".calm button, .errbox button");
@@ -31,9 +32,10 @@
     if (!el || !btn) return;
     var a = el.getBoundingClientRect();
     var b = btn.getBoundingClientRect();
-    if (b.bottom > a.bottom) el.scrollTop += Math.ceil(b.bottom - a.bottom);
-    b = btn.getBoundingClientRect();
-    if (b.top < a.top) el.scrollTop -= Math.ceil(a.top - b.top);
+    var delta = 0;
+    if (b.bottom > a.bottom) delta = Math.ceil(b.bottom - a.bottom);
+    else if (b.top < a.top) delta = -Math.ceil(a.top - b.top);
+    if (delta !== 0) el.scrollTop += delta;
   }
   function settle() {
     scroll();
@@ -43,19 +45,27 @@
       requestAnimationFrame(pinRetry);
     });
   }
+  function updateSeq(bubble, id) {
+    if (!bubble || !id) return;
+    bubble.setAttribute("data-seq", id);
+    // A plain id is frame 0. Keep the dot so a reconnect does not skip the rest of the batch.
+    var resume = id.indexOf(".") >= 0 ? id : id + ".0";
+    bubble.setAttribute("sse-connect", "/runs/" + bubble.id.slice(4) + "/events?after=" + resume);
+  }
   document.addEventListener("htmx:sseMessage", function (ev) {
     var t = ev.target, d = ev.detail || {}, id = d.lastEventId || (d.event && d.event.lastEventId) || "";
     var bubble = t && t.closest ? t.closest(".pending") : null;
-    if (bubble && id) {
-      bubble.setAttribute("data-seq", id);
-      // A plain id is frame 0. Keep the dot so a reconnect does not skip the rest of the batch.
-      var resume = id.indexOf(".") >= 0 ? id : id + ".0";
-      bubble.setAttribute("sse-connect", "/runs/" + bubble.id.slice(4) + "/events?after=" + resume);
-    }
+    updateSeq(bubble, id);
     if (d.type === "fail") settle();
     else if ((t && t.closest && t.closest("#msgs")) || d.type === "done") scrollSoon();
   });
-  document.addEventListener("htmx:afterSettle", function () { pinRetry(); });
+  document.addEventListener("htmx:afterSettle", function (ev) {
+    var t = ev.detail && ev.detail.target;
+    if (t && t.closest && t.closest(".pending")) return;
+    if (t && (t.id === "msgs" || t.id === "stage" || (t.classList && (t.classList.contains("fail-slot") || t.classList.contains("errbox") || t.classList.contains("calm"))))) {
+      pinRetry();
+    }
+  });
   document.addEventListener("htmx:afterSwap", function (ev) {
     var t = ev.detail && ev.detail.target;
     if (!t) return;
@@ -125,7 +135,19 @@
   });
   document.addEventListener("htmx:sseOpen", function (ev) {
     var t = ev.target;
-    if (t && t.closest && t.closest(".pending")) clearReconnect();
+    var bubble = t && t.closest ? t.closest(".pending") : null;
+    if (!bubble) return;
+    clearReconnect();
+    var src = ev.detail && ev.detail.source;
+    if (src && !src.__castbotTextBound) {
+      src.__castbotTextBound = true;
+      src.addEventListener("text", function (e) {
+        if (!document.body.contains(bubble)) return;
+        updateSeq(bubble, e.lastEventId || "");
+        var sink = bubble.querySelector(".stream");
+        if (sink && e.data) sink.insertAdjacentHTML("beforeend", e.data);
+      });
+    }
   });
   document.addEventListener("click", function (ev) {
     var b = ev.target && ev.target.closest && ev.target.closest("#netbar-retry");

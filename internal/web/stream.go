@@ -180,6 +180,16 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 	if err := s.primeLive(r.Context(), account, st, cur); err != nil {
 		return
 	}
+	lastApprovalVer := s.approvalVersion()
+	lastCardCheck := time.Now()
+	pollTimer := time.NewTimer(time.Hour)
+	if !pollTimer.Stop() {
+		select {
+		case <-pollTimer.C:
+		default:
+		}
+	}
+	defer pollTimer.Stop()
 	for {
 		// A revoked grant must close on the hub wake, not on the next keepalive.
 		if party.shared {
@@ -222,7 +232,11 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			flush()
 		}
 		delivered := false
+		sawPermission := false
 		for _, ev := range events {
+			if ev.Kind == "permission" {
+				sawPermission = true
+			}
 			if ev.Kind != "done" && ev.Kind != "error" {
 				if err := s.writeSidebar(r.Context(), w, user, runRow, from(r).CSRF); err != nil {
 					return
@@ -258,8 +272,13 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			flush()
 			return
 		}
-		if err := s.writePartyCards(r.Context(), w, account, user, party.shared, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
-			return
+		curApprovalVer := s.approvalVersion()
+		if sawPermission || curApprovalVer != lastApprovalVer || time.Since(lastCardCheck) >= time.Second {
+			if err := s.writePartyCards(r.Context(), w, account, user, party.shared, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
+				return
+			}
+			lastApprovalVer = curApprovalVer
+			lastCardCheck = time.Now()
 		}
 		if err := s.refreshLive(r.Context(), account, st); err != nil {
 			return
@@ -303,6 +322,14 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			flush()
 		}
+		waitFor := st.tailDelay(500 * time.Millisecond)
+		if !pollTimer.Stop() {
+			select {
+			case <-pollTimer.C:
+			default:
+			}
+		}
+		pollTimer.Reset(waitFor)
 		select {
 		case <-r.Context().Done():
 			return
@@ -319,7 +346,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			case <-timer.C:
 			}
 		case <-signals:
-		case <-time.After(st.tailDelay(200 * time.Millisecond)):
+		case <-pollTimer.C:
 		}
 	}
 }
@@ -539,9 +566,10 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 	if err != nil {
 		return err
 	}
+	pres := s.newApprovalPresenter(ctx, viewer, csrf)
 	var cards []cardView
 	for _, row := range rows {
-		cards = append(cards, s.presentApproval(ctx, row, viewer, csrf))
+		cards = append(cards, pres.present(row))
 	}
 	secrets := s.secretCardViews(ctx, account, runRow.AgentID, csrf)
 	cards = append(cards, s.connectCardViews(ctx, account, runRow.AgentID, csrf)...)
@@ -583,40 +611,47 @@ func (s *Server) calmLive(ctx context.Context, user store.User, runRow store.Run
 }
 
 func (s *Server) writeMarkdownProgress(fw *frameWriter, st *liveSend, ev store.RunEvent) error {
-	before, beforeBeats := st.fold.apply(ev)
+	_, beforeBeats := st.fold.apply(ev)
 	answer := st.fold.answer()
 	beats := st.fold.beats()
 	full := st.fold.body()
-	prev, _ := md.Split(before)
-	closed, tail := md.Split(answer)
 	if len(beats) != beforeBeats {
 		logHTML := string(beatsHTML(beats, false))
-		if len(prev) > 0 {
+		if st.hadClosed {
 			logHTML += `<div id="md-` + html.EscapeString(st.run.ID) + `" hx-swap-oob="innerHTML"></div>`
-			prev = nil
+			st.hadClosed = false
 		}
+		st.splitPos = 0
+		st.splitUncom = 0
 		if err := fw.write("log", logHTML); err != nil {
 			return err
 		}
 	}
+	if st.splitPos > len(answer) {
+		st.splitPos = 0
+		st.splitUncom = 0
+	}
+	closed, tail, safeBytes, safeClosed := md.SplitIncremental(answer[st.splitPos:])
+	startIdx := st.splitUncom
+	if startIdx > len(closed) {
+		startIdx = len(closed)
+	}
+	newClosed := closed[startIdx:]
+	st.splitPos += safeBytes
+	st.splitUncom = len(closed) - safeClosed
+	if st.splitUncom < 0 {
+		st.splitUncom = 0
+	}
+	if len(newClosed) > 0 {
+		st.hadClosed = true
+	}
 	out, elapsed := s.activityNow(st)
-	inner := ""
-	if strings.TrimSpace(tail.Raw) != "" {
-		inner = md.RenderTail(tail)
-	}
-	if out.HideThread {
-		if inner == "" && strings.TrimSpace(full) != "" {
-			inner = `<span class="caret" aria-hidden="true"></span>`
-		}
-	} else {
-		inner = strings.ReplaceAll(inner, `<span class="caret" aria-hidden="true"></span>`, "")
-	}
-	immediate := len(closed) > len(prev) || ev.Kind == "tool" || st.pending || len(beats) != beforeBeats
-	if err := st.emitTail(fw.w, inner, immediate); err != nil {
+	immediate := len(newClosed) > 0 || ev.Kind == "tool" || st.pending || len(beats) != beforeBeats
+	if err := st.emitTailLazy(fw.w, tail, out.HideThread, strings.TrimSpace(full) != "", immediate); err != nil {
 		return err
 	}
-	for i := len(prev); i < len(closed); i++ {
-		if err := fw.write("block", md.Render(closed[i].Raw)); err != nil {
+	for _, blk := range newClosed {
+		if err := fw.write("block", md.Render(blk.Raw)); err != nil {
 			return err
 		}
 	}

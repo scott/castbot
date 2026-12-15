@@ -222,7 +222,9 @@
         custom.checked = true;
       }
     });
-    document.body.addEventListener("htmx:afterSwap", function () {
+    document.body.addEventListener("htmx:afterSwap", function (ev) {
+      var t = ev.detail && ev.detail.target;
+      if (t && t.closest && t.closest(".pending")) return;
       syncAllChatRouteProviders();
       var prev = document.getElementById("routine-preview");
       var save = document.getElementById("routine-save");
@@ -1398,7 +1400,9 @@ document.addEventListener("search", function (ev) {
   if (ev.target && ev.target.id === "approval-filter") filterApprovals();
 });
 
-document.addEventListener("htmx:afterSettle", function () {
+document.addEventListener("htmx:afterSettle", function (ev) {
+  var t = ev.detail && ev.detail.target;
+  if (t && t.closest && t.closest(".pending")) return;
   filterApprovals();
   armToasts();
   watchSettings();

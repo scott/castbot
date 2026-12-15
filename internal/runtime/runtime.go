@@ -254,50 +254,35 @@ func (c *HTTPClient) Respond(ctx context.Context, requestID string, allow bool) 
 type httpStream struct {
 	body   io.ReadCloser
 	reader *bufio.Reader
-	buf    strings.Builder
 }
 
 func (s *httpStream) Close() error { return s.body.Close() }
 
 func (s *httpStream) Next() (Frame, error) {
+	var block strings.Builder
 	for {
-		if block, ok := takeBlock(&s.buf); ok {
-			if strings.TrimSpace(block) == "" {
-				continue
-			}
-			return parseBlock(block), nil
-		}
-		chunk := make([]byte, 1024)
-		n, err := s.reader.Read(chunk)
-		if n > 0 {
-			s.buf.Write(chunk[:n])
-		}
+		line, err := s.reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				if s.buf.Len() == 0 {
+				if line == "" && block.Len() == 0 {
 					return Frame{}, io.EOF
 				}
 				return Frame{}, io.ErrUnexpectedEOF
 			}
 			return Frame{}, err
 		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			if block.Len() == 0 {
+				continue
+			}
+			return parseBlock(block.String()), nil
+		}
+		if block.Len() > 0 {
+			block.WriteByte('\n')
+		}
+		block.WriteString(trimmed)
 	}
-}
-
-func takeBlock(buf *strings.Builder) (string, bool) {
-	raw := buf.String()
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	i := strings.Index(raw, "\n\n")
-	if i < 0 {
-		buf.Reset()
-		buf.WriteString(raw)
-		return "", false
-	}
-	block := raw[:i]
-	rest := raw[i+2:]
-	buf.Reset()
-	buf.WriteString(rest)
-	return block, true
 }
 
 func parseBlock(block string) Frame {
