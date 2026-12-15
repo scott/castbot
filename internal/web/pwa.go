@@ -1,11 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/scott/castbot/internal/notify"
 	"github.com/scott/castbot/internal/store"
@@ -42,11 +44,16 @@ const pwaManifestJSON = `{
 }
 `
 
+var (
+	pwaManifestBytes = []byte(pwaManifestJSON)
+	pwaManifestETag  = `"` + contentTag(pwaManifestBytes) + `"`
+)
+
 func (s *Server) serveManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(pwaManifestJSON))
+	w.Header().Set("ETag", pwaManifestETag)
+	http.ServeContent(w, r, "manifest.webmanifest", time.Time{}, bytes.NewReader(pwaManifestBytes))
 }
 
 func (s *Server) serveServiceWorker(w http.ResponseWriter, r *http.Request) {
@@ -58,8 +65,8 @@ func (s *Server) serveServiceWorker(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Service-Worker-Allowed", "/")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(asset.body)
+	w.Header().Set("ETag", `"`+asset.tag+`"`)
+	http.ServeContent(w, r, "sw.js", time.Time{}, bytes.NewReader(asset.body))
 }
 
 func (s *Server) vapidKey(w http.ResponseWriter, r *http.Request) {

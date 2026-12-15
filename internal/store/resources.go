@@ -741,6 +741,48 @@ func (s *Store) ListMessages(ctx context.Context, userID, threadID string) ([]Me
 	return scanMessages(rows)
 }
 
+// ListMessagesPage returns up to limit messages in chronological order for one
+// of the caller's threads, plus whether older messages remain. When beforeID is
+// empty, the newest limit messages are returned. When beforeID is set, messages
+// inserted before beforeID's rowid are returned.
+func (s *Store) ListMessagesPage(ctx context.Context, userID, threadID, beforeID string, limit int) ([]Message, bool, error) {
+	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	q := `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE user_id = ? AND thread_id = ?`
+	args := []any{userID, threadID}
+	if strings.TrimSpace(beforeID) != "" {
+		q += ` AND rowid < (SELECT rowid FROM messages WHERE id = ? AND user_id = ? AND thread_id = ?)`
+		args = append(args, beforeID, userID, threadID)
+	}
+	q += ` ORDER BY rowid DESC LIMIT ?`
+	args = append(args, limit+1)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	list, err := scanMessages(rows)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := false
+	if len(list) > limit {
+		hasMore = true
+		list = list[:limit]
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, hasMore, nil
+}
+
 // MessagesAfter returns messages on the owner's thread inserted after sinceID.
 // The cutoff is the message rowid, not the random id. An unknown sinceID
 // matches nothing, so a bad cursor does not replay the thread. An empty

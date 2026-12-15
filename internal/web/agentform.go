@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/scott/castbot/internal/agentfile"
 	"github.com/scott/castbot/internal/agentskill"
@@ -1060,8 +1062,8 @@ func (s *Server) agentAvatar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	w.Header().Set("ETag", `"`+contentTag(body)+`"`)
+	http.ServeContent(w, r, id, time.Time{}, bytes.NewReader(body))
 }
 
 func (s *Server) showForm(w http.ResponseWriter, r *http.Request, user store.User, f agentForm, status int) {

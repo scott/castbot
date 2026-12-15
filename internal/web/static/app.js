@@ -1,33 +1,4 @@
 (function () {
-  var root = document.documentElement;
-  var mode = root.getAttribute("data-theme") || "system";
-
-  function systemLight() {
-    return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-  }
-
-  function applyTheme() {
-    var light = mode === "light" || (mode === "system" && systemLight());
-    root.classList.toggle("light", light);
-  }
-
-  document.addEventListener("change", function (ev) {
-    var input = ev.target;
-    if (!input || input.name !== "theme" || !input.form || input.form.id !== "theme-form") {
-      return;
-    }
-    mode = input.value;
-    applyTheme();
-    if (input.form.requestSubmit) {
-      input.form.requestSubmit();
-    }
-  });
-
-  applyTheme();
-  if (mode === "system" && window.matchMedia) {
-    window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
-  }
-
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) {
       return;
@@ -1241,13 +1212,21 @@ function armToasts(root) {
       }
       node.setAttribute("data-armed", "1");
       window.setTimeout(function () {
-        node.hidden = true;
+        if (node.parentNode) {
+          node.remove();
+        }
       }, 8000);
     })(nodes[i]);
   }
 }
 
+var settingsObserver = null;
+
 function watchSettings() {
+  if (settingsObserver) {
+    settingsObserver.disconnect();
+    settingsObserver = null;
+  }
   if (location.pathname !== "/settings" || !("IntersectionObserver" in window)) {
     return;
   }
@@ -1282,6 +1261,7 @@ function watchSettings() {
       }
     }
   }, { threshold: [0.3, 0.6] });
+  settingsObserver = obs;
   for (var n = 0; n < sections.length; n++) {
     obs.observe(sections[n]);
   }
@@ -1445,7 +1425,7 @@ document.addEventListener("click", function (ev) {
   if (dismiss) {
     var toast = dismiss.closest(".toast");
     if (toast) {
-      toast.hidden = true;
+      toast.remove();
     }
     return;
   }
@@ -1526,6 +1506,9 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   if (document.body && document.body.getAttribute("data-agent")) {
     window.setInterval(function () {
+      if (document.hidden) {
+        return;
+      }
       var agent = document.body.getAttribute("data-agent");
       if (!agent) {
         return;
@@ -1545,16 +1528,6 @@ document.addEventListener("DOMContentLoaded", function () {
         })
         .catch(function () {});
     }, 8000);
-  }
-});
-
-document.body && document.body.addEventListener("htmx:afterRequest", function (ev) {
-  var elt = ev.detail && ev.detail.elt;
-  if (elt && elt.id === "composer" && ev.detail.successful) {
-    var key = draftKey();
-    if (key) {
-      sessionSet(key, "");
-    }
   }
 });
 
