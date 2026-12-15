@@ -199,6 +199,8 @@ type page struct {
 	AgentCount          int
 	Usage               string
 	UsageLines          []usageLine
+	ModelUsage          modelUsageView
+	AgentBudget         agentBudgetView
 	ShowPricing         bool
 	HostKind            string
 	Glance              []glanceRow

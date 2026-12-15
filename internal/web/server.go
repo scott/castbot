@@ -527,6 +527,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /groups/{id}/messages", s.groupPost)
 	mux.HandleFunc("POST /sections/{id}/fold", s.sectionFold)
 	mux.HandleFunc("POST /settings/appearance", s.saveTheme)
+	mux.HandleFunc("POST /settings/budget", s.saveAccountBudget)
+	mux.HandleFunc("POST /settings/budget/agent", s.saveAgentBudget)
 	mux.HandleFunc("GET /settings/password", s.passwordForm)
 	mux.HandleFunc("POST /settings/password", s.savePassword)
 	mux.HandleFunc("GET /settings/email", s.stubEmail)

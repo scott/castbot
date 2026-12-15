@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 47
+const SchemaVersion = 48
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -596,6 +596,10 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	}
 	// Version 47 records per-call model token usage and estimated spend.
 	if err := s.migrateV47(); err != nil {
+		return err
+	}
+	// Version 48 stores account and per-agent hard spend budget caps.
+	if err := s.migrateV48(); err != nil {
 		return err
 	}
 	return nil

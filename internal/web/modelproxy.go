@@ -104,6 +104,12 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.finishModelCall(agent.ID)
+	if r.Method == http.MethodPost {
+		if block := s.checkModelBudget(r.Context(), userID, agent, route.Key); block != nil {
+			writeBudgetExceeded(w, block)
+			return
+		}
+	}
 	var value string
 	var base string
 	if isOllama {
