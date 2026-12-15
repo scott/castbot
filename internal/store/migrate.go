@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 46
+const SchemaVersion = 47
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -592,6 +592,10 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 46 adds external chat threads, inbound chat routes,
 	// thread links, event deduplication, and inbound run delivery tracking.
 	if err := s.migrateV46(); err != nil {
+		return err
+	}
+	// Version 47 records per-call model token usage and estimated spend.
+	if err := s.migrateV47(); err != nil {
 		return err
 	}
 	return nil
