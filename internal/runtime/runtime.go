@@ -131,20 +131,24 @@ func (c *HTTPClient) SetToken(token string) { c.token = token }
 // The value is not logged.
 func (c *HTTPClient) SetEdgeToken(token string) { c.edge = token }
 
-// NewHTTP returns a client for one runtime base URL.
+var sharedRuntimeHTTP = &http.Client{
+	Transport: &http.Transport{
+		DisableCompression:    true,
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 45 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	},
+}
+
+// NewHTTP returns a client for one runtime base URL backed by a pooled keep-alive transport.
 func NewHTTP(base string) *HTTPClient {
 	return &HTTPClient{
-		base: strings.TrimRight(base, "/"),
-		client: &http.Client{Transport: &http.Transport{
-			DisableKeepAlives:  true,
-			DisableCompression: true,
-			Proxy:              http.ProxyFromEnvironment,
-			// Approve waits up to the 45s decision deadline. A shorter
-			// header timeout would cut that call off.
-			ResponseHeaderTimeout: 45 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		}},
+		base:   strings.TrimRight(base, "/"),
+		client: sharedRuntimeHTTP,
 	}
 }
 

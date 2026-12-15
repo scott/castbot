@@ -20,20 +20,34 @@ const (
 // prepareModelBody rewrites the upstream model id and, for streaming
 // OpenAI-compatible /chat/completions calls, asks the provider to emit a final
 // usage chunk when stream_options.include_usage is not already configured.
+// Uses json.RawMessage so large messages/tools payloads are not decoded or re-encoded.
 func prepareModelBody(body []byte, cleanedPath, apiModel string) []byte {
-	var doc map[string]any
+	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil || doc == nil {
 		return body
 	}
-	doc["model"] = apiModel
+	modelRaw, err := json.Marshal(apiModel)
+	if err != nil {
+		return body
+	}
+	doc["model"] = modelRaw
 	if cleanedPath == "/chat/completions" {
-		if stream, ok := doc["stream"].(bool); ok && stream {
-			switch opts := doc["stream_options"].(type) {
-			case nil:
-				doc["stream_options"] = map[string]any{"include_usage": true}
-			case map[string]any:
-				if _, exists := opts["include_usage"]; !exists {
-					opts["include_usage"] = true
+		if rawStream, ok := doc["stream"]; ok {
+			var stream bool
+			if json.Unmarshal(rawStream, &stream) == nil && stream {
+				rawOpts, hasOpts := doc["stream_options"]
+				if !hasOpts || string(bytes.TrimSpace(rawOpts)) == "null" {
+					doc["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+				} else {
+					var opts map[string]json.RawMessage
+					if json.Unmarshal(rawOpts, &opts) == nil && opts != nil {
+						if _, exists := opts["include_usage"]; !exists {
+							opts["include_usage"] = json.RawMessage(`true`)
+							if enc, err := json.Marshal(opts); err == nil {
+								doc["stream_options"] = enc
+							}
+						}
+					}
 				}
 			}
 		}

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/scott/castbot/internal/host"
@@ -55,9 +56,30 @@ func (s *Server) drainStatus(ctx context.Context) {
 	jobs := s.statusWant
 	s.statusWant = nil
 	s.statusMu.Unlock()
-	for _, job := range jobs {
-		_ = s.refreshMachineStatus(ctx, job.userID, job.agentID, false)
+	if len(jobs) == 0 {
+		return
 	}
+	if len(jobs) == 1 {
+		for _, job := range jobs {
+			_ = s.refreshMachineStatus(ctx, job.userID, job.agentID, false)
+		}
+		return
+	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(j statusJob) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = s.refreshMachineStatus(ctx, j.userID, j.agentID, false)
+		}(job)
+	}
+	wg.Wait()
 }
 
 // refreshMachineStatus reads Status and copies it onto the saved row.

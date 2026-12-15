@@ -1101,22 +1101,34 @@ func (d *DockerHost) sweepIdle(ctx context.Context) {
 	}
 	d.actMu.Unlock()
 
+	if len(due) == 0 {
+		return
+	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for _, id := range due {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		checkNow := d.now()
-		d.actMu.Lock()
-		entry, ok := d.activity[id]
-		stillIdle := ok && entry.isIdleAt(checkNow)
-		d.actMu.Unlock()
-		if !stillIdle {
-			continue
-		}
-		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, _ = d.Pause(pctx, id)
-		cancel()
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(containerID string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			checkNow := d.now()
+			d.actMu.Lock()
+			entry, ok := d.activity[containerID]
+			stillIdle := ok && entry.isIdleAt(checkNow)
+			d.actMu.Unlock()
+			if !stillIdle {
+				return
+			}
+			pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			_, _ = d.Pause(pctx, containerID)
+			cancel()
+		}(id)
 	}
+	wg.Wait()
 }
 
 func (e *containerActivity) isIdleAt(now time.Time) bool {

@@ -3,15 +3,12 @@ package castlet
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -465,21 +462,9 @@ func (s *Supervisor) writeForwardJSON(w http.ResponseWriter, code int, body []by
 }
 
 func (s *Supervisor) egressClient(timeout time.Duration) (*http.Client, error) {
-	transport := &http.Transport{
-		Proxy:               nil,
-		TLSHandshakeTimeout: 10 * time.Second,
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-	}
-	if s.cfg.CAFile != "" {
-		raw, err := os.ReadFile(s.cfg.CAFile)
-		if err != nil {
-			return nil, errors.New("egress unavailable")
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(raw) {
-			return nil, errors.New("egress unavailable")
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	transport, err := s.sharedTransport(false)
+	if err != nil {
+		return nil, errors.New("egress unavailable")
 	}
 	return &http.Client{
 		Transport: transport,
