@@ -286,7 +286,7 @@ func mcpListNode(old *yaml.Node, enabled []string) *yaml.Node {
 	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	ours := map[string]bool{connect.RequestTool: true, connect.GitHub: true, connect.DigitalOcean: true, agentskill.ServerName: true}
 	for _, name := range names {
-		if node, ok := nodes[name]; ok && !ours[name] {
+		if node, ok := nodes[name]; ok && !ours[name] && !connect.CustomSlugOK(name) {
 			seq.Content = append(seq.Content, mcpKeep(name, node))
 			continue
 		}

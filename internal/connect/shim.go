@@ -19,7 +19,7 @@ func ShimYAML(connection string) (string, bool) {
 	case agentskill.ServerName:
 		return agentskill.ShimYAML(), true
 	default:
-		if _, ok := Lookup(connection); !ok {
+		if _, ok := Lookup(connection); !ok && !CustomSlugOK(connection) {
 			return "", false
 		}
 		return commandYAML(connection), true
@@ -67,7 +67,7 @@ func ServerNames(existing, enabled []string) []string {
 		out = append(out, name)
 	}
 	for _, name := range existing {
-		if ours[name] {
+		if ours[name] || CustomSlugOK(name) {
 			continue
 		}
 		add(name)
@@ -77,7 +77,7 @@ func ServerNames(existing, enabled []string) []string {
 	ordered := append([]string(nil), enabled...)
 	sort.Strings(ordered)
 	for _, name := range ordered {
-		if ours[name] && name != RequestTool {
+		if (ours[name] || CustomSlugOK(name)) && name != RequestTool {
 			add(name)
 		}
 	}

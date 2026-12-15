@@ -268,6 +268,9 @@ func (s *Server) machineEgressStatus(w http.ResponseWriter, r *http.Request) {
 			providers = append(providers, entry.ID)
 		}
 	}
+	if custom, cerr := s.connectedCustomMCPSlugs(r.Context(), userID); cerr == nil {
+		providers = append(providers, custom...)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "providers": providers})
 }
 
@@ -413,7 +416,15 @@ func (s *Server) machineEgressMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := strings.ToLower(strings.TrimSpace(body.Server))
-	if _, known := connect.Lookup(server); !known || len(body.Message) == 0 || body.Message[0] != '{' {
+	if len(body.Message) == 0 || body.Message[0] != '{' {
+		writeEgressFail(w, "bad_request")
+		return
+	}
+	if connect.CustomSlugOK(server) {
+		s.handleCustomMCP(w, r, userID, agentID, server, body.Message)
+		return
+	}
+	if _, known := connect.Lookup(server); !known {
 		writeEgressFail(w, "bad_request")
 		return
 	}

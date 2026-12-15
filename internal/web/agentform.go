@@ -905,6 +905,15 @@ func (s *Server) storeBundle(ctx context.Context, userID, agentID string, spec c
 		levels[id] = row
 	}
 	applyConnectionPerms(&spec, enabled, levels)
+	customServers, err := s.readyCustomMCPServers(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	allMCP := append([]string(nil), enabled...)
+	for _, srv := range customServers {
+		allMCP = append(allMCP, srv.Slug)
+	}
+	s.applyCustomMCPPerms(ctx, userID, &spec, customServers)
 	shellOn, err := s.store.ConnectionSwitchedOn(ctx, userID, connect.Shell)
 	if err != nil {
 		return "", err
@@ -914,7 +923,7 @@ func (s *Server) storeBundle(ctx context.Context, userID, agentID string, spec c
 		return "", err
 	}
 	applyShellTools(&spec, shellOn, shellLevels)
-	if err := castcfg.SetMCPServers(&spec, enabled); err != nil {
+	if err := castcfg.SetMCPServers(&spec, allMCP); err != nil {
 		return "", err
 	}
 	raw, err := castcfg.RenderYAML(spec)
@@ -941,7 +950,7 @@ func (s *Server) storeBundle(ctx context.Context, userID, agentID string, spec c
 	stamp := s.store.Now().UTC().Format("20060102150405.000000000")
 	version = stamp + "-" + version
 	prepared := agentskill.Apply(string(raw))
-	files := connect.ShimFiles(enabled)
+	files := connect.ShimFiles(allMCP)
 	for name, body := range agentskill.BundleFiles() {
 		files[name] = body
 	}
