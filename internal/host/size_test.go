@@ -49,3 +49,12 @@ func TestValidateSpecSizes(t *testing.T) {
 		t.Fatal("unknown size was accepted")
 	}
 }
+
+func TestSizeSupportsBrowserAndDesktop(t *testing.T) {
+	if SupportsBrowser(SmallSize) || !SupportsBrowser(MediumSize) || !SupportsBrowser(LargeSize) {
+		t.Fatal("SupportsBrowser mismatch")
+	}
+	if SupportsDesktop(SmallSize) || SupportsDesktop(MediumSize) || !SupportsDesktop(LargeSize) {
+		t.Fatal("SupportsDesktop mismatch")
+	}
+}

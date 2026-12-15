@@ -10,7 +10,7 @@ func TestSmallMachineDoesNotOpen(t *testing.T) {
 	s := NewSession()
 	d := &fakeDriver{}
 	s.UseDriver(d)
-	s.SetMemory(func() int { return 4096 })
+	s.SetMemory(func() int { return 2048 })
 	text, isErr := s.Call(context.Background(), ToolOpen, nil)
 	if !isErr || text != TooSmall || d.opens != 0 {
 		t.Fatalf("%s %v opens=%d", text, isErr, d.opens)

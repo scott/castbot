@@ -23,6 +23,7 @@ type OpenOpt struct {
 	Profile     string
 	Downloads   string
 	LaunchToken string
+	Mode        string
 }
 
 // Driver is one browser. The chrome driver is used when none is set.
@@ -50,6 +51,7 @@ type Session struct {
 	profile     string
 	downloads   string
 	launchToken string
+	mode        string
 	opened      bool
 	held        bool
 	why         string
@@ -109,6 +111,13 @@ func (s *Session) SetHeld(v bool) {
 	s.mu.Lock()
 	s.held = v
 	s.mu.Unlock()
+}
+
+// Mode reports the active session mode (ModeBrowser or ModeDesktop), or empty when closed.
+func (s *Session) Mode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mode
 }
 
 // Opened reports whether desktop_open has started the browser.
@@ -302,6 +311,7 @@ func (s *Session) closeDriverLocked() {
 	}
 	s.opened = false
 	s.held = false
+	s.mode = ""
 }
 
 // Why is the sentence shown while the screen has no picture yet.
@@ -324,11 +334,16 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		}
 		s.closeDriverLocked()
 	}
-	if s.mem == nil || s.mem() < MinMemoryMiB {
+	memMiB := 0
+	if s.mem != nil {
+		memMiB = s.mem()
+	}
+	mode := ModeForMemory(memMiB)
+	if mode == "" {
 		s.why = TooSmall
 		return TooSmall, true
 	}
-	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir(), LaunchToken: s.launchToken}
+	opt := OpenOpt{Profile: s.profileDir(), Downloads: s.downloadDir(), LaunchToken: s.launchToken, Mode: mode}
 	if err := os.MkdirAll(opt.Profile, 0o700); err != nil {
 		s.why = CouldNot
 		return CouldNot, true
@@ -346,6 +361,7 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		}
 		s.driver = d
 		s.opened = true
+		s.mode = mode
 		s.why = ""
 		return Opened, false
 	}
@@ -355,6 +371,7 @@ func (s *Session) open(ctx context.Context) (string, bool) {
 		return text, isErr
 	}
 	s.opened = true
+	s.mode = mode
 	s.why = ""
 	return Opened, false
 }

@@ -143,7 +143,7 @@ func (s *Supervisor) egressDesktopCall(w http.ResponseWriter, r *http.Request) {
 	var addr string
 	var err error
 	if body.Name == desktoptool.ToolOpen {
-		if desktop.MemoryMiB() < desktop.MinMemoryMiB {
+		if desktop.MemoryMiB() < desktop.MinBrowserMemoryMiB {
 			_ = json.NewEncoder(w).Encode(map[string]any{"text": desktop.TooSmall, "error": true})
 			return
 		}
