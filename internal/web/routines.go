@@ -31,7 +31,7 @@ func (s *Server) schedulerLoop() {
 				continue
 			}
 			minute = now
-			s.Tick(context.Background())
+			s.Tick(s.base)
 		}
 	}
 }
@@ -64,6 +64,9 @@ func (s *Server) launchRoutine(ctx context.Context, row store.RoutineRun) {
 }
 
 func (s *Server) launchLocked(ctx context.Context, row store.RoutineRun) {
+	if ctx.Err() != nil || (s.base != nil && s.base.Err() != nil) {
+		return
+	}
 	// withAgent is held by the caller. The busy check and BeginRoutineExecution
 	// therefore cannot interleave with a chat post on this agent.
 	// A queued chat run is not a reason to stop: that chat is waiting for this claim.

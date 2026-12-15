@@ -76,8 +76,8 @@ func (s *Server) approvalTimeout() time.Duration {
 }
 
 func (s *Server) expireLoop() {
-	s.recoverDecisions(context.Background(), 0)
-	_, _ = s.store.SweepOrphanCLIDecisions(context.Background())
+	s.recoverDecisions(s.base, 0)
+	_, _ = s.store.SweepOrphanCLIDecisions(s.base)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
