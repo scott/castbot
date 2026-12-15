@@ -4,16 +4,49 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
+
+const browserStartHTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>castbot browser</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:#11151c;color:#e6edf3;font-family:system-ui,-apple-system,Segoe UI,Roboto,Liberation Sans,sans-serif}
+  body{display:flex;align-items:center;justify-content:center;padding:48px}
+  .card{max-width:560px;width:100%;background:#181e28;border:1px solid #2b3445;border-radius:16px;padding:36px 40px;box-shadow:0 20px 48px rgba(0,0,0,.35)}
+  .badge{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#3fb950;background:rgba(63,185,80,.12);border:1px solid rgba(63,185,80,.3);border-radius:999px;padding:6px 12px;margin-bottom:20px}
+  .dot{width:8px;height:8px;border-radius:50%;background:#3fb950}
+  h1{font-size:26px;font-weight:600;line-height:1.25;margin-bottom:12px;color:#f0f6fc}
+  p{font-size:16px;line-height:1.55;color:#9da7b3;margin-bottom:12px}
+  p:last-child{margin-bottom:0;font-size:14px;color:#7d8590}
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge"><span class="dot"></span>Browser ready</div>
+    <h1>Lightweight browser session is open</h1>
+    <p>Ask your agent in chat to open a site or inspect a page. Live frames appear here as it browses.</p>
+    <p>When a site needs sign-in, a one-time code, or a captcha, click Take control to finish the step without pasting passwords into chat.</p>
+  </main>
+</body>
+</html>`
+
+func browserStartURL() string {
+	return "data:text/html;charset=utf-8," + url.PathEscape(browserStartHTML)
+}
 
 // ModeForMemory returns ModeDesktop for >= MinMemoryMiB (Large VM),
 // ModeBrowser for >= MinBrowserMemoryMiB (Medium VM), or "" when too small.
@@ -108,7 +141,9 @@ func (h *headlessDriver) Open(ctx context.Context, opt OpenOpt) error {
 	h.browser = browserCtx
 	h.browserCancel = browserCancel
 	if err := h.run(ctx,
-		chromedp.Navigate("about:blank"),
+		emulation.SetDeviceMetricsOverride(Width, Height, 1, false),
+		chromedp.Navigate(browserStartURL()),
+		chromedp.WaitReady("body", chromedp.ByQuery),
 		browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllow).WithDownloadPath(opt.Downloads).WithEventsEnabled(true),
 	); err != nil {
 		if h.cmd != nil && h.cmd.Process != nil {
@@ -253,13 +288,71 @@ func (h *headlessDriver) Press(ctx context.Context, key string, down bool) error
 	if down {
 		evType = input.KeyDown
 	}
+	code, vk, text := headlessKeyInfo(key)
 	return h.run(ctx, chromedp.ActionFunc(func(c context.Context) error {
 		p := input.DispatchKeyEvent(evType).WithKey(key)
-		if down && len([]rune(key)) == 1 {
-			p = p.WithText(key)
+		if code != "" {
+			p = p.WithCode(code)
+		}
+		if vk != 0 {
+			p = p.WithWindowsVirtualKeyCode(vk).WithNativeVirtualKeyCode(vk)
+		}
+		if down && text != "" {
+			p = p.WithText(text).WithUnmodifiedText(text)
 		}
 		return p.Do(c)
 	}))
+}
+
+func headlessKeyInfo(key string) (code string, vk int64, text string) {
+	switch key {
+	case "Enter":
+		return "Enter", 13, "\r"
+	case "Tab":
+		return "Tab", 9, ""
+	case "Escape":
+		return "Escape", 27, ""
+	case "Backspace":
+		return "Backspace", 8, ""
+	case "Delete":
+		return "Delete", 46, ""
+	case "Home":
+		return "Home", 36, ""
+	case "End":
+		return "End", 35, ""
+	case "PageUp":
+		return "PageUp", 33, ""
+	case "PageDown":
+		return "PageDown", 34, ""
+	case "ArrowLeft":
+		return "ArrowLeft", 37, ""
+	case "ArrowUp":
+		return "ArrowUp", 38, ""
+	case "ArrowRight":
+		return "ArrowRight", 39, ""
+	case "ArrowDown":
+		return "ArrowDown", 40, ""
+	case "Shift":
+		return "ShiftLeft", 16, ""
+	}
+	runes := []rune(key)
+	if len(runes) == 1 {
+		r := runes[0]
+		if r >= 'a' && r <= 'z' {
+			return "Key" + string(r-'a'+'A'), int64(r - 'a' + 'A'), key
+		}
+		if r >= 'A' && r <= 'Z' {
+			return "Key" + string(r), int64(r), key
+		}
+		if r >= '0' && r <= '9' {
+			return "Digit" + string(r), int64(r), key
+		}
+		if r == ' ' {
+			return "Space", 32, key
+		}
+		return "", 0, key
+	}
+	return "", 0, ""
 }
 
 func (h *headlessDriver) Close() {

@@ -210,11 +210,18 @@ func desktopEnv(onView bool, addr, token string) []string {
 		"CASTBOT_DESKTOP_PROFILE",
 		"CASTLET_EGRESS_URL",
 	}
-	out := make([]string, 0, len(allow)+3)
+	out := make([]string, 0, len(allow)+6)
 	for _, k := range allow {
 		if v, ok := os.LookupEnv(k); ok && v != "" {
 			out = append(out, k+"="+v)
 		}
+	}
+	if info, err := os.Stat("/app/.desktop"); err == nil && info.IsDir() {
+		out = append(out,
+			"HOME=/app/.desktop",
+			"XDG_CACHE_HOME=/app/.desktop/.cache",
+			"XDG_CONFIG_HOME=/app/.desktop/.config",
+		)
 	}
 	if addr != "" {
 		out = append(out, "CASTBOT_DESKTOP_ADDR="+addr)

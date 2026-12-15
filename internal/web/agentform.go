@@ -424,9 +424,6 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 			previous = parsed.Permissions
 		}
 	}
-	if host.SupportsBrowser(f.Size) && f.VisionSnapshots {
-		_ = s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, true)
-	}
 	_, scopesPosted := r.Form["scopes"]
 	mergeScopes(&spec, f.Scopes, scopesPosted, previous)
 	version, err := s.storeBundle(r.Context(), user.ID, agent.ID, spec, spec.Model == agent.Model && agent.Model != "")

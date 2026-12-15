@@ -266,7 +266,7 @@ func (d *Daemon) writeStatus(ws *wsConn) {
 	if !open {
 		note := d.session.Why()
 		if note == "" {
-			note = Opening
+			note = d.session.OpeningNote()
 		}
 		msg["note"] = note
 	}
