@@ -324,6 +324,17 @@ func (s *Session) Why() string {
 	return s.why
 }
 
+// OpeningNote returns the initial waiting message appropriate for this machine's tier.
+func (s *Session) OpeningNote() string {
+	s.mu.Lock()
+	memFn := s.mem
+	s.mu.Unlock()
+	if memFn != nil && ModeForMemory(memFn()) == ModeBrowser {
+		return OpeningBrowser
+	}
+	return Opening
+}
+
 func (s *Session) open(ctx context.Context) (string, bool) {
 	if s.opened {
 		if s.held {

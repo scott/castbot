@@ -35,21 +35,23 @@ const (
 	shimCommand = "/usr/local/bin/castbot-mcp"
 )
 
-const skillBody = `The screen is a Linux desktop with a browser, a terminal, and a file manager. Use this computer when the person asks you to open a site, read a page, or fill a form.
+const skillBody = `Use this browser or desktop when the person asks you to open a site, read a page, or fill a form. A medium machine (2 vCPU and 4 GiB) runs a lightweight browser session. A large machine (8 vCPU and 16 GiB) runs a full Linux desktop with a browser, terminal, and file manager.
 
-Call desktop_open first. If it says the machine is too small, tell the person a computer needs a large machine, 8 vCPU and 16 GiB. Do not keep trying.
+Call desktop_open first. If it says the machine is too small, tell the person a lightweight browser needs at least a medium machine (2 vCPU and 4 GiB) and a full desktop needs a large machine (8 vCPU and 16 GiB). Do not keep trying.
 
 Call desktop_goto with the address. That call asks the person before the page opens. Use only http and https addresses.
 
 Call desktop_snapshot to read the page. Each control has a ref such as e1. Use that ref with desktop_click, desktop_type, desktop_key, and desktop_scroll. Take a new snapshot after the page changes. A password field has no value in the snapshot.
 
-When a step needs a password, a one-time code, a captcha, or a passkey, call desktop_handback and stop. Do not ask for those in the chat. Wait until the person gives the computer back, then take a new snapshot. An API key still uses the secret card, not the computer.
+When a page uses canvas, charts, or a PDF that desktop_snapshot cannot read, and redacted vision snapshots are enabled for this agent, you may call desktop_vision_snapshot. That call requires approval and masks password, one-time code, and card fields before capture.
 
-While the person has the computer, desktop_click, desktop_type, desktop_key, and desktop_scroll fail. Wait and try again after they give it back.
+When a step needs a password, a one-time code, a captcha, or a passkey, call desktop_handback and stop. Do not ask for those in the chat. Wait until the person gives control back, then take a new snapshot. An API key still uses the secret card, not the browser.
+
+While the person has control, desktop_click, desktop_type, desktop_key, and desktop_scroll fail. Wait and try again after they give it back.
 
 Do not pass user_id or agent_id. Downloads land in the workspace.
 
-If these tools are not listed, the computer is not on this machine yet. Tell the person to replace the machine.`
+If these tools are not listed, the browser is not on this machine yet. Tell the person to replace the machine.`
 
 // SkillMarkdown is the SKILL.md file, frontmatter plus body.
 func SkillMarkdown() string {

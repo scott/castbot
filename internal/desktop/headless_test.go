@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,6 +72,12 @@ func TestSessionSelectsBrowserModeOnMediumAndDesktopOnLarge(t *testing.T) {
 		t.Fatalf("large mode = %q, want %q", large.Mode(), ModeDesktop)
 	}
 
+	if med.OpeningNote() != OpeningBrowser {
+		t.Fatalf("medium opening note = %q, want %q", med.OpeningNote(), OpeningBrowser)
+	}
+	if large.OpeningNote() != Opening {
+		t.Fatalf("large opening note = %q, want %q", large.OpeningNote(), Opening)
+	}
 	if !slices.Equal(gotModes, []string{ModeBrowser, ModeDesktop}) {
 		t.Fatalf("launched modes = %v", gotModes)
 	}
@@ -106,7 +114,13 @@ func TestHeadlessDriverEndToEndWithChrome(t *testing.T) {
 	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<!doctype html><html><body><button id="go">Run check</button><input type="text" placeholder="Search"></body></html>`))
+		_, _ = w.Write([]byte(`<!doctype html><html><body style="margin:0;padding:0">
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent='submitted:' + document.getElementById('q').value;">
+<input id="q" type="text" placeholder="Search" style="position:fixed;left:40px;top:40px;width:240px;height:40px;">
+<button id="go" type="submit" style="position:fixed;left:40px;top:100px;">Run check</button>
+</form>
+<div id="out"></div>
+</body></html>`))
 	}))
 	defer ts.Close()
 
@@ -122,6 +136,27 @@ func TestHeadlessDriverEndToEndWithChrome(t *testing.T) {
 	}
 	defer d.Close()
 
+	// Initial start page must be exact 1280x800 and non-white (not a blank about:blank screen),
+	// while exposing no interactive DOM controls.
+	startFrame, err := d.Frame(ctx)
+	if err != nil || len(startFrame) < 1000 {
+		t.Fatalf("start Frame len=%d err=%v", len(startFrame), err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(startFrame))
+	if err != nil {
+		t.Fatalf("decode start JPEG: %v", err)
+	}
+	if img.Bounds().Dx() != Width || img.Bounds().Dy() != Height {
+		t.Fatalf("start frame size = %dx%d, want %dx%d", img.Bounds().Dx(), img.Bounds().Dy(), Width, Height)
+	}
+	r0, g0, b0, _ := img.At(10, 10).RGBA()
+	if r0>>8 > 80 || g0>>8 > 80 || b0>>8 > 80 {
+		t.Fatalf("start page background looks blank/white: rgb(%d,%d,%d)", r0>>8, g0>>8, b0>>8)
+	}
+	if startSnap, err := d.Snapshot(ctx); err != nil || strings.TrimSpace(startSnap) != "" {
+		t.Fatalf("start page snapshot = %q err=%v, want empty", startSnap, err)
+	}
+
 	if err := d.Goto(ctx, ts.URL); err != nil {
 		t.Fatalf("Goto: %v", err)
 	}
@@ -133,10 +168,26 @@ func TestHeadlessDriverEndToEndWithChrome(t *testing.T) {
 	if err != nil || len(frame) < 100 {
 		t.Fatalf("Frame len=%d err=%v", len(frame), err)
 	}
-	if err := d.Pointer(ctx, "move", 20, 20); err != nil {
-		t.Fatalf("Pointer: %v", err)
+	// Click inside the fixed input box at (100, 60), type "hix", press Backspace, then Enter to submit.
+	for _, ev := range []string{"move", "down", "up"} {
+		if err := d.Pointer(ctx, ev, 100, 60); err != nil {
+			t.Fatalf("Pointer(%s): %v", ev, err)
+		}
 	}
-	if err := d.Press(ctx, "a", true); err != nil {
-		t.Fatalf("Press: %v", err)
+	for _, k := range []string{"h", "i", "x", "Backspace", "Enter"} {
+		if err := d.Press(ctx, k, true); err != nil {
+			t.Fatalf("Press(%s down): %v", k, err)
+		}
+		if err := d.Press(ctx, k, false); err != nil {
+			t.Fatalf("Press(%s up): %v", k, err)
+		}
+	}
+	var outText string
+	hd := d.(*headlessDriver)
+	if err := hd.run(ctx, chromedp.Text("#out", &outText, chromedp.ByQuery)); err != nil {
+		t.Fatalf("read #out: %v", err)
+	}
+	if outText != "submitted:hi" {
+		t.Fatalf("handback pointer+keyboard submit got %q, want %q", outText, "submitted:hi")
 	}
 }
