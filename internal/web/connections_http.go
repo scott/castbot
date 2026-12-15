@@ -19,6 +19,8 @@ type connPage struct {
 	Cards                []connCard
 	Detail               connDetail
 	Routes               chatRoutesSection
+	CustomCards          []customMCPCard
+	CustomDetail         customMCPDetail
 }
 
 type connCard struct {
@@ -51,8 +53,13 @@ func (s *Server) connectionsList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	customCards, err := s.customMCPCards(r.Context(), user.ID)
+	if err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
 	s.renderConnections(w, r, user, connPage{
-		Phone: "Connections", Cards: cards, Routes: routes,
+		Phone: "Connections", Cards: cards, Routes: routes, CustomCards: customCards,
 		Notice: connectionNotice(r.URL.Query().Get("notice")),
 		Error:  connectionError(r.URL.Query().Get("error")),
 	}, http.StatusOK)
@@ -265,6 +272,9 @@ func (s *Server) replyConnection(w http.ResponseWriter, r *http.Request, user st
 		}
 		view.Cards = cards
 		view.Routes = routes
+		if customCards, cerr := s.customMCPCards(r.Context(), user.ID); cerr == nil {
+			view.CustomCards = customCards
+		}
 	}
 	w.Header().Set("HX-Push-Url", push)
 	s.renderConnections(w, r, user, view, http.StatusOK)
@@ -280,6 +290,8 @@ func (s *Server) renderConnections(w http.ResponseWriter, r *http.Request, user 
 	p.Title = "Connections"
 	if view.Detail.Title != "" {
 		p.Title = view.Detail.Title
+	} else if view.CustomDetail.Title != "" {
+		p.Title = view.CustomDetail.Title
 	}
 	p.Connections = view
 	p.Notice = view.Notice

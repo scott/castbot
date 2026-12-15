@@ -36,11 +36,77 @@
 </form>
 </section>
 <div class="acts conn-acts"><button class="btn pri" id="conn-save" type="submit" form="conn-form" data-wait="{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Saving{{else}}Connecting{{end}}">{{if or .Connections.Detail.OAuth .Connections.Detail.On}}Save{{else}}Connect{{end}}</button>{{if .Connections.Detail.OAuth}}<form method="post" action="/settings/connections/{{.Connections.Detail.ID}}/oauth/start"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="conn-oauth" type="submit" data-wait="Connecting">Connect</button></form>{{end}}{{if .Connections.Detail.On}}<form id="conn-disconnect" method="post" action="/settings/connections/{{.Connections.Detail.ID}}/disconnect" hx-post="/settings/connections/{{.Connections.Detail.ID}}/disconnect" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit" data-wait="Disconnecting">Disconnect</button></form>{{end}}</div>
+{{else if .Connections.CustomDetail.Slug}}
+<a class="back-to dt-only" href="/settings/connections" hx-get="/settings/connections" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="/settings/connections">{{template "backsvg" .}}Connections</a>
+<section class="card" id="custom-mcp-detail" aria-labelledby="custom-mcp-title"><div class="card-h"><h3 id="custom-mcp-title">{{.Connections.CustomDetail.Title}}</h3><span class="side">{{if .Connections.CustomDetail.On}}Connected{{else}}Not connected{{end}}</span></div>
+<p class="muted small">Remote MCP server <span class="mono">{{.Connections.CustomDetail.Slug}}</span>. Credentials stay in your encrypted vault and all calls are routed through the host proxy with hash-bound approvals.</p>
+<form id="custom-mcp-form" method="post" action="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/save" hx-post="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/save" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label class="lab" for="cmcp-title">Title</label><div class="inp"><input id="cmcp-title" name="title" value="{{.Connections.CustomDetail.Title}}" maxlength="80" required></div></div>
+<div class="field"><label class="lab" for="cmcp-url">HTTPS endpoint URL</label><div class="inp"><input id="cmcp-url" name="endpoint_url" value="{{.Connections.CustomDetail.Endpoint}}" autocomplete="off" spellcheck="false" required></div><p class="help">Public HTTPS URL on port 443. Private IPs and redirects are refused.</p></div>
+<div class="two">
+<div class="field"><label class="lab" for="cmcp-auth">Authentication</label><div class="selwrap"><select class="sel" id="cmcp-auth" name="auth_mode"><option value="none"{{if eq .Connections.CustomDetail.AuthMode "none"}} selected{{end}}>None</option><option value="bearer"{{if eq .Connections.CustomDetail.AuthMode "bearer"}} selected{{end}}>Bearer token</option><option value="header"{{if eq .Connections.CustomDetail.AuthMode "header"}} selected{{end}}>Custom header</option><option value="basic"{{if eq .Connections.CustomDetail.AuthMode "basic"}} selected{{end}}>HTTP Basic</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+<div class="field"><label class="lab" for="cmcp-def">Default tool policy</label><div class="selwrap"><select class="sel" id="cmcp-def" name="default_level"><option value="ask"{{if eq .Connections.CustomDetail.DefaultLevel "ask"}} selected{{end}}>Ask</option><option value="auto"{{if eq .Connections.CustomDetail.DefaultLevel "auto"}} selected{{end}}>Auto</option><option value="always-allow"{{if eq .Connections.CustomDetail.DefaultLevel "always-allow"}} selected{{end}}>Always allow</option><option value="deny"{{if eq .Connections.CustomDetail.DefaultLevel "deny"}} selected{{end}}>Deny</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+</div>
+<div class="field"><label class="lab" for="cmcp-hdr">Custom header name <span class="opt">(for Custom header auth)</span></label><div class="inp"><input id="cmcp-hdr" name="header_name" value="{{.Connections.CustomDetail.HeaderName}}" placeholder="X-API-Key" autocomplete="off" spellcheck="false"></div></div>
+<div class="field">
+{{if and .Connections.CustomDetail.HasSecret (not .Connections.CustomDetail.EditToken)}}
+<span class="lab">Credential</span>
+<div class="token-box">
+<input class="token-toggle vh" type="checkbox" id="cmcp-change" aria-label="Change credential">
+<div class="token-have"><span class="mono" id="cmcp-token-mask">{{.Connections.CustomDetail.TokenMask}}</span><label class="link" for="cmcp-change">Change</label></div>
+<div class="token-edit"><div class="inp"><input id="cmcp-token" class="secret-in" type="password" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Credential"></div></div>
+</div>
+<p class="help">A new value replaces the saved credential. Leave blank to keep it.</p>
+{{else}}
+<label class="lab" for="cmcp-token">Credential <span class="opt">(required unless Authentication is None)</span></label>
+<div class="inp"><input id="cmcp-token" class="secret-in" type="password" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Credential"></div>
+<p class="help">Stored encrypted in your vault. Agents never see this value.</p>
+{{end}}
+</div>
+<div class="field"><span class="lab">Discovered tools</span>
+{{if .Connections.CustomDetail.Tools}}
+<p class="fineprint">Unlisted tools always fall back to the default tool policy above.</p>
+{{range .Connections.CustomDetail.Tools}}<div class="toolrow"><div class="grow"><div class="t1">{{.Title}}</div><div class="t2 mono">{{.Name}}</div></div><div class="selwrap"><select class="sel" name="level_{{.Name}}" aria-label="{{.Title}} permission"><option value="ask"{{if eq .Level "ask"}} selected{{end}}>Ask</option><option value="auto"{{if eq .Level "auto"}} selected{{end}}>Auto</option><option value="always-allow"{{if eq .Level "always-allow"}} selected{{end}}>Always allow</option><option value="deny"{{if eq .Level "deny"}} selected{{end}}>Deny</option></select></div></div>{{end}}
+{{else}}
+<p class="fineprint">No tools discovered yet. Click Test and discover tools below to fetch the server's tool list through the host proxy.</p>
+{{end}}
+</div>
+</form>
+</section>
+<div class="acts conn-acts"><button class="btn pri" id="cmcp-save" type="submit" form="custom-mcp-form" data-wait="{{if .Connections.CustomDetail.On}}Saving{{else}}Connecting{{end}}">{{if .Connections.CustomDetail.On}}Save{{else}}Connect{{end}}</button><form method="post" action="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/discover" hx-post="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/discover" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" id="cmcp-discover" type="submit" data-wait="Testing">Test and discover tools</button></form>{{if .Connections.CustomDetail.On}}<form method="post" action="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/disconnect" hx-post="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/disconnect" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit" data-wait="Disconnecting">Disconnect</button></form>{{end}}<form method="post" action="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/delete" hx-post="/settings/connections/custom/{{.Connections.CustomDetail.Slug}}/delete" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger-ghost" id="cmcp-delete" type="submit" data-wait="Deleting">Delete</button></form></div>
 {{else}}
 <section class="card" aria-labelledby="conn-h"><div class="card-h"><h3 id="conn-h">Connections</h3></div>
 <p class="muted small">A connection applies to every agent you own. A running agent reloads. No new machine.</p>
 <div class="conn-grid" id="conn-grid">
 {{range .Connections.Cards}}<article class="card conn-card"><div class="card-h"><h3>{{.Title}}</h3><span class="side">{{.Status}}</span></div><p class="muted small">{{.Blurb}}</p><a class="btn sm{{if not .On}} pri{{end}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">{{.Action}}</a></article>{{end}}
+</div>
+</section>
+
+<section class="card" id="custom-mcp-card" aria-labelledby="custom-mcp-h">
+<div class="card-h"><h3 id="custom-mcp-h">Custom remote MCP servers</h3><span class="side">{{if .Connections.CustomCards}}{{len .Connections.CustomCards}} configured{{else}}None configured{{end}}</span></div>
+<p class="muted small">Connect any HTTPS remote MCP server through the host egress proxy. Credentials stay in your vault and tools default to Ask with hash-bound approvals.</p>
+{{if .Connections.CustomCards}}
+<div class="conn-grid" id="custom-mcp-grid">
+{{range .Connections.CustomCards}}<article class="card conn-card"><div class="card-h"><h3>{{.Title}}</h3><span class="side">{{.Status}}</span></div><p class="muted small mono">{{.Endpoint}}</p><p class="fineprint">{{.ToolCount}} tools discovered</p><a class="btn sm{{if not .On}} pri{{end}}" href="{{.Href}}" hx-get="{{.Href}}" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="true">{{.Action}}</a></article>{{end}}
+</div>
+{{end}}
+<div class="chat-route-create">
+<h4 class="chat-route-subh">Add remote MCP server</h4>
+<form id="custom-mcp-new-form" method="post" action="/settings/connections/custom" hx-post="/settings/connections/custom" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="two">
+<div class="field"><label class="lab" for="cmcp-new-title">Title</label><div class="inp"><input id="cmcp-new-title" name="title" placeholder="Acme Docs" maxlength="80" required></div></div>
+<div class="field"><label class="lab" for="cmcp-new-url">HTTPS endpoint URL</label><div class="inp"><input id="cmcp-new-url" name="endpoint_url" placeholder="https://mcp.example.com/mcp" autocomplete="off" spellcheck="false" required></div></div>
+</div>
+<div class="two">
+<div class="field"><label class="lab" for="cmcp-new-auth">Authentication</label><div class="selwrap"><select class="sel" id="cmcp-new-auth" name="auth_mode"><option value="bearer">Bearer token</option><option value="header">Custom header</option><option value="basic">HTTP Basic</option><option value="none">None</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+<div class="field"><label class="lab" for="cmcp-new-hdr">Custom header name <span class="opt">(optional)</span></label><div class="inp"><input id="cmcp-new-hdr" name="header_name" placeholder="X-API-Key" autocomplete="off" spellcheck="false"></div></div>
+</div>
+<div class="two">
+<div class="field"><label class="lab" for="cmcp-new-token">Credential <span class="opt">(optional if None)</span></label><div class="inp"><input id="cmcp-new-token" class="secret-in" type="password" name="token" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+<div class="field"><label class="lab" for="cmcp-new-def">Default tool policy</label><div class="selwrap"><select class="sel" id="cmcp-new-def" name="default_level"><option value="ask" selected>Ask</option><option value="auto">Auto</option><option value="always-allow">Always allow</option><option value="deny">Deny</option></select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+</div>
+<div class="acts"><button class="btn pri" id="cmcp-add" type="submit" data-wait="Adding">Add remote MCP server</button></div>
+</form>
 </div>
 </section>
 
