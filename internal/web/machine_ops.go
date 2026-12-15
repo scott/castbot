@@ -342,7 +342,8 @@ func failedLead(agent store.Agent) string {
 
 // paintAgent keeps a machine that is not ready to chat off the green ready dot.
 func (s *Server) paintAgent(ctx context.Context, userID string, a store.Agent, on bool, loc *time.Location) agentView {
-	v := presentAgentWithRegion(a, on, loc, s.hostMeta().RegionLabel)
+	region := s.hostMeta().RegionLabel
+	v := presentAgentWithRegion(a, on, loc, region)
 	if v.Dot != "run" {
 		return v
 	}
@@ -357,10 +358,34 @@ func (s *Server) paintAgent(ctx context.Context, userID string, a store.Agent, o
 		return v
 	}
 	endpoint, token, credErr := s.store.VMCredentials(ctx, userID, a.ID)
-	if credErr == nil && endpoint != "" && token != "" {
+	return applyVMSummary(a, v, store.VMSummary{
+		AgentID:     a.ID,
+		MicroVMID:   vm.MicroVMID,
+		State:       vm.State,
+		HasEndpoint: credErr == nil && endpoint != "",
+		HasToken:    credErr == nil && token != "",
+	})
+}
+
+// paintAgentWithVM paints an agent using a pre-fetched batched VMSummary map,
+// avoiding 2N LiveVM + VMCredentials queries when rendering sidebars.
+func paintAgentWithVM(a store.Agent, on bool, loc *time.Location, region string, hasHost bool, vms map[string]store.VMSummary) agentView {
+	v := presentAgentWithRegion(a, on, loc, region)
+	if v.Dot != "run" || !hasHost {
 		return v
 	}
-	if endpoint == "" && vm.State != "creating" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
+	vm, ok := vms[a.ID]
+	if !ok {
+		return v
+	}
+	return applyVMSummary(a, v, vm)
+}
+
+func applyVMSummary(a store.Agent, v agentView, vm store.VMSummary) agentView {
+	if vm.HasEndpoint && vm.HasToken {
+		return v
+	}
+	if !vm.HasEndpoint && vm.State != "creating" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 		v.Dot = "err"
 		v.ChipClass = "err"
 		v.ChipLabel = "Failed"

@@ -759,11 +759,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := s.shell(r, user)
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
+	p := page{User: user, HasUser: true, CSRF: from(r).CSRF}
+	s.attachSearchLight(r, &p)
 	s.render(w, http.StatusOK, "searchResults", p)
 }
 

@@ -87,9 +87,34 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settingsView(r *http.Request, user store.User, sess store.Session) (page, error) {
-	p, err := s.shell(r, user)
-	if err != nil {
-		return page{}, err
+	var p page
+	var err error
+	if wantsFragment(r) {
+		loc := userLocation(user.Timezone)
+		p = page{
+			Theme:    user.Theme,
+			CSRF:     from(r).CSRF,
+			User:     user,
+			HasUser:  true,
+			Initials: initials(user.DisplayName),
+			RoleLine: roleLine(user.Role, user.WorkspaceName),
+			PasswordOn: func() string {
+				d := monthDay(user.PasswordChangedAt, loc)
+				if d == "" {
+					return "Password is set"
+				}
+				return "Last changed " + d
+			}(),
+		}
+		s.fillUpdate(r.Context(), user, &p)
+	} else {
+		p, err = s.shell(r, user)
+		if err != nil {
+			return page{}, err
+		}
+	}
+	if on, terr := s.store.HasTOTP(r.Context(), user.ID); terr == nil {
+		p.TwoFactorOn = on
 	}
 	sv, err := s.sessionSummary(r, user, sess.ID)
 	if err != nil {
@@ -337,7 +362,7 @@ func (s *Server) groupFeed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := s.groupPage(r, user, r.PathValue("id"))
+	p, err := s.groupPageData(r, user, r.PathValue("id"), false)
 	if s.missing(w, err) {
 		return
 	}
@@ -411,25 +436,34 @@ func (s *Server) groupPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) groupPage(r *http.Request, user store.User, threadID string) (page, error) {
+	return s.groupPageData(r, user, threadID, true)
+}
+
+func (s *Server) groupPageData(r *http.Request, user store.User, threadID string, withShell bool) (page, error) {
 	th, err := s.store.GroupAccess(r.Context(), user.ID, threadID)
 	if err != nil {
 		return page{}, err
 	}
-	p, err := s.shell(r, user)
-	if err != nil {
-		return page{}, err
-	}
-	markGroup(&p, th.ID)
-	cards, err := s.store.ListGroupCards(r.Context(), user.ID)
-	if err != nil {
-		return page{}, err
-	}
+	var p page
 	var card store.GroupCard
-	for _, row := range cards {
-		if row.ID == th.ID {
-			card = row
-			break
+	if withShell {
+		p, err = s.shell(r, user)
+		if err != nil {
+			return page{}, err
 		}
+		markGroup(&p, th.ID)
+		cards, err := s.store.ListGroupCards(r.Context(), user.ID)
+		if err != nil {
+			return page{}, err
+		}
+		for _, row := range cards {
+			if row.ID == th.ID {
+				card = row
+				break
+			}
+		}
+	} else {
+		p = page{Theme: user.Theme, CSRF: from(r).CSRF, User: user, HasUser: true}
 	}
 	agents, err := s.store.GroupAgents(r.Context(), user.ID, th.ID)
 	if err != nil {

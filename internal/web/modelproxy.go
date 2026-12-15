@@ -267,8 +267,10 @@ func (s *Server) allowModelCall(id string, now time.Time) bool {
 func (s *Server) finishModelCall(id string) {
 	s.modelMu.Lock()
 	defer s.modelMu.Unlock()
-	if s.modelInflight[id] > 0 {
+	if s.modelInflight[id] > 1 {
 		s.modelInflight[id]--
+	} else {
+		delete(s.modelInflight, id)
 	}
 }
 

@@ -431,6 +431,38 @@ FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userI
 	return vm, nil
 }
 
+// VMSummary holds lightweight machine readiness metadata for sidebar rendering
+// without returning raw agent tokens.
+type VMSummary struct {
+	AgentID     string
+	MicroVMID   string
+	State       string
+	HasEndpoint bool
+	HasToken    bool
+}
+
+// ListLiveVMs returns live machine summaries for every agent owned by userID.
+func (s *Store) ListLiveVMs(ctx context.Context, userID string) (map[string]VMSummary, error) {
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id, microvm_id, state, endpoint != '', agent_token != ''
+FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]VMSummary{}
+	for rows.Next() {
+		var row VMSummary
+		var hasEnd, hasTok int
+		if err := rows.Scan(&row.AgentID, &row.MicroVMID, &row.State, &hasEnd, &hasTok); err != nil {
+			return nil, err
+		}
+		row.HasEndpoint = hasEnd != 0
+		row.HasToken = hasTok != 0
+		out[row.AgentID] = row
+	}
+	return out, rows.Err()
+}
+
 // VMCredentials returns the endpoint and agent token for one of the caller's machines.
 func (s *Store) VMCredentials(ctx context.Context, userID, agentID string) (endpoint, token string, err error) {
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {

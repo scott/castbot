@@ -159,11 +159,24 @@ func (s *Server) docsSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	dv := buildDocsView("", q)
 	if r.Header.Get("HX-Request") == "true" {
+		dv := docsPageView{Query: q, Searched: q != ""}
+		if q != "" {
+			for _, h := range docs.Search(q, 15) {
+				dv.Hits = append(dv.Hits, docHitView{
+					Slug:         h.Slug,
+					Title:        h.Title,
+					Category:     h.Category,
+					SectionTitle: h.SectionTitle,
+					Href:         h.Href,
+					Snippet:      h.Snippet,
+				})
+			}
+		}
 		s.render(w, http.StatusOK, "docsSearchResultsHX", page{Docs: dv})
 		return
 	}
+	dv := buildDocsView("", q)
 	p, err := s.shell(r, user)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)

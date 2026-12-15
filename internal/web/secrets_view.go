@@ -309,24 +309,21 @@ func usedLabel(names []string) (short, full string) {
 }
 
 func (s *Server) namesOf(agents []store.Agent, ids []string) []store.Agent {
-	by := map[string]store.Agent{}
-	for _, agent := range agents {
-		by[agent.ID] = agent
+	want := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		want[id] = struct{}{}
 	}
 	var out []store.Agent
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(ids))
 	for _, agent := range agents {
 		if seen[agent.ID] {
 			continue
 		}
-		for _, id := range ids {
-			if id == agent.ID {
-				out = append(out, agent)
-				seen[agent.ID] = true
-			}
+		if _, ok := want[agent.ID]; ok {
+			out = append(out, agent)
+			seen[agent.ID] = true
 		}
 	}
-	_ = by
 	return out
 }
 

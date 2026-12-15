@@ -186,11 +186,15 @@ func (s *Server) paintLive(ctx context.Context, user store.User, row store.Run, 
 	}
 	calm := calmFor(agent.Name, errText, strings.TrimSpace(text) != "")
 	stopID := s.stopTarget(ctx, user.ID, row)
+	var renderedHTML template.HTML
+	if row.Status == "failed" {
+		renderedHTML = template.HTML(md.Render(answer))
+	}
 	return liveView{
 		RunID: row.ID, Color: agent.Color, Letter: agent.Letter, CSRF: csrf,
 		AgentID: agent.ID, AgentName: agent.Name, After: last,
 		Text: answer, Error: errText,
-		HTML:      template.HTML(md.Render(answer)),
+		HTML:      renderedHTML,
 		Blocks:    template.HTML(blocks.String()),
 		Tail:      template.HTML(tailWrap(row.ID, inner)),
 		Act:       template.HTML(actSlotHTML(row.ID, actRowHTML(out, elapsed, stopID, csrf), actHidden(out, stopID))),
