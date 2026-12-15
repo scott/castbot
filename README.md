@@ -24,6 +24,7 @@ The sidebar holds agents, groups, and sections, and the search box is there too.
 - Describe a new agent in the chat. castbot turns that into a setup card. Create saves the agent and starts its machine.
 - Open a group with two or more of your agents. Mention one with @Name when you want that agent to reply. The owner can invite another person into the workspace. That person keeps their own agents, secrets, and machines.
 - Allow an agent to delegate. It can message the other agents on the account, in a direct chat or in a group, and hand them work. On a new install the first agent is CastBot, and delegation is on.
+- Open the searchable in-app Documentation (`/docs`) from the sidebar for every capability, setup method, connection guide, and CLI command. Every agent also has a built-in `docs` skill (`list_docs`, `search_docs`, `read_doc`) to read these guides directly.
 - Replace a machine when you want the current runtime. castbot copies memory and workspace files onto the new machine. The agent and its chats stay. Roll back returns to the previous runtime the same way.
 
 The phone layout is the same account: the list, the chat, and the agent panel.

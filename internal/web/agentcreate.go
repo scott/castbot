@@ -11,6 +11,7 @@ import (
 
 	"github.com/scott/castbot/internal/agentskill"
 	"github.com/scott/castbot/internal/chattool"
+	"github.com/scott/castbot/internal/docstool"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
 	"github.com/scott/castbot/internal/pagetool"
@@ -28,16 +29,22 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.agentAllowsOwnerTools(r.Context(), userID, r.PathValue("id")) {
-		writeAgentResult(w, "That request was rejected.", true)
-		return
-	}
 	var call struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err := dec.Decode(&call); err != nil {
+		writeAgentResult(w, "That request was rejected.", true)
+		return
+	}
+	// Static product documentation contains no user data and is safe for any
+	// authenticated agent turn (including shared bots and inbound chat).
+	if docstool.Known(call.Name) {
+		s.machineDocs(w, call.Name, call.Arguments)
+		return
+	}
+	if !s.agentAllowsOwnerTools(r.Context(), userID, r.PathValue("id")) {
 		writeAgentResult(w, "That request was rejected.", true)
 		return
 	}

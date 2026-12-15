@@ -147,12 +147,12 @@
 
 {{define "sidebar"}}
 <aside class="sb" aria-label="Agents">
-<div class="sb-top"><a class="brand" href="/" aria-label="castbot home">{{template "mark" .}}{{template "word" .}}</a><a class="ibtn ph-only" href="/settings" aria-label="Settings"><span class="av me xs" id="acct-av-ph">{{.Initials}}</span></a><a class="ibtn solid{{if eq .Page "create"}} on{{end}}" href="/new-agent" aria-label="New agent">{{template "plus" .}}</a></div>
-<div class="search{{if .SearchQuery}} on{{end}}"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="search" type="search" placeholder="Search agents and chats" aria-label="Search agents and chats" autocomplete="off" value="{{.SearchQuery}}"><kbd>/</kbd></div>
+<div class="sb-top"><a class="brand" href="/" aria-label="castbot home">{{template "mark" .}}{{template "word" .}}</a><a class="ibtn ph-only{{if eq .Page "docs"}} on{{end}}" href="/docs" aria-label="Documentation">{{template "bookico" .}}</a><a class="ibtn ph-only" href="/settings" aria-label="Settings"><span class="av me xs" id="acct-av-ph">{{.Initials}}</span></a><a class="ibtn solid{{if eq .Page "create"}} on{{end}}" href="/new-agent" aria-label="New agent">{{template "plus" .}}</a></div>
+<div class="search{{if .SearchQuery}} on{{end}}"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="search" type="search" placeholder="Search agents, files, docs" aria-label="Search agents, files, and docs" autocomplete="off" value="{{.SearchQuery}}"><kbd>/</kbd></div>
 <div id="search-pop"{{if not .SearchQuery}} hidden{{end}}>{{template "searchResults" .}}</div>
 {{if and .Update.Banner (eq .Page "home")}}<div class="banner ok sb-up" role="status"><span class="grow">Castbot {{.Update.Offer}} is ready. <a class="link" href="/settings#update">Settings</a></span></div>{{end}}
 {{template "sidebarSections" .}}
-<div class="sb-foot"><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections" "person"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me" id="acct-av">{{.Initials}}</span><span class="grow"><span class="nm" id="acct-name">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
+<div class="sb-foot"><a class="sb-docs{{if eq .Page "docs"}} on{{end}}" href="/docs"{{if eq .Page "docs"}} aria-current="page"{{end}}>{{template "bookico" .}}<span class="grow">Documentation</span></a><a class="acct{{if eq .Page "settings" "password" "two-factor" "stub" "secrets" "connections" "person"}} on{{end}}" href="/settings" aria-label="Account and settings"><span class="av me" id="acct-av">{{.Initials}}</span><span class="grow"><span class="nm" id="acct-name">{{.User.DisplayName}}</span><br><span class="sub">{{.User.WorkspaceName}} workspace</span></span>{{template "gear" .}}</a></div>
 </aside>
 {{end}}
 
@@ -619,6 +619,7 @@
 {{else if eq .Page "new" "edit"}}{{template "agentForm" .}}
 {{else if eq .Page "page"}}{{template "pageView" .}}
 {{else if eq .Page "pages"}}{{template "pageLibrary" .}}
+{{else if eq .Page "docs"}}{{template "docsMain" .}}
 {{else}}{{template "stubMain" .}}{{end}}
 </main>
 {{end}}

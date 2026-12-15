@@ -1820,3 +1820,76 @@ body.p-main .main { contain: paint; }
   .chat-route-acts .btn, .chat-route-url-line .btn, .chat-route-copy-row .btn { min-height: 44px; }
   .chat-route-meta { grid-template-columns: 1fr; }
 }
+
+/* Sidebar documentation link and in-app Documentation browser */
+.sb-docs { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; color: var(--tx2); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+.sb-docs:hover, .sb-docs:focus-visible { background: var(--raise); color: var(--tx); }
+.sb-docs.on { background: var(--acc-soft); color: var(--tx); }
+.docs-head { align-items: center; gap: 12px 20px; }
+.docs-search-form { display: flex; align-items: center; gap: 8px; flex: 0 1 360px; min-width: 0; }
+.docs-search-inp { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+.docs-search-inp input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--tx); font: inherit; height: 36px; outline: none; }
+.docs-wrap { display: grid; gap: 16px; min-width: 0; }
+.docs-results { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--bg2); min-width: 0; }
+.docs-results[hidden] { display: none !important; }
+.docs-res-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; color: var(--tx2); }
+.docs-res-list { display: grid; gap: 8px; min-width: 0; }
+.docs-hit { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); text-decoration: none; color: var(--tx); min-width: 0; }
+.docs-hit:hover, .docs-hit:focus-visible { border-color: var(--acc); background: var(--raise); }
+.docs-hit-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.docs-hit-title { font-weight: 650; font-size: 14px; }
+.docs-hit-sec { font-size: 12.5px; color: var(--acc); font-weight: 600; }
+.docs-hit-cat { margin-left: auto; font-size: 11.5px; color: var(--tx3); }
+.docs-hit-snip { margin: 0; font-size: 13px; color: var(--tx2); line-height: 1.45; overflow-wrap: anywhere; }
+.docs-res-empty { margin: 0; }
+.docs-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 28px; align-items: start; min-width: 0; }
+.docs-nav { position: sticky; top: 12px; display: grid; gap: 16px; min-width: 0; padding-right: 4px; }
+.docs-nav-group { display: grid; gap: 4px; min-width: 0; }
+.docs-nav-h { margin: 0; padding: 0 8px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--tx3); }
+.docs-nav ul, .docs-nav-inner ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.docs-nav a, .docs-nav-inner a { display: block; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; color: var(--tx2); text-decoration: none; overflow-wrap: anywhere; }
+.docs-nav a:hover, .docs-nav-inner a:hover { background: var(--raise); color: var(--tx); }
+.docs-nav a.on, .docs-nav-inner a.on { background: var(--acc-soft); color: var(--tx); font-weight: 650; }
+.docs-nav-mobile { border: 1px solid var(--line); border-radius: var(--r); background: var(--surf); padding: 10px 12px; min-width: 0; }
+.docs-nav-mobile summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--tx); min-height: 28px; }
+.docs-nav-inner { display: grid; gap: 12px; margin-top: 10px; }
+.docs-article { min-width: 0; max-width: 780px; display: grid; gap: 14px; }
+.docs-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--tx3); }
+.docs-title { margin: 0; font-family: var(--hd); font-size: 28px; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.docs-lead { margin: 0; font-size: 15.5px; color: var(--tx2); line-height: 1.55; }
+.docs-toc { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surf); display: grid; gap: 6px; min-width: 0; }
+.docs-toc-h { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--tx3); }
+.docs-toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.docs-toc li.sub a { color: var(--tx3); }
+.docs-toc a { font-size: 13px; color: var(--tx2); text-decoration: none; }
+.docs-toc a:hover { color: var(--acc); text-decoration: underline; }
+.docs-md { gap: 14px; }
+.docs-md h2 { font-size: 20px; margin-top: 14px; padding-bottom: 4px; border-bottom: 1px solid var(--line); scroll-margin-top: 16px; }
+.docs-md h3 { font-size: 16.5px; margin-top: 10px; scroll-margin-top: 16px; }
+.docs-pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+.docs-pager-card { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surf); text-decoration: none; color: var(--tx); min-width: 0; }
+.docs-pager-card:hover { border-color: var(--acc); background: var(--raise); }
+.docs-pager-card.next { text-align: right; }
+.docs-pager-card .k { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--tx3); }
+.docs-pager-card .v { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.docs-index-grid { display: grid; gap: 14px; min-width: 0; }
+.docs-cat-links { display: grid; gap: 8px; }
+.docs-cat-row { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: var(--tx); }
+.docs-cat-row:hover { background: var(--raise); }
+.docs-cat-row .t1 { font-weight: 600; font-size: 14px; }
+.docs-cat-row .t2 { font-size: 13px; color: var(--tx2); }
+.docs-missing { display: grid; gap: 10px; }
+@media (max-width: 960px) {
+  .docs-layout { grid-template-columns: 1fr; gap: 16px; }
+  .docs-nav { display: none; }
+  .docs-nav-mobile { display: block; }
+}
+@media (max-width: 760px) {
+  .docs-search-form { width: 100%; flex: 1 1 100%; }
+  .docs-search-form .btn { min-height: 44px; }
+  .docs-search-inp input { height: 42px; }
+  .docs-title { font-size: 23px; }
+  .docs-pager { grid-template-columns: 1fr; }
+  .docs-pager-card.next { text-align: left; }
+  .docs-hit-cat { margin-left: 0; }
+}

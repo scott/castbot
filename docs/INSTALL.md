@@ -98,3 +98,46 @@ go run ./cmd/castbot serve
 ```
 
 Open `http://127.0.0.1:8080/login` and sign in. No public hostname or DigitalOcean token is needed when `CASTBOT_HOST=docker`.
+
+## Local development and Dev Echo mode
+
+If you want to work on the CastBot web UI locally without Docker containers, MicroVMs, or model API keys:
+
+1. Copy `castbot.env.example` to `castbot.env`, generate two distinct 64-hex keys with `openssl rand -hex 32`, and run `chmod 0600 castbot.env`.
+2. Add `CASTBOT_DEV_ECHO=1` to `castbot.env` (startup refuses this flag if `CASTBOT_PUBLIC_URL` is a non-localhost `https://` URL).
+3. Create a user, optionally seed demo agents, and start the server:
+
+```bash
+go run ./cmd/castbot create-user --email you@example.com --name "Your Name"
+go run ./cmd/castbot seed-demo --email you@example.com
+go run ./cmd/castbot serve
+```
+
+## Server environment file (`castbot.env`)
+
+`castbot` reads `CASTBOT_ENV_FILE` (default `castbot.env`, mode `0600` or `0640`). `CASTBOT_SESSION_KEY` and `CASTBOT_SECRETS_KEY` are read strictly from this file and never from the process environment.
+
+| Variable | Role |
+| --- | --- |
+| `CASTBOT_SESSION_KEY` | Required 64-hex key for signing browser sessions |
+| `CASTBOT_SECRETS_KEY` | Required 64-hex key (distinct from session key) for NaCl secretbox vault encryption |
+| `CASTBOT_ADDR` | HTTP listen address (default `127.0.0.1:8080`) |
+| `CASTBOT_DB` | SQLite database path (default `data/castbot.db`) |
+| `CASTBOT_PUBLIC_URL` | Public `https://` URL used for OAuth callbacks, webhooks, and MicroVM callbacks |
+| `CASTBOT_HOST` | Machine backend: `digitalocean` (default) or `docker` |
+| `CASTBOT_DO_TOKEN` | DigitalOcean API token when `CASTBOT_HOST=digitalocean` |
+| `CASTBOT_IMAGE` | Shared runtime container image for all agent machines |
+| `CASTBOT_DOCKER_SOCKET` | Docker socket path/URI when `CASTBOT_HOST=docker` (default `/var/run/docker.sock`) |
+| `CASTBOT_DOCKER_NETWORK` | Docker bridge network name (default `castbot-agents`) |
+| `CASTBOT_DOCKER_CONTROL_ADDR` | Internal TLS control-plane bind address for containers (default `0.0.0.0:8443`) |
+| `CASTBOT_DOCKER_CONTROL_PORT` | Internal TLS port containers connect to (default `8443`) |
+| `CASTBOT_DOCKER_PAUSE_MODE` | Idle container action: `stop` (default) or `pause` |
+| `CASTBOT_DOCKER_HOST_ADDR` | Hostname containers use to reach control plane (default `host.docker.internal`) |
+| `CASTBOT_RUNTIME_URL` | Optional explicit external runtime URL override |
+| `CASTBOT_DEV_ECHO` | Set to `1` for local echo runtime (localhost only) |
+| `CASTBOT_UPDATE_MODE` | Optional self-update policy override: `prompt`, `auto`, or `off` |
+| `CASTBOT_TRUSTED_PROXIES` | Comma-separated reverse proxy IPs or CIDRs |
+| `CASTBOT_ALLOW_WIDE_PROXIES` | Set to `1` to permit proxy prefixes wider than `/8` (IPv4) or `/32` (IPv6) |
+| `CASTBOT_OAUTH_<ID>_CLIENT_ID` / `_CLIENT_SECRET` | Optional OAuth client pair for catalog connections (`GITHUB`, `DIGITALOCEAN`, `GOOGLE`, `SLACK`, `NOTION`, `LINEAR`, `TODOIST`, `SENTRY`, `CLOUDFLARE`) |
+| `CASTBOT_SMTP_HOST`, `_PORT`, `_USER`, `_PASS`, `_FROM`, `_TLS` | Optional instance SMTP settings for email notifications (`starttls`, `implicit`, or `none`) |
+| `OLLAMA_BASE_URL` | Optional local Ollama server URL (for example `http://127.0.0.1:11434`) |

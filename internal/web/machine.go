@@ -14,6 +14,7 @@ import (
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/chattool"
 	"github.com/scott/castbot/internal/desktoptool"
+	"github.com/scott/castbot/internal/docstool"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
 	"github.com/scott/castbot/internal/pagetool"
@@ -125,9 +126,9 @@ func serveBundle(yaml, instructions string, extras map[string]string, stored []b
 }
 
 func serveBundleWithVision(yaml, instructions string, extras map[string]string, stored []byte, storedSum string, visionOn bool) ([]byte, string) {
-	yaml = desktoptool.ApplyWithVision(pagetool.Apply(settingstool.Apply(chattool.Apply(machinetool.Apply(grouptool.Apply(selftool.Apply(secretask.Apply(routinetool.Apply(agentskill.Apply(yaml))))))))), visionOn)
-	notes := desktoptool.Instructions(pagetool.Instructions(settingstool.Instructions(chattool.Instructions(machinetool.Instructions(grouptool.Instructions(selftool.Instructions(secretask.Instructions(routinetool.Instructions(agentskill.Instructions(instructions))))))))))
-	extras = desktoptool.MergeExtras(pagetool.MergeExtras(settingstool.MergeExtras(chattool.MergeExtras(machinetool.MergeExtras(grouptool.MergeExtras(selftool.MergeExtras(secretask.MergeExtras(routinetool.MergeExtras(agentskill.MergeExtras(extras))))))))))
+	yaml = docstool.Apply(desktoptool.ApplyWithVision(pagetool.Apply(settingstool.Apply(chattool.Apply(machinetool.Apply(grouptool.Apply(selftool.Apply(secretask.Apply(routinetool.Apply(agentskill.Apply(yaml))))))))), visionOn))
+	notes := docstool.Instructions(desktoptool.Instructions(pagetool.Instructions(settingstool.Instructions(chattool.Instructions(machinetool.Instructions(grouptool.Instructions(selftool.Instructions(secretask.Instructions(routinetool.Instructions(agentskill.Instructions(instructions)))))))))))
+	extras = docstool.MergeExtras(desktoptool.MergeExtras(pagetool.MergeExtras(settingstool.MergeExtras(chattool.MergeExtras(machinetool.MergeExtras(grouptool.MergeExtras(selftool.MergeExtras(secretask.MergeExtras(routinetool.MergeExtras(agentskill.MergeExtras(extras)))))))))))
 	raw, sum, err := bundle.ArchiveFiles(yaml, notes, extras)
 	if err != nil || sum == "" {
 		return stored, storedSum

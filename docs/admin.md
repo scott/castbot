@@ -65,3 +65,19 @@ castbot admin restore <backup id> [--yes]
 Stop castbot first. The command checks the backup hash, `PRAGMA integrity_check`, the schema version, and the file manifest. It moves the live database, its WAL, and its SHM aside under `backups/pre-restore-<id>-<unix>/`, then copies the snapshot into place. Blobs from the backup replace a local blob whose bytes differ. Extra blobs stay. Without `--yes`, the command waits until the backup id is typed.
 
 The secrets key is not in the backup. Restore needs the same key the snapshot was written with. The previous database file is left in the aside directory.
+
+## Other `castbot` CLI commands
+
+The `castbot` binary provides these top-level subcommands in addition to `castbot admin`:
+
+| Command | Purpose |
+| --- | --- |
+| `castbot serve` (default) | Starts the CastBot control-plane HTTP server, reconciler, scheduler, and update checker |
+| `castbot create-user --email <email> --name "<name>"` | Creates the first owner account (reads password from terminal; refuses if an account already exists) |
+| `castbot create-assistant --email <email>` | Creates the default pinned `CastBot` personal assistant when that account has no agents yet |
+| `castbot seed-demo --email <email>` | Seeds demo agents for local testing |
+| `castbot list-models` | Lists available models for configured provider keys |
+| `castbot save-provider-key` | Encrypts and stores a model provider key in the vault from the terminal |
+| `castbot version` | Prints the binary version and commit |
+| `castbot release` | Release manifest inspection and verification helper |
+| `castbot update` | Self-update helper invoked by **Settings -> Update** (see [Releases](RELEASE.md)) |
