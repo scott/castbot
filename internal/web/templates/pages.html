@@ -14,8 +14,7 @@
 <link rel="preload" href="{{static "fonts/bricolage-grotesque.woff2"}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{static "castbot.css"}}">
 <link rel="stylesheet" href="{{static "create.css"}}">
-<script src="{{static "theme.js"}}"></script>
-<script src="{{static "app.js"}}" defer></script>
+<script src="{{static "app.js"}}"></script>
 </head>
 {{end}}
 
@@ -56,7 +55,7 @@
 {{define "docClose"}}
 <p class="auth-foot">castbot is invite only for now. Ask the person who runs your castbot for an invite.</p>
 </main></div>
-<script src="{{static "htmx.min.js"}}" defer></script>
+<script src="{{static "htmx.min.js"}}"></script>
 </body>
 </html>
 {{end}}
@@ -674,15 +673,15 @@
 </div>
 </div>
 <template id="act-reconnect"><div class="act" role="status" aria-live="polite"><span class="actico slow" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="lbl">Reconnecting</span></div></template>
-<script src="{{static "htmx.min.js"}}" defer></script>
-<script src="{{static "sse.js"}}" defer></script>
-<script src="{{static "stream.js"}}" defer></script>
-<script src="{{static "secrets.js"}}" defer></script>
-<script src="{{static "files.js"}}" defer></script>
-<script src="{{static "desktop.js"}}" defer></script>
-<script src="{{static "create.js"}}" defer></script>
-<script src="{{static "notify.js"}}" defer></script>
-{{if eq .Page "page"}}<script src="{{static "pages.js"}}" defer></script>{{end}}
+<script src="{{static "htmx.min.js"}}"></script>
+<script src="{{static "sse.js"}}"></script>
+<script src="{{static "stream.js"}}"></script>
+<script src="{{static "secrets.js"}}"></script>
+<script src="{{static "files.js"}}"></script>
+<script src="{{static "desktop.js"}}"></script>
+<script src="{{static "create.js"}}"></script>
+<script src="{{static "notify.js"}}"></script>
+{{if eq .Page "page"}}<script src="{{static "pages.js"}}"></script>{{end}}
 </body>
 </html>
 {{end}}

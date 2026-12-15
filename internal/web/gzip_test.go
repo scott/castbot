@@ -74,7 +74,7 @@ func TestGzipStaticAndDynamicResponses(t *testing.T) {
 		t.Fatalf("login Vary = %q", hdr.Get("Vary"))
 	}
 	html := gunzipBody(t, gzHTML)
-	if !strings.Contains(html, "Sign in") || !strings.Contains(html, staticHref("theme.js")) {
+	if !strings.Contains(html, "Sign in") || !strings.Contains(html, staticHref("app.js")) {
 		t.Fatalf("gunzipped login page missing expected content")
 	}
 
