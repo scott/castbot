@@ -44,7 +44,7 @@ func callDesktop(base string, params json.RawMessage) (string, bool) {
 	}
 
 	if call.Name == desktoptool.ToolOpen {
-		if desktop.MemoryMiB() < desktop.MinMemoryMiB {
+		if desktop.MemoryMiB() < desktop.MinBrowserMemoryMiB {
 			return desktop.TooSmall, true
 		}
 		if err := desktop.Ensure(ctx); err != nil {

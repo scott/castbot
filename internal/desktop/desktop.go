@@ -15,9 +15,17 @@ import (
 const (
 	Width  = 1280
 	Height = 800
-	// MinMemoryMiB is the smallest machine that can run the desktop beside
-	// the runtime. A 2 GiB or 4 GiB machine is refused and the desktop is not started.
+	// MinBrowserMemoryMiB is the smallest machine that can run the lightweight
+	// headless browser beside the runtime (Medium 4 GiB VM). A 2 GiB machine is refused.
+	MinBrowserMemoryMiB = 3072
+	// MinMemoryMiB is the smallest machine that can run the full X11 desktop
+	// beside the runtime (Large 16 GiB VM).
 	MinMemoryMiB = 8192
+
+	// ModeBrowser runs headless Chromium without Xvfb or a window manager.
+	ModeBrowser = "browser"
+	// ModeDesktop runs Xvfb, window manager, and headed Chromium.
+	ModeDesktop = "desktop"
 	// DefaultAddr is the loopback session. Castlet reaches it on the guest.
 	DefaultAddr = "127.0.0.1:8091"
 
@@ -30,7 +38,7 @@ const (
 	ToolScroll   = "desktop_scroll"
 	ToolHandback = "desktop_handback"
 
-	TooSmall     = "This machine is too small for a computer. A computer needs a large machine, 8 vCPU and 16 GiB."
+	TooSmall     = "This machine is too small for a browser. A lightweight browser needs at least a medium machine, 2 vCPU and 4 GiB."
 	Opening      = "Opening the computer."
 	NotOpen      = "The computer is not open."
 	NotInstalled = "The computer browser is not installed."
