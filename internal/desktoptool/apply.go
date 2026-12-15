@@ -7,10 +7,15 @@ import (
 )
 
 // Apply adds the computer skill, the desktop MCP server, and the tool
-// permissions. It is deterministic for a given input. Invalid YAML, aliases,
-// and a non-mapping root are returned unchanged so the stored bundle can
-// still be served.
+// permissions with vision snapshots denied by default.
 func Apply(text string) string {
+	return ApplyWithVision(text, false)
+}
+
+// ApplyWithVision adds the computer skill, the desktop MCP server, and tool
+// permissions. When visionOn is false, desktop_vision_snapshot is set to deny.
+// When visionOn is true, desktop_vision_snapshot is set to ask.
+func ApplyWithVision(text string, visionOn bool) string {
 	if strings.TrimSpace(text) == "" {
 		return text
 	}
@@ -30,6 +35,11 @@ func Apply(text string) string {
 	ensurePerm(root, ToolOpen, "always-allow")
 	ensurePerm(root, ToolGoto, "ask")
 	ensurePerm(root, ToolSnapshot, "always-allow")
+	if visionOn {
+		ensurePerm(root, ToolVisionSnapshot, "ask")
+	} else {
+		ensurePerm(root, ToolVisionSnapshot, "deny")
+	}
 	ensurePerm(root, ToolClick, "always-allow")
 	ensurePerm(root, ToolType, "always-allow")
 	ensurePerm(root, ToolKey, "always-allow")

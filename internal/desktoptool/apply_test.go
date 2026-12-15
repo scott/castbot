@@ -37,7 +37,19 @@ func TestApplySetsPermissionsAndFiles(t *testing.T) {
 	if !strings.Contains(Instructions("hello"), Heading) || Instructions(Guide()) != Guide() {
 		t.Fatal("instructions")
 	}
-	if len(MCPTools()) != 8 || !Known(ToolGoto) || Known("desktop_delete") {
+	if len(MCPTools()) != 9 || !Known(ToolGoto) || !Known(ToolVisionSnapshot) || Known("desktop_delete") {
 		t.Fatal("tools")
+	}
+}
+
+func TestApplyWithVisionPermissions(t *testing.T) {
+	base := "name: Scout\nbrain:\n  model: digitalocean/deepseek-3.2\n"
+	off := Apply(base)
+	if !strings.Contains(off, ToolVisionSnapshot+": deny") {
+		t.Fatalf("default Apply must deny vision snapshot:\n%s", off)
+	}
+	on := ApplyWithVision(base, true)
+	if !strings.Contains(on, ToolVisionSnapshot+": ask") {
+		t.Fatalf("ApplyWithVision(true) must set ask:\n%s", on)
 	}
 }

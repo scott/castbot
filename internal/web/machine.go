@@ -104,7 +104,8 @@ func (s *Server) writeBundle(w http.ResponseWriter, r *http.Request, userID stri
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
-	raw, sum := serveBundle(b.YAML, b.Instructions, b.Extras, stored, storedSum)
+	visionOn, _ := s.store.AgentVisionSnapshots(r.Context(), userID, r.PathValue("id"))
+	raw, sum := serveBundleWithVision(b.YAML, b.Instructions, b.Extras, stored, storedSum, visionOn)
 	w.Header().Set("Content-Type", "application/x-tar")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Castbot-Bundle-Version", b.Version)
@@ -120,7 +121,11 @@ func (s *Server) writeBundle(w http.ResponseWriter, r *http.Request, userID stri
 // The header sum is the served bytes. A later pull is stable because the
 // additions are deterministic.
 func serveBundle(yaml, instructions string, extras map[string]string, stored []byte, storedSum string) ([]byte, string) {
-	yaml = desktoptool.Apply(pagetool.Apply(settingstool.Apply(chattool.Apply(machinetool.Apply(grouptool.Apply(selftool.Apply(secretask.Apply(routinetool.Apply(agentskill.Apply(yaml))))))))))
+	return serveBundleWithVision(yaml, instructions, extras, stored, storedSum, false)
+}
+
+func serveBundleWithVision(yaml, instructions string, extras map[string]string, stored []byte, storedSum string, visionOn bool) ([]byte, string) {
+	yaml = desktoptool.ApplyWithVision(pagetool.Apply(settingstool.Apply(chattool.Apply(machinetool.Apply(grouptool.Apply(selftool.Apply(secretask.Apply(routinetool.Apply(agentskill.Apply(yaml))))))))), visionOn)
 	notes := desktoptool.Instructions(pagetool.Instructions(settingstool.Instructions(chattool.Instructions(machinetool.Instructions(grouptool.Instructions(selftool.Instructions(secretask.Instructions(routinetool.Instructions(agentskill.Instructions(instructions))))))))))
 	extras = desktoptool.MergeExtras(pagetool.MergeExtras(settingstool.MergeExtras(chattool.MergeExtras(machinetool.MergeExtras(grouptool.MergeExtras(selftool.MergeExtras(secretask.MergeExtras(routinetool.MergeExtras(agentskill.MergeExtras(extras))))))))))
 	raw, sum, err := bundle.ArchiveFiles(yaml, notes, extras)

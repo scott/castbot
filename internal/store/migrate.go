@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 49
+const SchemaVersion = 50
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -604,6 +604,10 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	}
 	// Version 49 stores user-configured custom remote MCP servers and tool policies.
 	if err := s.migrateV49(); err != nil {
+		return err
+	}
+	// Version 50 stores the per-agent opt-in flag for redacted vision snapshots.
+	if err := s.migrateV50(); err != nil {
 		return err
 	}
 	return nil

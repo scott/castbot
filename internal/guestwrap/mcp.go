@@ -115,8 +115,7 @@ func ServeMCP(server, base string, in io.Reader, out io.Writer) error {
 				continue
 			}
 			if server == desktoptool.ServerName {
-				text, isErr := callDesktop(base, msg.Params)
-				if err := writeJSON(out, rpcResult(msg.ID, toolResult(text, isErr))); err != nil {
+				if err := writeJSON(out, rpcResult(msg.ID, callDesktop(base, msg.Params))); err != nil {
 					return err
 				}
 				continue

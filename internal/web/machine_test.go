@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/scott/castbot/internal/bundle"
+	"github.com/scott/castbot/internal/desktoptool"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -178,5 +180,57 @@ func TestGuestPageCannotReadSecretValues(t *testing.T) {
 	code, _, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"/workspace/missing", "", ip, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("removed workspace route %d", code)
+	}
+}
+
+func TestMachineBundleVisionPermission(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	owner, _ := h.account("vision-bundle@example.com", "Owner", "correct-horse-1")
+	sec, err := h.st.CreateSection(ctx, owner.ID, "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{SectionID: sec.ID, Name: "Browser", Title: "Helper", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.PutBundle(ctx, owner.ID, agent.ID, "1", "name: Browser\n", "Hello.\n"); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := h.st.IssueBootstrap(ctx, owner.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := h.st.ExchangeBootstrap(ctx, agent.ID, boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := "203.0.113.91:9"
+	pullYAML := func() string {
+		t.Helper()
+		code, raw, _ := h.do(http.MethodGet, "/api/castlet/agents/"+agent.ID+"/bundle", "", ip, map[string]string{"Authorization": "Bearer " + token})
+		if code != http.StatusOK {
+			t.Fatalf("bundle status %d", code)
+		}
+		dir := t.TempDir()
+		if err := bundle.Install(dir, []byte(raw)); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "agent.yaml"))
+		if err != nil {
+			t.Fatalf("read agent.yaml: %v", err)
+		}
+		return string(data)
+	}
+
+	if y := pullYAML(); !strings.Contains(y, desktoptool.ToolVisionSnapshot+": deny") {
+		t.Fatalf("default bundle must deny vision snapshots:\n%s", y)
+	}
+	if err := h.st.SetAgentVisionSnapshots(ctx, owner.ID, agent.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if y := pullYAML(); !strings.Contains(y, desktoptool.ToolVisionSnapshot+": ask") {
+		t.Fatalf("enabled bundle must require ask for vision snapshots:\n%s", y)
 	}
 }

@@ -186,7 +186,11 @@ func (s *Supervisor) egressDesktopCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	limit := int64(64 << 10)
+	if body.Name == desktoptool.ToolVisionSnapshot {
+		limit = desktop.VisionResponseCap
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit))
 	if err != nil || res.StatusCode != http.StatusOK || !desktop.VerifyServerAuth(res.Header, s.desktopToken, http.MethodPost, "/call", nonce) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": desktop.NotOpen, "error": true})
 		return

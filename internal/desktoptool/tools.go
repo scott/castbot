@@ -14,6 +14,7 @@ func MCPTools() []any {
 			"required": []string{"url"},
 		}),
 		tool(ToolSnapshot, "Read the controls on the current page. Each line has a ref such as e1.", empty),
+		tool(ToolVisionSnapshot, "Capture a redacted JPEG screenshot of the current page for canvas, PDF, or visual inspection. Off by default unless enabled on this agent. Password, OTP, and secret fields are masked automatically.", empty),
 		tool(ToolClick, "Activate the control with this ref from the latest snapshot.", refSchema()),
 		tool(ToolType, "Type into the control with this ref. Do not use this for a password, a code, or a passkey.", map[string]any{
 			"type": "object",
