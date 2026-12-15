@@ -1,0 +1,114 @@
+{{define "bookico"}}<svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19.5V5.5M8 7h8M8 11h6"/></svg>{{end}}
+
+{{define "docsSearchResultsHX"}}{{template "docsSearchResults" .Docs}}{{end}}
+
+{{define "docsSearchResults"}}
+<div id="docs-results" class="docs-results"{{if not .Searched}} hidden{{end}}>
+{{if .Searched}}
+<div class="docs-res-h">
+<span>{{if eq (len .Hits) 0}}No documentation matched "{{.Query}}".{{else if eq (len .Hits) 1}}1 matching page for "{{.Query}}"{{else}}{{len .Hits}} matching pages for "{{.Query}}"{{end}}</span>
+<a class="link" href="/docs{{if .Slug}}/{{.Slug}}{{end}}" hx-get="/docs/search?q=" hx-target="#docs-results" hx-swap="outerHTML">Clear</a>
+</div>
+{{if .Hits}}
+<div class="docs-res-list">
+{{range .Hits}}
+<a class="docs-hit" href="{{.Href}}">
+<div class="docs-hit-top"><span class="docs-hit-title">{{.Title}}</span>{{if .SectionTitle}}<span class="docs-hit-sec">{{.SectionTitle}}</span>{{end}}<span class="docs-hit-cat">{{.Category}}</span></div>
+<p class="docs-hit-snip">{{.Snippet}}</p>
+</a>
+{{end}}
+</div>
+{{else}}
+<p class="fineprint docs-res-empty">Try broader terms like docker, ollama, mcp, webhook, routine, budget, vision, or backup.</p>
+{{end}}
+{{end}}
+</div>
+{{end}}
+
+{{define "docsNavList"}}
+{{range .Groups}}
+<div class="docs-nav-group">
+<h3 class="docs-nav-h">{{.Name}}</h3>
+<ul>
+{{range .Items}}<li><a href="{{.Href}}"{{if .On}} class="on" aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}
+</ul>
+</div>
+{{end}}
+{{end}}
+
+{{define "docsMain"}}
+<header class="ph-top ph-only"><a class="ibtn" href="/" aria-label="Back">{{template "backsvg" .}}</a><span class="t">{{if .Docs.HasDoc}}{{.Docs.Title}}{{else}}Documentation{{end}}</span><a class="ibtn" href="/docs" aria-label="Documentation home">{{template "bookico" .}}</a></header>
+<div class="page-h docs-head">
+<div class="grow">
+<h1 class="dt-only">Documentation</h1>
+<p class="sub">Guides for every CastBot capability, setup method, connection, and agent skill.</p>
+</div>
+<form class="docs-search-form" method="get" action="/docs" role="search">
+<div class="inp docs-search-inp">
+<svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+<input type="search" name="q" value="{{.Docs.Query}}" placeholder="Search documentation..." aria-label="Search documentation" autocomplete="off" hx-get="/docs/search" hx-trigger="input changed delay:180ms, search" hx-target="#docs-results" hx-swap="outerHTML">
+</div>
+<button class="btn sm" type="submit">Search</button>
+</form>
+</div>
+
+<div class="page-b docs-wrap">
+{{template "docsSearchResults" .Docs}}
+
+<details class="docs-nav-mobile ph-only">
+<summary>Browse all topics</summary>
+<nav class="docs-nav-inner" aria-label="Documentation topics">
+{{template "docsNavList" .Docs}}
+</nav>
+</details>
+
+<div class="docs-layout">
+<nav class="docs-nav dt-only" aria-label="Documentation topics">
+{{template "docsNavList" .Docs}}
+</nav>
+
+<article class="docs-article">
+{{if .Docs.NotFound}}
+<div class="card docs-missing">
+<h2>Documentation page not found</h2>
+<p class="muted">No guide matches <span class="mono">{{.Docs.MissingRef}}</span>. Pick a topic from the sidebar or search above.</p>
+<p><a class="btn sm pri" href="/docs">Open Overview</a></p>
+</div>
+{{else if .Docs.HasDoc}}
+<div class="docs-crumb"><a class="link" href="/docs">Docs</a><span>/</span><span>{{.Docs.Category}}</span></div>
+<h1 class="docs-title">{{.Docs.Title}}</h1>
+{{if .Docs.Summary}}<p class="docs-lead">{{.Docs.Summary}}</p>{{end}}
+
+{{if ge (len .Docs.TOC) 2}}
+<nav class="docs-toc" aria-label="On this page">
+<div class="docs-toc-h">On this page</div>
+<ul>
+{{range .Docs.TOC}}<li{{if eq .Level 3}} class="sub"{{end}}><a href="#{{.ID}}">{{.Title}}</a></li>{{end}}
+</ul>
+</nav>
+{{end}}
+
+<div class="md docs-md">{{.Docs.HTML}}</div>
+
+{{if or .Docs.Prev .Docs.Next}}
+<nav class="docs-pager" aria-label="Documentation pagination">
+{{if .Docs.Prev}}<a class="docs-pager-card prev" href="{{.Docs.Prev.Href}}"><span class="k">Previous</span><span class="v">{{.Docs.Prev.Title}}</span></a>{{else}}<span></span>{{end}}
+{{if .Docs.Next}}<a class="docs-pager-card next" href="{{.Docs.Next.Href}}"><span class="k">Next</span><span class="v">{{.Docs.Next.Title}}</span></a>{{end}}
+</nav>
+{{end}}
+{{else}}
+<div class="docs-index-grid">
+{{range .Docs.Groups}}
+<section class="card docs-cat-card">
+<div class="card-h"><h3>{{.Name}}</h3><span class="side">{{len .Items}} guides</span></div>
+<div class="docs-cat-links">
+{{range .Items}}<a class="docs-cat-row" href="{{.Href}}"><span class="t1">{{.Title}}</span><span class="t2">{{.Summary}}</span></a>{{end}}
+</div>
+</section>
+{{end}}
+</div>
+{{end}}
+</article>
+</div>
+</div>
+{{end}}

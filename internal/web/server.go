@@ -179,6 +179,7 @@ type Server struct {
 	chatQMu         sync.Mutex
 	chatQueues      map[string]*chatDeliveryQueue
 	chatWG          sync.WaitGroup
+	loopWG          sync.WaitGroup
 }
 
 // pauseSweeps stops the background approval ticker. Tests call the follow-up
@@ -195,7 +196,10 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	s.runs.SetOpen(s.openRun)
 	s.runs.SetApprovalTimeout(s.approvalFor)
 	s.store.SetReplaceDone(func(userID, agentID string) {
-		s.promoteAgent(context.Background(), userID, agentID)
+		if s.base.Err() != nil {
+			return
+		}
+		s.promoteAgent(s.base, userID, agentID)
 	})
 	s.runs.SetAfterRun(func(job run.Job, status string) {
 		s.settleRoutine(job, status)
@@ -221,7 +225,10 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	// After settleTalk and settleInboundChat, so queued runs see settled replies
 	// and enqueue outbound replies strictly after the finished run.
 	s.runs.SetAfterRun(func(job run.Job, _ string) {
-		s.promoteAgent(context.Background(), job.UserID, job.AgentID)
+		if s.base.Err() != nil {
+			return
+		}
+		s.promoteAgent(s.base, job.UserID, job.AgentID)
 	})
 	s.runs.SetOnPermission(s.denyRoutinePermission)
 	s.runs.SetOnPermission(s.denyInboundChatPermission)
@@ -247,8 +254,15 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	s.notify.Start(ctx)
 	s.SetChatReplySender(store.ChatProviderSlack, &slackChatReplySender{srv: s})
 	s.SetChatReplySender(store.ChatProviderTelegram, &telegramChatReplySender{srv: s})
-	go s.expireLoop()
-	go s.schedulerLoop()
+	s.loopWG.Add(2)
+	go func() {
+		defer s.loopWG.Done()
+		s.expireLoop()
+	}()
+	go func() {
+		defer s.loopWG.Done()
+		s.schedulerLoop()
+	}()
 	return s
 }
 
@@ -423,11 +437,9 @@ func (s *Server) Close() {
 	if s.notify != nil {
 		s.notify.Stop()
 	}
-	if s.runs != nil {
-		s.runs.Wait(3 * time.Second)
-	}
 	done := make(chan struct{})
 	go func() {
+		s.loopWG.Wait()
 		s.prov.Wait()
 		s.reloadWG.Wait()
 		s.hookWG.Wait()
@@ -437,6 +449,9 @@ func (s *Server) Close() {
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
+	}
+	if s.runs != nil {
+		s.runs.Wait(3 * time.Second)
 	}
 }
 
@@ -498,6 +513,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 
 	mux.HandleFunc("GET /", s.home)
+	mux.HandleFunc("GET /docs", s.docsHome)
+	mux.HandleFunc("GET /docs/search", s.docsSearch)
+	mux.HandleFunc("GET /docs/{slug...}", s.docsShow)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("GET /settings/update", s.updatePage)
 	mux.HandleFunc("POST /settings/update", s.saveUpdateMode)

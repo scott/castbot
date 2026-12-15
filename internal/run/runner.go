@@ -104,6 +104,7 @@ type Runner struct {
 	approval time.Duration
 
 	mu     sync.Mutex
+	wg     sync.WaitGroup
 	active map[string]string // run id to agent id
 	// stopping is pending while task/cancel is in flight, then committed
 	// when the guest accepts it. Finish and fail wait out pending so a
@@ -250,7 +251,7 @@ func (r *Runner) WatchingAgent(agentID string) bool {
 	return false
 }
 
-// Wait blocks until in-flight runs have recorded an outcome, or d elapses.
+// Wait blocks until in-flight runs and their after-run hooks have finished, or d elapses.
 func (r *Runner) Wait(d time.Duration) {
 	deadline := time.Now().Add(d)
 	for {
@@ -258,9 +259,24 @@ func (r *Runner) Wait(d time.Duration) {
 		n := len(r.active)
 		r.mu.Unlock()
 		if n == 0 || time.Now().After(deadline) {
-			return
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	rem := time.Until(deadline)
+	if rem <= 0 {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(rem)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
 	}
 }
 
@@ -302,6 +318,7 @@ func (r *Runner) Start(job Job) {
 	if !r.track(job.RunID, job.AgentID) {
 		return
 	}
+	r.wg.Add(1)
 	go r.execute(job)
 }
 
@@ -383,6 +400,7 @@ func (r *Runner) alreadyStopped(job Job) bool {
 }
 
 func (r *Runner) execute(job Job) {
+	defer r.wg.Done()
 	defer r.untrack(job.RunID)
 	defer func() {
 		if rec := recover(); rec != nil {

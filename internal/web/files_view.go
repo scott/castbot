@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scott/castbot/internal/docs"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -395,6 +396,9 @@ func groupWorkspace(base string, rows []store.CachedFile, paused bool, loc *time
 }
 
 func (s *Server) attachSearch(r *http.Request, p *page) {
+	if strings.HasPrefix(r.URL.Path, "/docs") {
+		return
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" || p.User.ID == "" {
 		return
@@ -428,6 +432,16 @@ func (s *Server) attachSearch(r *http.Request, p *page) {
 			Sub:    hit.AgentName + " · " + place + " · " + formatSize(hit.Size),
 			Href:   "/agents/" + url.PathEscape(hit.AgentID) + "?panel=files&file=" + url.QueryEscape(hit.ID),
 			Letter: letter(agent.Name), Color: agent.Color,
+		})
+	}
+	for _, dh := range docs.Search(q, 5) {
+		p.DocHits = append(p.DocHits, docHitView{
+			Slug:         dh.Slug,
+			Title:        dh.Title,
+			Category:     dh.Category,
+			SectionTitle: dh.SectionTitle,
+			Href:         dh.Href,
+			Snippet:      dh.Snippet,
 		})
 	}
 }

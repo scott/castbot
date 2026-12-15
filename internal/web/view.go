@@ -302,6 +302,8 @@ type page struct {
 	SearchQuery         string
 	SearchAgents        []agentView
 	FileHits            []fileHitView
+	DocHits             []docHitView
+	Docs                docsPageView
 	Create              createView
 	Boot                bootView
 	AskJob              bool
@@ -369,7 +371,7 @@ func finish(p page) page {
 		if p.Replace.Confirm || p.Replace.RollbackConfirm {
 			p.BodyClass += " p-confirm"
 		}
-	case "settings", "password", "stub", "new", "edit", "connections", "notifications", "group-new", "pages", "page", "person":
+	case "settings", "password", "stub", "new", "edit", "connections", "notifications", "group-new", "pages", "page", "person", "docs":
 		p.BodyClass = "p-main no-bnav"
 	case "group":
 		p.BodyClass = "p-chat"
