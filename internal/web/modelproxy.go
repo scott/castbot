@@ -12,6 +12,7 @@ import (
 
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/castcfg/modellist"
+	"github.com/scott/castbot/internal/store"
 )
 
 const modelBodyCap = 8 << 20
@@ -89,7 +90,7 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiModel = got
-		body = rewriteModel(body, apiModel)
+		body = prepareModelBody(body, cleaned, apiModel)
 	}
 	if strings.HasPrefix(cleaned, "/models/") {
 		id := strings.TrimPrefix(cleaned, "/models/")
@@ -175,7 +176,41 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(res.StatusCode)
-	n := redactCopy(w, res.Body, value)
+	var tracker *modelUsageTracker
+	var observe func([]byte)
+	if r.Method == http.MethodPost {
+		tracker = newModelUsageTracker(route.Key, cleaned, res.Header)
+		observe = tracker.Observe
+	}
+	n := redactCopy(w, res.Body, value, observe)
+	if tracker != nil {
+		usage, costMicro := tracker.Finish(agent.Model)
+		if (res.StatusCode >= 200 && res.StatusCode < 300) || usage.HasAny() {
+			recCtx, recCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			runID, _, _ := s.store.OpenRun(recCtx, userID, agent.ID)
+			_ = s.store.RecordModelUsage(recCtx, userID, store.ModelUsageInput{
+				AgentID:          agent.ID,
+				RunID:            runID,
+				Provider:         route.Key,
+				Model:            agent.Model,
+				InputTokens:      usage.InputTokens,
+				OutputTokens:     usage.OutputTokens,
+				CacheReadTokens:  usage.CacheReadTokens,
+				CacheWriteTokens: usage.CacheWriteTokens,
+				CostMicro:        costMicro,
+				Status:           res.StatusCode,
+			})
+			recCancel()
+		}
+		s.logger().Info("model_proxy",
+			"provider", route.Key, "path", cleaned, "status", res.StatusCode,
+			"req_bytes", len(body), "res_bytes", n,
+			"in_tok", usage.InputTokens, "out_tok", usage.OutputTokens,
+			"cache_read_tok", usage.CacheReadTokens, "cache_write_tok", usage.CacheWriteTokens,
+			"cost_micro", costMicro,
+		)
+		return
+	}
 	s.logger().Info("model_proxy", "provider", route.Key, "path", cleaned, "status", res.StatusCode, "req_bytes", len(body), "res_bytes", n)
 }
 
@@ -286,19 +321,6 @@ func jsonModel(body []byte) string {
 	return peek.Model
 }
 
-func rewriteModel(body []byte, apiModel string) []byte {
-	var doc map[string]any
-	if err := json.Unmarshal(body, &doc); err != nil || doc == nil {
-		return body
-	}
-	doc["model"] = apiModel
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return body
-	}
-	return raw
-}
-
 func upstreamOK(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil {
@@ -340,7 +362,7 @@ func copyHeader(dst, src http.Header, name string, limit int) {
 	dst.Set(name, value)
 }
 
-func redactCopy(w http.ResponseWriter, src io.Reader, secret string) int64 {
+func redactCopy(w http.ResponseWriter, src io.Reader, secret string, observe func([]byte)) int64 {
 	flusher, _ := w.(http.Flusher)
 	hold := 0
 	if secret != "" {
@@ -352,6 +374,9 @@ func redactCopy(w http.ResponseWriter, src io.Reader, secret string) int64 {
 	write := func(chunk []byte) bool {
 		if len(chunk) == 0 {
 			return true
+		}
+		if observe != nil {
+			observe(chunk)
 		}
 		nw, err := w.Write(chunk)
 		n += int64(nw)
