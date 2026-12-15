@@ -51,7 +51,9 @@
   function setZoomLabel() {
     var btn = zoomBtn();
     if (!btn) return;
-    btn.setAttribute("aria-label", expanded ? "Shrink computer" : "Expand computer");
+    var root = screen();
+    var kind = (root && root.getAttribute("data-kind")) || "computer";
+    btn.setAttribute("aria-label", expanded ? "Shrink " + kind : "Expand " + kind);
   }
 
   function expand() {
@@ -143,7 +145,8 @@
       tries += 1;
       root.removeAttribute("data-on");
       if (!screen() || tries > 8) {
-        showWait("The computer is not open.");
+        var closed = (root && root.getAttribute("data-closed")) || "The computer is not open.";
+        showWait(closed);
         return;
       }
       setTimeout(function () {

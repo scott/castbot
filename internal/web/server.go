@@ -611,6 +611,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agents/{id}/section", s.sectionShared)
 	mux.HandleFunc("GET /agents/{id}/desktop/live", s.desktopLive)
 	mux.HandleFunc("POST /agents/{id}/desktop/control", s.desktopControl)
+	mux.HandleFunc("POST /agents/{id}/desktop/vision", s.desktopVision)
 	mux.HandleFunc("POST /api/castlet/agents/{id}/desktop/handback", s.desktopHandback)
 	mux.HandleFunc("GET /agents/{id}/machine", s.redirectAgentPanel)
 	mux.HandleFunc("GET /agents/{id}/machine/card", s.machineCard)

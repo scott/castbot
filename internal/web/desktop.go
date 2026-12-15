@@ -16,7 +16,23 @@ const (
 	deskBack   = "You gave the computer back."
 	deskClosed = "The computer is not open."
 	deskCard   = "The computer is yours. Finish the step, then give it back. Do not paste a password into the chat."
+
+	browserYours  = "You have the browser."
+	browserBack   = "You gave the browser back."
+	browserClosed = "The browser is not open."
+	browserCard   = "The browser is yours. Finish the step, then give it back. Do not paste a password into the chat."
 )
+
+func isBrowserOnly(size string) bool {
+	return host.SupportsBrowser(size) && !host.SupportsDesktop(size)
+}
+
+func deskCopy(size string) (yours, back, closed, card string) {
+	if isBrowserOnly(size) {
+		return browserYours, browserBack, browserClosed, browserCard
+	}
+	return deskYours, deskBack, deskClosed, deskCard
+}
 
 func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "same-site" {
@@ -31,10 +47,11 @@ func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	if agent.Size != host.LargeSize {
+	if !host.SupportsBrowser(agent.Size) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
+	_, _, closedCopy, _ := deskCopy(agent.Size)
 	if !desksock.UpgradeRequested(r) {
 		writeText(w, http.StatusBadRequest, "Bad request\n")
 		return
@@ -45,12 +62,12 @@ func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
 	}
 	h, endpoint, token, err := s.desktopGuest(r, user.ID, r.PathValue("id"))
 	if err != nil {
-		writeText(w, http.StatusServiceUnavailable, deskClosed+"\n")
+		writeText(w, http.StatusServiceUnavailable, closedCopy+"\n")
 		return
 	}
 	guest, err := h.DialDesktop(r.Context(), endpoint, token)
 	if err != nil {
-		writeText(w, http.StatusServiceUnavailable, deskClosed+"\n")
+		writeText(w, http.StatusServiceUnavailable, closedCopy+"\n")
 		return
 	}
 	browser, err := desksock.Hijack(w, r)
@@ -71,7 +88,7 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	if agent.Size != host.LargeSize {
+	if !host.SupportsBrowser(agent.Size) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
@@ -80,20 +97,21 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusBadRequest, "Bad request\n")
 		return
 	}
+	yoursCopy, backCopy, closedCopy, _ := deskCopy(agent.Size)
 	held := action == "take"
-	note := deskYours
+	note := yoursCopy
 	desk := "yours"
 	if !held {
-		note = deskBack
+		note = backCopy
 		desk = "back"
 	}
 	h, endpoint, token, err := s.desktopGuest(r, user.ID, id)
 	if err != nil || h.HoldDesktop(r.Context(), endpoint, token, held) != nil {
-		note = deskClosed
+		note = closedCopy
 		desk = "closed"
 		held = false
 	} else if !held {
-		s.noteGaveBack(r, user.ID, id)
+		s.noteGaveBack(r, user.ID, id, backCopy)
 	}
 	if r.Header.Get("HX-Request") == "true" {
 		writeDeskNote(w, held, note)
@@ -102,17 +120,50 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/agents/"+url.PathEscape(id)+"?panel=computer&desk="+desk, http.StatusSeeOther)
 }
 
+func (s *Server) desktopVision(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	agent, err := s.store.GetAgent(r.Context(), user.ID, id)
+	if s.missing(w, err) {
+		return
+	}
+	if !host.SupportsBrowser(agent.Size) {
+		writeText(w, http.StatusNotFound, "Not found\n")
+		return
+	}
+	enabled := r.FormValue("enabled") == "1"
+	if err := s.store.SetAgentVisionSnapshots(r.Context(), user.ID, id, enabled); err != nil {
+		if s.missing(w, err) {
+			return
+		}
+		writeText(w, http.StatusInternalServerError, "Error\n")
+		return
+	}
+	if b, berr := s.store.LatestBundle(r.Context(), user.ID, id); berr == nil {
+		_ = s.scheduleBundleReload(r.Context(), user.ID, id, b.Version)
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(id)+"?panel=computer", http.StatusSeeOther)
+}
+
 func (s *Server) desktopHandback(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.machineUser(w, r)
 	if !ok {
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
-	thread, err := s.store.DMThread(r.Context(), userID, r.PathValue("id"))
+	id := r.PathValue("id")
+	card := deskCard
+	if agent, err := s.store.GetAgent(r.Context(), userID, id); err == nil {
+		_, _, _, card = deskCopy(agent.Size)
+	}
+	thread, err := s.store.DMThread(r.Context(), userID, id)
 	if s.missing(w, err) {
 		return
 	}
-	if _, err := s.store.CreateOriginMessage(r.Context(), userID, thread.ID, "system", "system", deskCard, "desktop"); err != nil {
+	if _, err := s.store.CreateOriginMessage(r.Context(), userID, thread.ID, "system", "system", card, "desktop"); err != nil {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
@@ -121,12 +172,12 @@ func (s *Server) desktopHandback(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
-func (s *Server) noteGaveBack(r *http.Request, userID, agentID string) {
+func (s *Server) noteGaveBack(r *http.Request, userID, agentID, text string) {
 	thread, err := s.store.DMThread(r.Context(), userID, agentID)
 	if err != nil {
 		return
 	}
-	_, _ = s.store.CreateMessage(r.Context(), userID, thread.ID, "system", "system", deskBack)
+	_, _ = s.store.CreateMessage(r.Context(), userID, thread.ID, "system", "system", text)
 }
 
 func writeDeskNote(w http.ResponseWriter, held bool, text string) {
@@ -143,7 +194,7 @@ func writeDeskNote(w http.ResponseWriter, held bool, text string) {
 // returns the address and token for the computer socket.
 func (s *Server) desktopGuest(r *http.Request, userID, agentID string) (host.AgentHost, string, string, error) {
 	agent, err := s.store.GetAgent(r.Context(), userID, agentID)
-	if err != nil || agent.Size != host.LargeSize {
+	if err != nil || !host.SupportsBrowser(agent.Size) {
 		return nil, "", "", host.ErrGuest
 	}
 	if s.replacing(r.Context(), userID, agentID) {
@@ -192,5 +243,5 @@ func (s *Server) desktopGuest(r *http.Request, userID, agentID string) (host.Age
 
 // The handback card is the only desktop origin the thread renders as a card.
 func desktopCard(origin, body string) bool {
-	return origin == "desktop" && strings.Contains(body, "The computer is yours")
+	return origin == "desktop" && (strings.Contains(body, "The computer is yours") || strings.Contains(body, "The browser is yours"))
 }

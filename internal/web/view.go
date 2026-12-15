@@ -293,6 +293,9 @@ type page struct {
 	Notifications       notifyPage
 	Panel               string
 	Computer            bool
+	ComputerLabel       string
+	BrowserOnly         bool
+	VisionSnapshots     bool
 	Desk                string
 	LowSpace            bool
 	Files               filesPanel
