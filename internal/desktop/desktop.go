@@ -29,14 +29,15 @@ const (
 	// DefaultAddr is the loopback session. Castlet reaches it on the guest.
 	DefaultAddr = "127.0.0.1:8091"
 
-	ToolOpen     = "desktop_open"
-	ToolGoto     = "desktop_goto"
-	ToolSnapshot = "desktop_snapshot"
-	ToolClick    = "desktop_click"
-	ToolType     = "desktop_type"
-	ToolKey      = "desktop_key"
-	ToolScroll   = "desktop_scroll"
-	ToolHandback = "desktop_handback"
+	ToolOpen           = "desktop_open"
+	ToolGoto           = "desktop_goto"
+	ToolSnapshot       = "desktop_snapshot"
+	ToolVisionSnapshot = "desktop_vision_snapshot"
+	ToolClick          = "desktop_click"
+	ToolType           = "desktop_type"
+	ToolKey            = "desktop_key"
+	ToolScroll         = "desktop_scroll"
+	ToolHandback       = "desktop_handback"
 
 	TooSmall     = "This machine is too small for a browser. A lightweight browser needs at least a medium machine, 2 vCPU and 4 GiB."
 	Opening      = "Opening the computer."

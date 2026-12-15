@@ -115,6 +115,10 @@ func (d *Daemon) call(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": CouldNot, "error": true})
 		return
 	}
+	if body.Name == ToolVisionSnapshot {
+		_ = json.NewEncoder(w).Encode(d.session.CallVision(r.Context()))
+		return
+	}
 	text, isErr := d.session.Call(r.Context(), body.Name, body.Arguments)
 	_ = json.NewEncoder(w).Encode(map[string]any{"text": text, "error": isErr})
 }

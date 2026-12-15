@@ -22,14 +22,15 @@ const (
 	SkillSummary = "Open sites and fill forms on this agent's computer, and hand the screen back for a password, a code, or a captcha."
 
 	// Tool names match the guest session. desktop_goto asks the person first.
-	ToolOpen     = "desktop_open"
-	ToolGoto     = "desktop_goto"
-	ToolSnapshot = "desktop_snapshot"
-	ToolClick    = "desktop_click"
-	ToolType     = "desktop_type"
-	ToolKey      = "desktop_key"
-	ToolScroll   = "desktop_scroll"
-	ToolHandback = "desktop_handback"
+	ToolOpen           = "desktop_open"
+	ToolGoto           = "desktop_goto"
+	ToolSnapshot       = "desktop_snapshot"
+	ToolVisionSnapshot = "desktop_vision_snapshot"
+	ToolClick          = "desktop_click"
+	ToolType           = "desktop_type"
+	ToolKey            = "desktop_key"
+	ToolScroll         = "desktop_scroll"
+	ToolHandback       = "desktop_handback"
 
 	shimCommand = "/usr/local/bin/castbot-mcp"
 )
@@ -91,7 +92,7 @@ func MergeExtras(in map[string]string) map[string]string {
 // Known reports whether name is one of the computer tools.
 func Known(name string) bool {
 	switch name {
-	case ToolOpen, ToolGoto, ToolSnapshot, ToolClick, ToolType, ToolKey, ToolScroll, ToolHandback:
+	case ToolOpen, ToolGoto, ToolSnapshot, ToolVisionSnapshot, ToolClick, ToolType, ToolKey, ToolScroll, ToolHandback:
 		return true
 	default:
 		return false
