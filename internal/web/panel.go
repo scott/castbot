@@ -273,6 +273,7 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	now := s.store.Now()
 	base := "/agents/" + url.PathEscape(agent.ID)
 	p.ModelTitle, p.ModelSub = s.modelLine(r, user.ID, agent.Model)
+	s.fillAgentBudget(r.Context(), user, agent, p)
 	machineSub := p.Agent.ChipLabel
 	if machineSub == "" {
 		machineSub = "No machine"

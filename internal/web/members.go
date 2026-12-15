@@ -102,6 +102,7 @@ func (s *Server) settingsView(r *http.Request, user store.User, sess store.Sessi
 		p.Vault = sum
 	}
 	s.fillAccountUsage(r.Context(), user, &p)
+	s.fillModelUsage(r.Context(), user, &p)
 	s.fillWorkspace(r.Context(), user, &p)
 	return p, nil
 }
