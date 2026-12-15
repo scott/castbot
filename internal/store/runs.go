@@ -74,7 +74,7 @@ func (s *Store) CreateRun(ctx context.Context, userID, threadID, agentID string)
 func (s *Store) GetRun(ctx context.Context, userID, id string) (Run, error) {
 	var run Run
 	var routine, finished sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&run.ID, &run.WorkspaceID, &run.ThreadID, &run.AgentID, &run.UserID, &routine, &run.Status, &run.StreamOffset, &run.StartedAt, &finished, &run.Error)
 	if err != nil {
 		return Run{}, scanErr(err)
@@ -89,7 +89,7 @@ func (s *Store) ListThreadRuns(ctx context.Context, userID, threadID string) ([]
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE user_id = ? AND thread_id = ? ORDER BY started_at, rowid`, userID, threadID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE user_id = ? AND thread_id = ? ORDER BY started_at, rowid`, userID, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) ListThreadRuns(ctx context.Context, userID, threadID string) ([]
 // An update waits until this is zero. The count is for the whole install.
 func (s *Store) InflightRuns(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'streaming', 'waiting_approval')`).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'streaming', 'waiting_approval')`).Scan(&n)
 	return n, err
 }
 
@@ -136,14 +136,18 @@ func (s *Store) AppendRunEvent(ctx context.Context, userID, runID, kind, payload
 	if payload == "" || len(payload) > replyLimit {
 		return RunEvent{}, ErrInvalid
 	}
-	if _, err := s.GetRun(ctx, userID, runID); err != nil {
-		return RunEvent{}, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RunEvent{}, err
 	}
 	defer tx.Rollback()
+	var owns int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runs WHERE id = ? AND user_id = ?)`, runID, userID).Scan(&owns); err != nil {
+		return RunEvent{}, err
+	}
+	if owns == 0 {
+		return RunEvent{}, ErrNotFound
+	}
 	var seq int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM run_events WHERE run_id = ?`, runID).Scan(&seq); err != nil {
 		return RunEvent{}, err
@@ -168,7 +172,7 @@ func (s *Store) ListRunEvents(ctx context.Context, userID, runID string, after i
 	if _, err := s.GetRun(ctx, userID, runID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, seq, kind, payload_json, created_at FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq`, runID, after)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT run_id, seq, kind, payload_json, created_at FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq`, runID, after)
 	if err != nil {
 		return nil, err
 	}
@@ -246,22 +250,18 @@ ORDER BY m.journal_seq LIMIT 1`,
 			return Message{}, RunEvent{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET journal_seq = (
-  SELECT j.seq FROM journal_entries j
-  WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ?
-    AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.user_id = j.user_id AND other.thread_id = ? AND other.journal_seq = j.seq AND other.agent_vm_id = j.agent_vm_id)
-  ORDER BY j.seq LIMIT 1
-), agent_vm_id = (
-  SELECT j.agent_vm_id FROM journal_entries j
-  WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ?
-    AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.user_id = j.user_id AND other.thread_id = ? AND other.journal_seq = j.seq AND other.agent_vm_id = j.agent_vm_id)
-  ORDER BY j.seq LIMIT 1
-) WHERE id = ? AND user_id = ? AND journal_seq IS NULL AND EXISTS (
-  SELECT 1 FROM journal_entries j
-  WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ?
-    AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.user_id = j.user_id AND other.thread_id = ? AND other.journal_seq = j.seq AND other.agent_vm_id = j.agent_vm_id)
-)`, userID, run.AgentID, vmKey, run.ID, run.ThreadID, userID, run.AgentID, vmKey, run.ID, run.ThreadID, msgID, userID, userID, run.AgentID, vmKey, run.ID, run.ThreadID); err != nil {
-		return Message{}, RunEvent{}, err
+	var jSeq int64
+	var jVMID string
+	jErr := tx.QueryRowContext(ctx, `SELECT j.seq, j.agent_vm_id FROM journal_entries j
+WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ?
+  AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.user_id = j.user_id AND other.thread_id = ? AND other.journal_seq = j.seq AND other.agent_vm_id = j.agent_vm_id)
+ORDER BY j.seq LIMIT 1`, userID, run.AgentID, vmKey, run.ID, run.ThreadID).Scan(&jSeq, &jVMID)
+	if jErr == nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET journal_seq = ?, agent_vm_id = ? WHERE id = ? AND user_id = ? AND journal_seq IS NULL`, jSeq, jVMID, msgID, userID); err != nil {
+			return Message{}, RunEvent{}, err
+		}
+	} else if !errors.Is(jErr, sql.ErrNoRows) {
+		return Message{}, RunEvent{}, jErr
 	}
 	var seq int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM run_events WHERE run_id = ?`, runID).Scan(&seq); err != nil {
@@ -600,7 +600,7 @@ func (s *Store) deferReason(ctx context.Context, userID, agentID, runID string) 
 		return nil
 	}
 	var created string
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(a.created_at), '') FROM approvals a JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id WHERE a.user_id = ? AND r.agent_id = ? AND a.status = 'pending' AND a.origin = 'web'`, userID, agentID).Scan(&created); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(MIN(a.created_at), '') FROM approvals a JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id WHERE a.user_id = ? AND r.agent_id = ? AND a.status = 'pending' AND a.origin = 'web'`, userID, agentID).Scan(&created); err != nil {
 		return "", err
 	}
 	if err := consider(reasonPendingApproval, created); err != nil {
@@ -610,13 +610,16 @@ func (s *Store) deferReason(ctx context.Context, userID, agentID, runID string) 
 	// event is the last event of that run, so nothing after the approval has
 	// come back yet. Restarting the guest now would kill the tool.
 	var decided string
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(COALESCE(NULLIF(a.decided_at, ''), a.created_at)), '')
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(MIN(COALESCE(NULLIF(a.decided_at, ''), a.created_at)), '')
 FROM approvals a JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id
 WHERE a.user_id = ? AND r.agent_id = ? AND a.status = 'approved' AND a.origin = 'web'
   AND r.status IN ('streaming', 'waiting_approval')
   AND NOT EXISTS (
-    SELECT 1 FROM run_events p JOIN run_events e ON e.run_id = p.run_id AND e.seq > p.seq
-    WHERE p.run_id = r.id AND p.kind = 'permission' AND json_extract(p.payload_json, '$.approvalId') = a.id)`, userID, agentID).Scan(&decided); err != nil {
+    SELECT 1 FROM run_events p
+    WHERE p.run_id = r.id AND p.kind = 'permission'
+      AND json_extract(p.payload_json, '$.approvalId') = a.id
+      AND p.seq < (SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.id)
+  )`, userID, agentID).Scan(&decided); err != nil {
 		return "", err
 	}
 	if err := consider(reasonApprovedTool, decided); err != nil {
@@ -629,7 +632,7 @@ WHERE a.user_id = ? AND r.agent_id = ? AND a.status = 'approved' AND a.origin = 
 		args = append(args, runID)
 	}
 	var started string
-	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&started); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&started); err != nil {
 		return "", err
 	}
 	if err := consider("another run is open", started); err != nil {

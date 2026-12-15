@@ -262,16 +262,20 @@ func (s *Store) moveMemberBots(ctx context.Context, tx *sql.Tx, actor, member Us
 	if err != nil {
 		return nil, err
 	}
-	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "thread_id", threads, true); err != nil {
+	tableCols, err := s.txTableColumns(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "run_id", runs, true); err != nil {
+	if err := s.reassignColumn(ctx, tx, tableCols, member.ID, actor.ID, "thread_id", threads, true); err != nil {
 		return nil, err
 	}
-	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "page_id", pages, true); err != nil {
+	if err := s.reassignColumn(ctx, tx, tableCols, member.ID, actor.ID, "run_id", runs, true); err != nil {
 		return nil, err
 	}
-	if err := s.reassignColumn(ctx, tx, member.ID, actor.ID, "agent_id", agents, false); err != nil {
+	if err := s.reassignColumn(ctx, tx, tableCols, member.ID, actor.ID, "page_id", pages, true); err != nil {
+		return nil, err
+	}
+	if err := s.reassignColumn(ctx, tx, tableCols, member.ID, actor.ID, "agent_id", agents, false); err != nil {
 		return nil, err
 	}
 	sectionID, err := s.botsSection(ctx, tx, actor, BotsSectionName(member.DisplayName))
@@ -404,44 +408,77 @@ func (s *Store) idsFor(ctx context.Context, tx *sql.Tx, query string, args ...an
 // reassignColumn moves user_id on rows tied to the removed person's bots.
 // skipAgentColumn leaves tables that also have agent_id for the agent pass,
 // so a row is not asked to match a user id that an earlier pass already changed.
-func (s *Store) reassignColumn(ctx context.Context, tx *sql.Tx, fromID, toID, column string, ids []string, skipAgentColumn bool) error {
+func (s *Store) reassignColumn(ctx context.Context, tx *sql.Tx, tableCols []tableColumnSet, fromID, toID, column string, ids []string, skipAgentColumn bool) error {
 	if len(ids) == 0 || !idColumn(column) {
 		return nil
 	}
-	tables, err := s.tablesWithColumn(ctx, tx, column)
-	if err != nil {
-		return err
-	}
-	for _, table := range tables {
-		if table == "agents" || table == "agent_share_places" {
+	const chunkSize = 500
+	for _, tc := range tableCols {
+		if tc.name == "agents" || tc.name == "agent_share_places" {
 			continue
 		}
-		cols, err := s.txColumns(ctx, tx, table)
-		if err != nil {
-			return err
+		if !tc.cols[column] || !tc.cols["user_id"] {
+			continue
 		}
-		hasUser, hasAgent := false, false
-		for _, col := range cols {
-			if col == "user_id" {
-				hasUser = true
+		if skipAgentColumn && tc.cols["agent_id"] {
+			continue
+		}
+		for start := 0; start < len(ids); start += chunkSize {
+			end := start + chunkSize
+			if end > len(ids) {
+				end = len(ids)
 			}
-			if col == "agent_id" {
-				hasAgent = true
+			part := ids[start:end]
+			q := `UPDATE "` + tc.name + `" SET user_id = ? WHERE user_id = ? AND "` + column + `" IN (` + sqlIn(len(part)) + `)`
+			args := append([]any{toID, fromID}, stringsToAny(part)...)
+			if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+				return err
 			}
-		}
-		if !hasUser {
-			continue
-		}
-		if skipAgentColumn && hasAgent {
-			continue
-		}
-		q := `UPDATE "` + table + `" SET user_id = ? WHERE user_id = ? AND "` + column + `" IN (` + sqlIn(len(ids)) + `)`
-		args := append([]any{toID, fromID}, stringsToAny(ids)...)
-		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+type tableColumnSet struct {
+	name string
+	cols map[string]bool
+}
+
+func (s *Store) txTableColumns(ctx context.Context, tx *sql.Tx) ([]tableColumnSet, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !safeTable(name) {
+			continue
+		}
+		tables = append(tables, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	out := make([]tableColumnSet, 0, len(tables))
+	for _, table := range tables {
+		cols, err := s.txColumns(ctx, tx, table)
+		if err != nil {
+			return nil, err
+		}
+		set := make(map[string]bool, len(cols))
+		for _, col := range cols {
+			set[col] = true
+		}
+		out = append(out, tableColumnSet{name: table, cols: set})
+	}
+	return out, nil
 }
 
 func idColumn(column string) bool {
@@ -451,42 +488,6 @@ func idColumn(column string) bool {
 	default:
 		return false
 	}
-}
-
-func (s *Store) tablesWithColumn(ctx context.Context, tx *sql.Tx, column string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		if !safeTable(name) {
-			continue
-		}
-		tables = append(tables, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, table := range tables {
-		cols, err := s.txColumns(ctx, tx, table)
-		if err != nil {
-			return nil, err
-		}
-		for _, col := range cols {
-			if col == column {
-				out = append(out, table)
-				break
-			}
-		}
-	}
-	return out, nil
 }
 
 func (s *Store) txColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {

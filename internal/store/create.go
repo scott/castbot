@@ -175,33 +175,26 @@ func (s *Store) SaveCreateDraft(ctx context.Context, userID, payload string) (Cr
 		return CreateDraft{}, err
 	}
 	stamp := s.stamp(s.Now())
-	var id string
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM create_drafts WHERE user_id = ?`, userID).Scan(&id)
-	if err == sql.ErrNoRows {
-		id, err = newID()
-		if err != nil {
-			return CreateDraft{}, err
-		}
-		_, err = s.db.ExecContext(ctx, `INSERT INTO create_drafts(id, user_id, workspace_id, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, userID, user.WorkspaceID, payload, stamp, stamp)
-	} else if err != nil {
-		return CreateDraft{}, err
-	} else {
-		_, err = s.db.ExecContext(ctx, `UPDATE create_drafts SET payload = ?, updated_at = ? WHERE id = ? AND user_id = ?`, payload, stamp, id, userID)
-	}
+	id, err := newID()
 	if err != nil {
 		return CreateDraft{}, err
 	}
-	return s.CreateDraftByID(ctx, userID, id)
-}
-
-// LoadCreateDraft returns the caller's draft. A draft older than 24 hours is dropped.
-func (s *Store) LoadCreateDraft(ctx context.Context, userID string) (CreateDraft, error) {
-	if err := s.DropStaleCreateDrafts(ctx); err != nil {
+	var savedID string
+	err = s.db.QueryRowContext(ctx, `INSERT INTO create_drafts(id, user_id, workspace_id, payload, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(user_id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+RETURNING id`, id, userID, user.WorkspaceID, payload, stamp, stamp).Scan(&savedID)
+	if err != nil {
 		return CreateDraft{}, err
 	}
+	return s.CreateDraftByID(ctx, userID, savedID)
+}
+
+// LoadCreateDraft returns the caller's draft. A draft older than 24 hours is ignored.
+func (s *Store) LoadCreateDraft(ctx context.Context, userID string) (CreateDraft, error) {
+	cutoff := s.stamp(s.Now().Add(-24 * time.Hour))
 	var d CreateDraft
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, workspace_id, payload, created_at, updated_at FROM create_drafts WHERE user_id = ?`, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, user_id, workspace_id, payload, created_at, updated_at FROM create_drafts WHERE user_id = ? AND updated_at >= ?`, userID, cutoff).
 		Scan(&d.ID, &d.UserID, &d.WorkspaceID, &d.Payload, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return CreateDraft{}, scanErr(err)

@@ -231,15 +231,7 @@ func (s *Store) ReplacePrecheck(ctx context.Context, userID, agentID string) (VM
 		}
 		return VM{}, "", err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return VM{}, "", err
-	}
-	defer tx.Rollback()
-	line := replaceBlock(ctx, tx, userID, agentID, vm)
-	if err := tx.Commit(); err != nil {
-		return VM{}, "", err
-	}
+	line := replaceBlock(ctx, s.readDB(), userID, agentID, vm)
 	return vm, line, nil
 }
 
@@ -256,7 +248,7 @@ FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userI
 	return vm, nil
 }
 
-func replaceBlock(ctx context.Context, tx *sql.Tx, userID, agentID string, vm VM) string {
+func replaceBlock(ctx context.Context, q queryRower, userID, agentID string, vm VM) string {
 	if vm.MicroVMID == "" || vm.MicroVMID == "pending" || (vm.State != "running" && vm.State != "paused") {
 		if vm.State == "creating" {
 			return "The machine is still starting."
@@ -267,16 +259,16 @@ func replaceBlock(ctx context.Context, tx *sql.Tx, userID, agentID string, vm VM
 		return "The machine is still starting."
 	}
 	var runs int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, userID, agentID).Scan(&runs); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval'))`, userID, agentID).Scan(&runs); err != nil {
 		return "The machine record could not be read."
 	}
 	if runs > 0 {
 		return "Finish or stop the reply in progress first."
 	}
 	var approvals int
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals a
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approvals a
 JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id
-WHERE a.user_id = ? AND r.agent_id = ? AND (a.status = 'pending' OR (a.sent = 0 AND a.status IN ('approved', 'denied')))`, userID, agentID).Scan(&approvals)
+WHERE a.user_id = ? AND r.agent_id = ? AND (a.status = 'pending' OR (a.sent = 0 AND a.status IN ('approved', 'denied'))))`, userID, agentID).Scan(&approvals)
 	if err != nil {
 		return "The machine record could not be read."
 	}
@@ -284,7 +276,7 @@ WHERE a.user_id = ? AND r.agent_id = ? AND (a.status = 'pending' OR (a.sent = 0 
 		return "Answer the waiting approval first."
 	}
 	var active int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM vm_replacements WHERE agent_id = ? AND state = 'running'`, agentID).Scan(&active); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vm_replacements WHERE agent_id = ? AND state = 'running')`, agentID).Scan(&active); err != nil {
 		return "The machine record could not be read."
 	}
 	if active > 0 {

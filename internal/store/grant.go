@@ -326,6 +326,9 @@ func (s *Store) writeViaAudit(ctx context.Context, userID, id, actorKind, actorI
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE approvals SET audited = 1 WHERE id = ? AND user_id = ?`, id, userID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
