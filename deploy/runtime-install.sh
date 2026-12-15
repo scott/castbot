@@ -14,7 +14,7 @@ case "$raw_arch" in
     arch=amd64
     node_arch=x64
     node_sum=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778
-    go_sum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+    go_sum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
     gh_sum=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
     doctl_sum=7027c4cc2738421d5d4391e2f1646bc773de08844cf78fd8c81ae1506fffa172
     ;;
@@ -22,7 +22,7 @@ case "$raw_arch" in
     arch=arm64
     node_arch=arm64
     node_sum=80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d
-    go_sum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+    go_sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
     gh_sum=cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3
     doctl_sum=bf07866c4c8ac21e9a49e86b98ed744dff19d749fdef4cf24fa549fd66fcbcfc
     ;;
@@ -75,7 +75,7 @@ mv "/opt/node-v26.13.1-linux-${node_arch}" /opt/node
 rm -f /tmp/node.tgz
 
 install_tarball \
-  "https://go.dev/dl/go1.27.4.linux-${arch}.tar.gz" \
+  "https://go.dev/dl/go1.27.5.linux-${arch}.tar.gz" \
   "$go_sum" \
   /tmp/go.tgz
 rm -rf /usr/local/go

@@ -601,9 +601,9 @@ resolve_sha() {
 check_go() {
   local mod_tool got
   mod_tool=$(awk '$1 == "toolchain" { print $2; exit }' "$ROOT/go.mod")
-  [[ "$mod_tool" == "go1.27.4" ]] || die "go.mod toolchain is ${mod_tool}, want go1.27.4"
+  [[ "$mod_tool" == "go1.27.5" ]] || die "go.mod toolchain is ${mod_tool}, want go1.27.5"
   got=$(go version | awk '{ print $3 }')
-  [[ "$got" == "go1.27.4" ]] || die "go is ${got}, want go1.27.4"
+  [[ "$got" == "go1.27.5" ]] || die "go is ${got}, want go1.27.5"
 }
 
 check_ssh() {

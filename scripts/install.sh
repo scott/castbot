@@ -23,9 +23,9 @@ NOTE="${PREFIX}/root/castbot-first-login.txt"
 REPO_URL="https://github.com/scott/castbot.git"
 # Second line of internal/update/minisign.pub. Release assets are signed with this key.
 CASTBOT_MINISIGN_PUBLIC_KEY="RWSyjqLNx0wTvLjD5TPZ9pw69SIeh58MA2nQczdpv7MkcQuzOhcJZCQG"
-GO_VERSION="go1.27.4"
-GO_AMD64_SUM="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
-GO_ARM64_SUM="3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+GO_VERSION="go1.27.5"
+GO_AMD64_SUM="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+GO_ARM64_SUM="6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
 
 EMAIL=""
 NAME=""

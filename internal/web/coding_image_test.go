@@ -157,7 +157,7 @@ done
 git --version | grep -F 'git version'
 node --version | grep -F 'v26.13.1'
 npm --version >/dev/null
-go version | grep -F 'go1.27.4'
+go version | grep -F 'go1.27.5'
 gh version | grep -F '2.104.0'
 doctl version | grep -F '2.4.0'
 rg --version | grep -F 'ripgrep'
