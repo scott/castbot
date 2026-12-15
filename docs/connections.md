@@ -6,7 +6,7 @@ This is the host half of the design. The guest shim, the image, and the `gh` and
 
 ## What is stored
 
-The catalog ships the connections in the table. Each connection is one catalog entry, registered from its own file. There is no custom MCP server in the product. The guest accepts any well-formed catalog id the host lists. The host refuses an id that is not in the catalog.
+The catalog ships the built-in connections in the table below. Each catalog connection is registered from its own file. You can also connect your own HTTPS remote MCP servers (see [Custom remote MCP servers](#custom-remote-mcp-servers)). The guest accepts any well-formed catalog id or configured custom server slug the host lists, and refuses anything else.
 
 | Connection | Vault name | Hosts |
 | --- | --- | --- |
@@ -132,6 +132,21 @@ Enabling the connection updates the bundle (shim file and permissions) and reloa
 `request_secret` is `always-allow`. The card is the consent. Tool levels come from Settings, Connections. When a connection is on and a tool has no saved level, `mcp` is `ask`, read tools are `always-allow`, and write tools are `ask`.
 
 Auto is a fourth level, stored as `auto`. The guest `agent.yaml` maps it to `ask`, so the runtime still pauses. CastBot then decides on the host. A low-risk call is approved with no card. A high-risk call stays a card. An ambiguous call may use the owner's model key for a few seconds, and a missing key, timeout, or bad reply stays a card. Auto does not deny a call. Ask, Always allow, and Deny are unchanged. A raw HTTP or git write still asks, even when a named tool is set to Auto.
+
+## Custom remote MCP servers
+
+In addition to the built-in catalog, you can connect any remote HTTPS MCP server from **Settings -> Connections -> Custom remote MCP servers** (`/settings/connections`).
+
+- **Endpoint requirements**: Public `https://` URL on port 443. Private, loopback, link-local, multicast, and carrier-grade NAT IPs are blocked, and unsafe redirects are refused.
+- **Authentication modes**:
+  - `none`: No auth header sent.
+  - `bearer`: Sends `Authorization: Bearer <credential>`.
+  - `header`: Sends your chosen custom header name (for example `X-API-Key`) with the saved credential.
+  - `basic`: Sends HTTP Basic authentication using the saved credential.
+- **Vault storage**: Credentials are stored encrypted in your vault and never enter any agent machine.
+- **Tool discovery**: Click **Test and discover tools** on a server's configuration page (`/settings/connections/custom/<slug>`) to query its `tools/list` through the host proxy and display each discovered tool.
+- **Tool policies**: Choose a default tool policy (`Ask`, `Auto`, `Always allow`, or `Deny`) plus optional per-tool overrides. Unlisted tools always fall back to the default policy. All mutating or `Ask` calls use hash-bound approvals through the host proxy.
+- **Lifecycle**: Connect, Disconnect, or Delete a custom remote MCP server at any time. Running agents reload their MCP shims automatically without replacing machines.
 
 ## Limits
 

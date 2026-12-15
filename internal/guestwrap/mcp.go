@@ -14,6 +14,7 @@ import (
 	"github.com/scott/castbot/internal/agentskill"
 	"github.com/scott/castbot/internal/chattool"
 	"github.com/scott/castbot/internal/desktoptool"
+	"github.com/scott/castbot/internal/docstool"
 	"github.com/scott/castbot/internal/egresscontract"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
@@ -256,6 +257,9 @@ func agentTools() []any {
 	for _, spec := range pagetool.Specs() {
 		tools = append(tools, pageSchema(spec))
 	}
+	for _, spec := range docstool.Specs() {
+		tools = append(tools, docsSchema(spec))
+	}
 	return tools
 }
 
@@ -423,6 +427,14 @@ func callAgents(base string, params json.RawMessage) (string, bool) {
 			payload = map[string]any{"name": call.Name, "arguments": forwarded}
 			break
 		}
+		if docstool.Known(call.Name) {
+			forwarded, ok := docsForwardArgs(call.Arguments)
+			if !ok {
+				return egresscontract.Rejected, true
+			}
+			payload = map[string]any{"name": call.Name, "arguments": forwarded}
+			break
+		}
 		if !grouptool.Known(call.Name) {
 			return egresscontract.Rejected, true
 		}
@@ -473,6 +485,52 @@ func machineForwardArgs(raw json.RawMessage) (map[string]any, bool) {
 		return nil, false
 	}
 	return map[string]any{}, true
+}
+
+func docsSchema(spec docstool.Spec) map[string]any {
+	props := map[string]any{}
+	var required []string
+	switch spec.Name {
+	case docstool.ToolList:
+		props["category"] = map[string]any{"type": "string", "description": "Optional category filter (for example Setup, Connections, Agents, Automation, Security, or Skills)."}
+	case docstool.ToolSearch:
+		props["query"] = map[string]any{"type": "string", "description": "Keywords to search across CastBot documentation."}
+		props["limit"] = map[string]any{"type": "integer", "description": "Maximum number of results to return (default 8, max 20)."}
+		required = []string{"query"}
+	case docstool.ToolRead:
+		props["slug"] = map[string]any{"type": "string", "description": "Documentation page slug from list_docs or search_docs (for example install, connections, connections/slack, providers)."}
+		props["section"] = map[string]any{"type": "string", "description": "Optional heading title or anchor ID to read only that section and save tokens."}
+		required = []string{"slug"}
+	}
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return map[string]any{
+		"name":        spec.Name,
+		"description": spec.Description,
+		"inputSchema": schema,
+	}
+}
+
+func docsForwardArgs(raw json.RawMessage) (map[string]any, bool) {
+	if strings.TrimSpace(string(raw)) == "" || string(raw) == "null" {
+		return map[string]any{}, true
+	}
+	var args map[string]any
+	if err := json.Unmarshal(raw, &args); err != nil || args == nil {
+		return nil, false
+	}
+	out := map[string]any{}
+	for _, key := range []string{"category", "query", "slug", "section"} {
+		if v, ok := args[key].(string); ok {
+			out[key] = v
+		}
+	}
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		out["limit"] = int(v)
+	}
+	return out, true
 }
 
 func chatSchema(spec chattool.Spec) map[string]any {

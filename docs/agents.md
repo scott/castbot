@@ -1,0 +1,41 @@
+# Agents and chat
+
+Every agent in CastBot is an independent assistant with its own chat history, threads, instructions, model selection, tool permissions, workspace files, memory, and dedicated machine.
+
+## Creating an agent
+
+There are four ways to create an agent:
+
+1. **Describe-to-create (`/new-agent`)**: Click the **+** button in the sidebar and describe what you want the agent to do in plain language. CastBot drafts a setup card (name, title, description, instructions, model, permissions) that you can edit, refine, or confirm.
+2. **Ask an existing agent in chat**: Tell CastBot (or any agent) to create a new agent and describe its job. The agent calls `create_agent`, saves the draft, and returns a link to it.
+3. **Manual form**: Configure every field directly: name, short title, description (shown to other agents for delegation, up to 160 characters), model, machine size, idle auto-pause timeout, color, avatar, delegation toggle, instructions, and per-tool permissions.
+4. **Import**: Import an existing agent definition from a GitHub repository URL or an archive upload.
+
+## Agent settings and bundles
+
+When you edit an agent (`/agents/{id}/edit`), CastBot stores its configuration as a versioned bundle (`agent.yaml` and `instructions.md`). When the machine pulls its bundle, CastBot automatically merges:
+
+- Built-in skills (`docs`, `create-agent`, `routines`, `api-keys`, `account`, `groups`, `machine`, `chat`, `settings`, `pages`, and `computer`).
+- MCP command shims (`mcp/agents.yaml`, `mcp/request_secret.yaml`, `mcp/desktop.yaml`, and shims for any enabled catalog or custom remote MCP connections).
+- Account-level tool permissions from **Settings -> Connections** (including Shell Actions).
+
+Changing an agent's instructions, model, or settings reloads a running machine in place without replacing it. Paused machines pick up the new bundle on their next wake.
+
+## Streaming chat and threads
+
+- **Live streaming**: Replies stream over Server-Sent Events (SSE). Progress steps and tool calls appear cleanly above the final answer. If your browser drops or you switch devices, the run keeps going on the machine and catches up when you return.
+- **Stop and retry**: Click **Stop** during an active reply to halt the run and terminate any child command processes it spawned. Failed runs offer a **Retry** button right in the thread.
+- **Threads**: Every agent has a primary chat thread plus separate threads for each routine run and inbound webhook or chat route. Use the thread switcher bar at the top of the chat (or ask the agent via `list_threads` and `open_thread`) to jump between them.
+- **Markdown and copy**: Agent replies render GitHub Flavored Markdown (tables, code blocks with one-click copy, lists, quotes). Click the copy button below any reply to copy its raw markdown.
+
+## Files and uploads
+
+- **Attach files in chat**: Use the paperclip button in the composer (or drag and drop) to upload files directly to the agent's workspace.
+- **Files panel**: Open the agent panel and switch to **Files** to browse both uploaded files and files the agent created inside `workspace/`.
+- **Preview and download**: Preview text and code files in a modal, download individual files, or download the workspace as an archive.
+- **Search**: Use the sidebar search bar (`/`) to search across agent names, workspace filenames across all your agents, and CastBot documentation. Paused agents show their last cached file list without waking the machine.
+- **Low-disk protection**: If the control plane disk runs low on free space, new uploads pause automatically with a clear status banner rather than failing mid-write.
+
+## Model context and memory
+
+Each agent's machine maintains persistent memory under `memory/` and live model context in `memory/context/` (mode 0600). When the context passes half of the model's context window, the guest automatically summarizes older turns while keeping the latest 8 messages verbatim, and truncates oversized tool outputs at 32,000 characters. The full transcript in CastBot's database is never compacted or rewritten. Agents can inspect their context budget with the built-in `context_size` tool.

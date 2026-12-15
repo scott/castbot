@@ -17,3 +17,32 @@ If a run needs a key and the variable is empty, the run fails at once with: No k
 Settings lists every keyed provider. The newest vault row for that provider wins over the process environment. If the vault has no row, the process environment is still used, so an existing agent keeps working. See `docs/secrets.md`.
 
 `CASTBOT_DEV_ECHO=1` turns on the local echo runtime. It is off by default. Startup refuses the flag when `CASTBOT_PUBLIC_URL` is https and the host is not localhost, 127.0.0.1, or ::1.
+
+## Supported providers
+
+CastBot supports seven keyed cloud providers plus local keyless Ollama:
+
+| Provider | Model prefix examples | Env fallback variable |
+| --- | --- | --- |
+| OpenRouter | `openrouter/...` | `CASTBOT_PROVIDER_KEY_OPENROUTER` |
+| DigitalOcean | `digitalocean/...` | `CASTBOT_PROVIDER_KEY_DIGITALOCEAN` |
+| OpenAI | `openai-api/...` | `CASTBOT_PROVIDER_KEY_OPENAI_API` |
+| Anthropic | `anthropic/...` | `CASTBOT_PROVIDER_KEY_ANTHROPIC` |
+| Google Gemini | `gemini/...` | `CASTBOT_PROVIDER_KEY_GEMINI` |
+| xAI | `xai/...` | `CASTBOT_PROVIDER_KEY_XAI` |
+| OpenCode Go | `opencode-go/...` | `CASTBOT_PROVIDER_KEY_OPENCODE_GO` |
+| Local Ollama | `ollama/<model>` | Keyless; set `OLLAMA_BASE_URL` (for example `http://127.0.0.1:11434`) |
+
+## Model usage metering
+
+When model requests travel through CastBot's host model proxy, CastBot records per-call token buckets (non-cached input, cache read, cache write, and output tokens) and computes estimated USD cost using built-in model rates (local Ollama models estimate at `$0.00`).
+
+Open **Settings -> Usage** (`/settings#usage`) to view monthly tokens, today's estimated spend, this month's estimated spend, and a per-agent breakdown. Each agent's panel also shows its own token and spend summary.
+
+## Spend budget caps
+
+To prevent runaway model bills, you can configure hard USD spend caps under **Settings -> Usage**:
+
+- **Account-wide caps**: Daily and/or monthly USD caps covering all agents on your account (`POST /settings/budget`).
+- **Per-agent caps**: Daily and/or monthly USD caps scoped to a single agent (`POST /settings/budget/agent`).
+- **Fail-closed enforcement**: Before forwarding each proxied model call, the control plane checks all applicable caps in your account's timezone. Once a daily or monthly cap is reached (or if the budget store cannot be read), new model calls are blocked until the window resets or you raise/clear the cap, and a `model.budget_exceeded` audit event is recorded.

@@ -498,6 +498,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 
 	mux.HandleFunc("GET /", s.home)
+	mux.HandleFunc("GET /docs", s.docsHome)
+	mux.HandleFunc("GET /docs/search", s.docsSearch)
+	mux.HandleFunc("GET /docs/{slug...}", s.docsShow)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("GET /settings/update", s.updatePage)
 	mux.HandleFunc("POST /settings/update", s.saveUpdateMode)

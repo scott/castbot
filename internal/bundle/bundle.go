@@ -27,6 +27,7 @@ import (
 	"github.com/scott/castbot/internal/agentskill"
 	"github.com/scott/castbot/internal/chattool"
 	"github.com/scott/castbot/internal/desktoptool"
+	"github.com/scott/castbot/internal/docstool"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
 	"github.com/scott/castbot/internal/pagetool"
@@ -50,7 +51,8 @@ func Archive(yaml, instructions string) ([]byte, string, error) {
 // A shim name must be mcp/<name>.yaml. Skill paths are agentskill.SkillFile,
 // routinetool.SkillFile, secretask.SkillFile, selftool.SkillFile,
 // grouptool.SkillFile, machinetool.SkillFile, chattool.SkillFile,
-// settingstool.SkillFile, pagetool.SkillFile, and desktoptool.SkillFile.
+// settingstool.SkillFile, pagetool.SkillFile, desktoptool.SkillFile, and
+// docstool.SkillFile.
 // A nil or empty map matches
 // Archive of the two main files.
 func ArchiveFiles(yaml, instructions string, extras map[string]string) ([]byte, string, error) {
@@ -89,7 +91,7 @@ func safeExtra(name string) bool {
 	if strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
 		return false
 	}
-	if name == agentskill.SkillFile || name == routinetool.SkillFile || name == secretask.SkillFile || name == selftool.SkillFile || name == grouptool.SkillFile || name == machinetool.SkillFile || name == chattool.SkillFile || name == settingstool.SkillFile || name == pagetool.SkillFile || name == desktoptool.SkillFile {
+	if name == agentskill.SkillFile || name == routinetool.SkillFile || name == secretask.SkillFile || name == selftool.SkillFile || name == grouptool.SkillFile || name == machinetool.SkillFile || name == chattool.SkillFile || name == settingstool.SkillFile || name == pagetool.SkillFile || name == desktoptool.SkillFile || name == docstool.SkillFile {
 		return true
 	}
 	rest, ok := strings.CutPrefix(name, "mcp/")
