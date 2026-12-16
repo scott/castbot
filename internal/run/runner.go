@@ -13,6 +13,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -552,16 +553,52 @@ func (r *Runner) execute(job Job) {
 
 func (r *Runner) read(stream runtime.Stream, job Job, offset *int, text *strings.Builder, resuming bool, deadline time.Time) (bool, bool, bool, string, error) {
 	defer stream.Close()
+	if err := r.ctx.Err(); err != nil {
+		return false, false, false, "", err
+	}
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return false, false, false, "", errRunLimit
+	}
+	readDone := make(chan struct{})
+	var timedOut atomic.Bool
+	var canceled atomic.Bool
+	go func() {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-readDone:
+		case <-r.ctx.Done():
+			canceled.Store(true)
+			_ = stream.Close()
+		case <-timer.C:
+			timedOut.Store(true)
+			_ = stream.Close()
+		}
+	}()
+	defer close(readDone)
+
 	confirmed := false
 	var markedAt time.Time
 	held := func() bool {
 		return confirmed && !markedAt.IsZero() && time.Since(markedAt) >= progressHold
 	}
 	for {
-		frame, err := nextUntil(stream, r.ctx, deadline)
+		if timedOut.Load() {
+			return false, confirmed, false, "", errRunLimit
+		}
+		if err := r.ctx.Err(); err != nil {
+			return false, confirmed, held(), "", err
+		}
+		frame, err := stream.Next()
 		if err != nil {
-			if errors.Is(err, errRunLimit) || errors.Is(err, context.DeadlineExceeded) {
+			if timedOut.Load() || errors.Is(err, errRunLimit) || errors.Is(err, context.DeadlineExceeded) {
 				return false, confirmed, false, "", errRunLimit
+			}
+			if canceled.Load() {
+				if cerr := r.ctx.Err(); cerr != nil {
+					return false, confirmed, held(), "", cerr
+				}
 			}
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				if resuming && !confirmed {
@@ -617,37 +654,6 @@ func (r *Runner) read(stream runtime.Stream, job Job, offset *int, text *strings
 			return false, confirmed, held(), "", err
 		}
 		r.Hub.Notify(job.RunID)
-	}
-}
-
-func nextUntil(stream runtime.Stream, ctx context.Context, deadline time.Time) (runtime.Frame, error) {
-	if err := ctx.Err(); err != nil {
-		return runtime.Frame{}, err
-	}
-	wait := time.Until(deadline)
-	if wait <= 0 {
-		return runtime.Frame{}, errRunLimit
-	}
-	type result struct {
-		frame runtime.Frame
-		err   error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		frame, err := stream.Next()
-		ch <- result{frame, err}
-	}()
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		_ = stream.Close()
-		return runtime.Frame{}, ctx.Err()
-	case <-timer.C:
-		_ = stream.Close()
-		return runtime.Frame{}, errRunLimit
-	case got := <-ch:
-		return got.frame, got.err
 	}
 }
 

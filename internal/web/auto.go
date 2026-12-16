@@ -51,6 +51,7 @@ func (s *Server) autoPermission(job run.Job, appr store.Approval) {
 		return
 	}
 	if _, ok := s.approveAuto(ctx, user, runRow, appr, autoDecisionNote(decision)); ok {
+		s.bumpApprovals()
 		s.runs.Hub.Notify(runRow.ID)
 	}
 }

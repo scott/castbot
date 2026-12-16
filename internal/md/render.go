@@ -55,7 +55,7 @@ func Render(src string) string {
 		return "<p>" + html.EscapeString(src) + "</p>"
 	}
 	safe := policy.Sanitize(prepareHTML(raw))
-	return decorate(safe, false)
+	return decorate(safe, false, false)
 }
 
 // RenderTail renders the open tail, including the caret.
@@ -80,11 +80,16 @@ func RenderTail(b Block) string {
 	if b.Kind == "table" && !tableReady(raw) {
 		return plainPara(raw)
 	}
-	body := Render(raw)
+	htmlOut, err := goldmarkHTML(raw)
+	if err != nil {
+		return "<p>" + html.EscapeString(raw) + caret + "</p>"
+	}
+	safe := policy.Sanitize(prepareHTML(htmlOut))
+	body := decorate(safe, false, true)
 	if strings.TrimSpace(body) == "" {
 		return caret
 	}
-	return insertCaret(body)
+	return body
 }
 
 const caret = `<span class="caret" aria-hidden="true"></span>`
@@ -98,6 +103,9 @@ func goldmarkHTML(src string) (string, error) {
 }
 
 func prepareHTML(src string) string {
+	if !strings.Contains(src, "<img") && !strings.Contains(src, "<IMG") && !strings.Contains(src, "style=") {
+		return src
+	}
 	nodes := parseFragment(src)
 	var walk func(*nethtml.Node)
 	walk = func(n *nethtml.Node) {
@@ -158,14 +166,39 @@ func replaceImage(n *nethtml.Node) {
 	n.Parent.RemoveChild(n)
 }
 
-func decorate(src string, open bool) string {
+func decorate(src string, open, withCaret bool) string {
 	nodes := parseFragment(src)
+	if len(nodes) == 0 {
+		if withCaret {
+			return caret
+		}
+		return ""
+	}
 	root := &nethtml.Node{Type: nethtml.ElementNode, Data: "div"}
 	for _, n := range nodes {
 		root.AppendChild(n)
 	}
 	transform(root, open)
+	if withCaret {
+		target := lastTextHost(root)
+		if target == nil {
+			target = root
+		}
+		target.AppendChild(newCaretNode())
+	}
 	return strings.TrimSpace(renderChildren(root))
+}
+
+func newCaretNode() *nethtml.Node {
+	return &nethtml.Node{
+		Type:     nethtml.ElementNode,
+		DataAtom: atom.Span,
+		Data:     "span",
+		Attr: []nethtml.Attribute{
+			{Key: "class", Val: "caret"},
+			{Key: "aria-hidden", Val: "true"},
+		},
+	}
 }
 
 func transform(n *nethtml.Node, open bool) {
@@ -183,6 +216,8 @@ func transform(n *nethtml.Node, open bool) {
 				wrapCode(c, open)
 			case "table":
 				wrapTable(c)
+			case "th", "td":
+				markNumCell(c)
 			}
 			if c.Parent != nil {
 				transform(c, open)
@@ -190,8 +225,13 @@ func transform(n *nethtml.Node, open bool) {
 		}
 		c = next
 	}
-	// alignment classes after the walk so new wrappers are not missed
-	markNums(n)
+}
+
+func markNumCell(n *nethtml.Node) {
+	if strings.EqualFold(attr(n, "align"), "right") {
+		setAttr(n, "class", "num")
+		dropAttr(n, "align")
+	}
 }
 
 func fixLink(n *nethtml.Node) {
@@ -322,18 +362,6 @@ func wrapTable(table *nethtml.Node) {
 	table.Parent.InsertBefore(div, table)
 	table.Parent.RemoveChild(table)
 	div.AppendChild(table)
-}
-
-func markNums(n *nethtml.Node) {
-	if n.Type == nethtml.ElementNode && (n.Data == "th" || n.Data == "td") {
-		if strings.EqualFold(attr(n, "align"), "right") {
-			setAttr(n, "class", "num")
-			dropAttr(n, "align")
-		}
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		markNums(c)
-	}
 }
 
 func langFromClass(cls string) string {

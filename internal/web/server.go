@@ -129,6 +129,7 @@ type Server struct {
 	pauseMu     sync.Mutex
 	pauseGen    map[string]int64
 	sweepPause  atomic.Bool
+	approvalVer atomic.Uint64
 	wakeFor     time.Duration
 	gateMu      sync.Mutex
 	gates       map[string]*sync.Mutex
@@ -186,6 +187,14 @@ type Server struct {
 // methods themselves so a tick cannot post between assertions.
 func (s *Server) pauseSweeps() {
 	s.sweepPause.Store(true)
+}
+
+func (s *Server) bumpApprovals() {
+	s.approvalVer.Add(1)
+}
+
+func (s *Server) approvalVersion() uint64 {
+	return s.approvalVer.Load()
 }
 
 // New builds a server. key is the 32-byte session key.

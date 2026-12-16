@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -535,13 +536,27 @@ func idleLabel(sec int) string {
 	return fmt.Sprintf("After %d min idle", sec/60)
 }
 
+var webLocCache sync.Map
+
+func loadLocation(name string) (*time.Location, error) {
+	if v, ok := webLocCache.Load(name); ok {
+		return v.(*time.Location), nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := webLocCache.LoadOrStore(name, loc)
+	return actual.(*time.Location), nil
+}
+
 func userLocation(name string) *time.Location {
 	if name == "" {
 		name = "America/Denver"
 	}
-	loc, err := time.LoadLocation(name)
+	loc, err := loadLocation(name)
 	if err != nil {
-		loc, err = time.LoadLocation("America/Denver")
+		loc, err = loadLocation("America/Denver")
 		if err != nil {
 			return time.UTC
 		}

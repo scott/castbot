@@ -1153,6 +1153,7 @@ func (s *Server) presentConnect(user store.User, row store.ConnectApproval, csrf
 }
 
 func (s *Server) notifyAgent(ctx context.Context, userID, agentID string) {
+	s.bumpApprovals()
 	if s.runs == nil {
 		return
 	}

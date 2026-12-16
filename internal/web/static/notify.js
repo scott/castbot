@@ -329,5 +329,11 @@
   } else {
     initNotificationsUI();
   }
-  document.addEventListener("htmx:afterSwap", initNotificationsUI);
+  document.addEventListener("htmx:afterSwap", function (ev) {
+    var target = ev.detail && ev.detail.target;
+    if (target && target.closest && target.closest(".pending")) return;
+    if (target && (target.querySelector && target.querySelector("[data-push-page]") || target.matches && target.matches("[data-push-page]") || target.id === "chat-col")) {
+      initNotificationsUI();
+    }
+  });
 })();
