@@ -1,10 +1,36 @@
 (function () {
+  var stick = true;
+  var lastBox = null;
+  var lastTop = 0;
+  var observedBox = null;
+  var observedMsgs = null;
+  var ro = typeof ResizeObserver === "function" ? new ResizeObserver(function () {
+    if (stick) scrollSoon();
+  }) : null;
+  function observeLayout(el) {
+    if (!ro) return;
+    var msgs = document.getElementById("msgs");
+    if (el === observedBox && msgs === observedMsgs) return;
+    ro.disconnect();
+    observedBox = el || null;
+    observedMsgs = msgs || null;
+    if (observedBox) ro.observe(observedBox);
+    if (observedMsgs) ro.observe(observedMsgs);
+  }
   function box() {
-    return document.querySelector(".ch-body");
+    var el = document.querySelector(".ch-body");
+    if (el !== lastBox) {
+      lastBox = el;
+      lastTop = el ? el.scrollTop : 0;
+    }
+    observeLayout(el);
+    return el;
   }
   function scroll() {
     var el = box();
-    if (el && stick) el.scrollTop = el.scrollHeight;
+    if (!el || !stick) return;
+    el.scrollTop = el.scrollHeight;
+    lastTop = el.scrollTop;
   }
   var scrollQueued = false;
   function scrollSoon() {
@@ -15,7 +41,6 @@
       scroll();
     });
   }
-  var stick = true;
   function nearBottom(el) {
     return el.scrollHeight - el.scrollTop - el.clientHeight < 64;
   }
@@ -23,7 +48,23 @@
     var t = ev.target;
     if (t !== document && !(t && t.classList && t.classList.contains("ch-body"))) return;
     var el = t === document ? box() : t;
-    if (el) stick = nearBottom(el);
+    if (!el) return;
+    if (el !== lastBox) {
+      lastBox = el;
+      lastTop = el.scrollTop;
+    }
+    var cur = el.scrollTop;
+    var prev = lastTop;
+    lastTop = cur;
+    if (nearBottom(el)) {
+      stick = true;
+    } else if (cur < prev) {
+      // Only unstick when the user scrolls upward away from the bottom.
+      // A delayed scroll event after programmatic scrolling can observe a
+      // taller scrollHeight from newly arrived SSE content without the user
+      // having moved up.
+      stick = false;
+    }
   }, { capture: true, passive: true });
   function pinRetry() {
     var el = box();
@@ -35,7 +76,10 @@
     var delta = 0;
     if (b.bottom > a.bottom) delta = Math.ceil(b.bottom - a.bottom);
     else if (b.top < a.top) delta = -Math.ceil(a.top - b.top);
-    if (delta !== 0) el.scrollTop += delta;
+    if (delta !== 0) {
+      el.scrollTop += delta;
+      lastTop = el.scrollTop;
+    }
   }
   function settle() {
     scroll();
@@ -44,6 +88,10 @@
       pinRetry();
       requestAnimationFrame(pinRetry);
     });
+  }
+  function swapTarget(ev) {
+    var d = ev.detail;
+    return (d && (d.target || d.elt)) || ev.target || null;
   }
   function updateSeq(bubble, id) {
     if (!bubble || !id) return;
@@ -60,22 +108,33 @@
     else if ((t && t.closest && t.closest("#msgs")) || d.type === "done") scrollSoon();
   });
   document.addEventListener("htmx:afterSettle", function (ev) {
-    var t = ev.detail && ev.detail.target;
+    var t = swapTarget(ev);
     if (t && t.closest && t.closest(".pending")) return;
     if (t && (t.id === "msgs" || t.id === "stage" || (t.classList && (t.classList.contains("fail-slot") || t.classList.contains("errbox") || t.classList.contains("calm"))))) {
       pinRetry();
     }
   });
   document.addEventListener("htmx:afterSwap", function (ev) {
-    var t = ev.detail && ev.detail.target;
+    var t = swapTarget(ev);
     if (!t) return;
+    if (t.id === "stage") {
+      stick = true;
+      lastBox = null;
+      scroll();
+      scrollSoon();
+      return;
+    }
     // A live reply swaps several nodes per batch. Scroll once for the frame.
-    if (t.id === "msgs" || (t.classList && t.classList.contains("errbox"))) settle();
+    if (t.id === "msgs" || t.id === "group-feed" || (t.classList && t.classList.contains("errbox"))) settle();
     else if (t.closest && t.closest("#msgs")) scrollSoon();
   });
   document.addEventListener("htmx:afterRequest", function (ev) {
     var elt = ev.detail && ev.detail.elt;
-    if (elt && elt.id === "composer" && ev.detail.successful) scroll();
+    if (elt && elt.id === "composer" && ev.detail.successful) {
+      stick = true;
+      scroll();
+      scrollSoon();
+    }
   });
   function reconnectNode() {
     var tpl = document.getElementById("act-reconnect");
@@ -154,5 +213,9 @@
     if (b) window.location.reload();
   });
   scroll();
+  scrollSoon();
   window.addEventListener("load", scroll);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scrollSoon);
+  }
 })();
