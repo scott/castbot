@@ -646,8 +646,8 @@ func (s *Store) ConsumeToolApproval(ctx context.Context, userID, agentID, tool s
 	err = tx.QueryRowContext(ctx, `SELECT a.id, a.workspace_id FROM approvals a
 JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id
 WHERE a.user_id = ? AND r.agent_id = ? AND a.tool = ? AND a.status = 'approved' AND a.origin = 'web'
-AND COALESCE(a.decided_at, '') >= ?
-AND a.id NOT IN (SELECT approval_id FROM approval_uses WHERE user_id = ?)
+AND a.decided_at >= ?
+AND NOT EXISTS (SELECT 1 FROM approval_uses u WHERE u.approval_id = a.id AND u.user_id = ?)
 ORDER BY a.decided_at DESC LIMIT 1`, userID, agentID, tool, since, userID).Scan(&id, &workspace)
 	if err == sql.ErrNoRows {
 		return false, nil
@@ -673,7 +673,7 @@ func (s *Store) OpenRun(ctx context.Context, userID, agentID string) (string, st
 		return "", "", err
 	}
 	var id, thread string
-	err := s.db.QueryRowContext(ctx, `SELECT id, thread_id FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') ORDER BY started_at DESC LIMIT 1`, userID, agentID).Scan(&id, &thread)
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, thread_id FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') ORDER BY started_at DESC LIMIT 1`, userID, agentID).Scan(&id, &thread)
 	if err != nil {
 		return "", "", scanErr(err)
 	}

@@ -14,7 +14,7 @@ type OpenRun struct {
 
 // ListOpenRuns returns the caller's runs that have not finished, oldest first.
 func (s *Store) ListOpenRuns(ctx context.Context, userID string) ([]OpenRun, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.workspace_id, r.thread_id, r.agent_id, r.user_id, r.routine_run_id, r.status, r.stream_offset, r.started_at, r.finished_at, r.error,
+	rows, err := s.readDB().QueryContext(ctx, `SELECT r.id, r.workspace_id, r.thread_id, r.agent_id, r.user_id, r.routine_run_id, r.status, r.stream_offset, r.started_at, r.finished_at, r.error,
   EXISTS(SELECT 1 FROM run_events e WHERE e.run_id = r.id AND e.kind = 'text'),
   COALESCE((SELECT e.payload_json FROM run_events e WHERE e.run_id = r.id AND e.kind = 'tool' ORDER BY e.seq DESC LIMIT 1), '')
 FROM runs r

@@ -139,7 +139,7 @@ func (s *Store) FindUserByEmail(ctx context.Context, email string) (User, error)
 func (s *Store) GetUser(ctx context.Context, userID string) (User, error) {
 	var u User
 	var disabled sql.NullString
-	err := s.db.QueryRowContext(ctx, `
+	err := s.readDB().QueryRowContext(ctx, `
 		SELECT u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at
 		FROM users u JOIN workspaces w ON w.id = u.workspace_id
 		WHERE u.id = ?`, userID).Scan(

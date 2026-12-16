@@ -339,7 +339,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
 	var sess Session
 	var exp, created string
 	var remember int
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, expires_at, csrf, user_agent, remember, created_at FROM sessions WHERE id = ?`, id).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, expires_at, csrf, user_agent, remember, created_at FROM sessions WHERE id = ?`, id).
 		Scan(&sess.ID, &sess.WorkspaceID, &sess.UserID, &exp, &sess.CSRF, &sess.UserAgent, &remember, &created)
 	if err != nil {
 		return Session{}, scanErr(err)
@@ -375,7 +375,7 @@ func (s *Store) DeleteOtherSessions(ctx context.Context, userID, keepID string) 
 
 // ListSessions returns the caller's sessions, newest first.
 func (s *Store) ListSessions(ctx context.Context, userID string) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, expires_at, csrf, user_agent, remember, created_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`, userID, s.stamp(s.Now()))
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, expires_at, csrf, user_agent, remember, created_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`, userID, s.stamp(s.Now()))
 	if err != nil {
 		return nil, err
 	}

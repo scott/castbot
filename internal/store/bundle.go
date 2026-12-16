@@ -361,13 +361,13 @@ func (s *Store) MachineForAgentToken(ctx context.Context, agentID, plain string)
 		return "", "", ErrNotFound
 	}
 	var userID, vmID string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, COALESCE(agent_vm_id, '') FROM agent_tokens WHERE token_hash = ? AND agent_id = ? AND kind = 'agent' AND used_at IS NULL AND revoked_at IS NULL`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT t.user_id, COALESCE(t.agent_vm_id, '')
+FROM agent_tokens t
+JOIN agents a ON a.id = t.agent_id AND a.user_id = t.user_id AND a.deleted_at IS NULL
+WHERE t.token_hash = ? AND t.agent_id = ? AND t.kind = 'agent' AND t.used_at IS NULL AND t.revoked_at IS NULL`,
 		tokenHash(plain), agentID).Scan(&userID, &vmID)
 	if err != nil {
 		return "", "", scanErr(err)
-	}
-	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
-		return "", "", err
 	}
 	return userID, vmID, nil
 }

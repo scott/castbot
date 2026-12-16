@@ -78,8 +78,10 @@ func (s *Server) approvalTimeout() time.Duration {
 func (s *Server) expireLoop() {
 	s.recoverDecisions(s.base, 0)
 	_, _ = s.store.SweepOrphanCLIDecisions(s.base)
+	_ = s.store.DropStaleCreateDrafts(s.base)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	lastHousekeep := time.Now()
 	for {
 		select {
 		case <-s.base.Done():
@@ -94,16 +96,22 @@ func (s *Server) expireLoop() {
 			for _, row := range expired {
 				s.cancelNotify(s.base, row.UserID, notify.KindApproval, row.ID)
 			}
-			_, _ = s.store.SweepOrphanCLIDecisions(s.base)
-			_ = s.store.DropStaleCreateDrafts(s.base)
-			s.kickApprovalFollowUp()
+			if time.Since(lastHousekeep) >= 30*time.Second {
+				_, _ = s.store.SweepOrphanCLIDecisions(s.base)
+				_ = s.store.DropStaleCreateDrafts(s.base)
+				lastHousekeep = time.Now()
+			}
+			s.kickApprovalFollowUp(expired)
 		}
 	}
 }
 
 // kickApprovalFollowUp posts at most one denial and one recovery at a time.
 // The ticker keeps marking rows due while that post is in flight.
-func (s *Server) kickApprovalFollowUp() {
+func (s *Server) kickApprovalFollowUp(expired []store.Approval) {
+	if s.base.Err() != nil {
+		return
+	}
 	s.sweepMu.Lock()
 	if s.sweeping {
 		s.sweepMu.Unlock()
@@ -111,14 +119,19 @@ func (s *Server) kickApprovalFollowUp() {
 	}
 	s.sweeping = true
 	s.sweepMu.Unlock()
+	s.loopWG.Add(1)
 	go func() {
+		defer s.loopWG.Done()
 		defer func() {
 			s.sweepMu.Lock()
 			s.sweeping = false
 			s.sweepMu.Unlock()
 		}()
-		s.ExpireDue(context.Background())
-		s.recoverDecisions(context.Background(), confirmGrace)
+		s.postDenials(s.base, expired, true)
+		if left, err := s.store.ListRestartDenials(s.base); err == nil {
+			s.postDenials(s.base, left, false)
+		}
+		s.recoverDecisions(s.base, confirmGrace)
 	}()
 }
 

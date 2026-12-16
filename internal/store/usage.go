@@ -182,15 +182,24 @@ func (s *Store) UsageIn(ctx context.Context, userID, agentID string, from, to ti
 		}
 		workspace = user.WorkspaceID
 	}
-	q := `SELECT agent_id, size, kind, started_at, ended_at FROM vm_usage
-WHERE user_id = ? AND workspace_id = ? AND started_at < ? AND (ended_at = '' OR ended_at > ?)`
-	args := []any{userID, workspace, s.stamp(to), s.stamp(from)}
+	toStamp := s.stamp(to)
+	fromStamp := s.stamp(from)
+	agentFilter := ""
+	var args []any
 	if agentID != "" {
-		q += ` AND agent_id = ?`
-		args = append(args, agentID)
+		agentFilter = ` AND agent_id = ?`
+		args = []any{userID, workspace, toStamp, agentID, userID, workspace, fromStamp, toStamp, agentID}
+	} else {
+		args = []any{userID, workspace, toStamp, userID, workspace, fromStamp, toStamp}
 	}
-	q += ` ORDER BY started_at, id`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	q := `SELECT agent_id, size, kind, started_at, ended_at FROM (
+  SELECT id, agent_id, size, kind, started_at, ended_at FROM vm_usage
+  WHERE user_id = ? AND workspace_id = ? AND ended_at = '' AND started_at < ?` + agentFilter + `
+  UNION ALL
+  SELECT id, agent_id, size, kind, started_at, ended_at FROM vm_usage
+  WHERE user_id = ? AND workspace_id = ? AND ended_at > ? AND started_at < ?` + agentFilter + `
+) ORDER BY started_at, id`
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
