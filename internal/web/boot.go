@@ -306,16 +306,8 @@ func (s *Server) hasCreatedLine(ctx context.Context, userID, agentID string) boo
 	if err != nil {
 		return false
 	}
-	msgs, err := s.store.ListMessages(ctx, userID, th.ID)
-	if err != nil {
-		return false
-	}
-	for _, msg := range msgs {
-		if msg.Origin == "created" {
-			return true
-		}
-	}
-	return false
+	found, err := s.store.ThreadHasOrigin(ctx, userID, th.ID, "created")
+	return err == nil && found
 }
 
 func (s *Server) bootCard(ctx context.Context, user store.User, agent store.Agent) bootView {

@@ -484,12 +484,7 @@ func (s *Server) vaultLive(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	p, err := s.shell(r, user)
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
-	p.Vault = v
+	p := page{Theme: user.Theme, CSRF: from(r).CSRF, User: user, HasUser: true, Vault: v}
 	body, err := execTemplate("vaultLive", finish(p))
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)

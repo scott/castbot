@@ -106,6 +106,9 @@ func (s *Server) twoFactorView(r *http.Request, user store.User, formError strin
 	p.Page = "two-factor"
 	p.Title = "Two-factor"
 	p.FormError = formError
+	if on, terr := s.store.HasTOTP(r.Context(), user.ID); terr == nil {
+		p.TwoFactorOn = on
+	}
 	if p.TwoFactorOn {
 		return p, nil
 	}

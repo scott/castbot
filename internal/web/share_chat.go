@@ -149,23 +149,36 @@ func (s *Server) chatFeed(w http.ResponseWriter, r *http.Request) {
 	anchor := s.openFeedRun(r, owner.ID, agent.ID, dm.ID)
 	loc := userLocation(user.Timezone)
 	av := presentAgent(agent, true, loc)
-	views := presentMessages(msgs, av, s.store.Now(), loc)
-	for i := range views {
-		views[i].ShowDay = false
-	}
-	if all, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID); err == nil {
-		s.nameFeedLines(r.Context(), all, msgs, views)
-	}
-	if shared {
-		views = stripCreatorCards(views)
-	}
-	body, err := execTemplate("messages", page{Messages: views})
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
-	}
-	if anchor != "" {
-		body = markFeedOOB(body, anchor)
+	var body string
+	if len(msgs) > 0 {
+		views := presentMessages(msgs, av, s.store.Now(), loc)
+		for i := range views {
+			views[i].ShowDay = false
+		}
+		if authors, err := s.store.DistinctThreadUserAuthors(r.Context(), owner.ID, dm.ID); err == nil && len(authors) > 1 {
+			names := map[string]string{}
+			for _, id := range authors {
+				if u, uerr := s.store.GetUser(r.Context(), id); uerr == nil {
+					names[id] = strings.TrimSpace(u.DisplayName)
+				}
+			}
+			for i, msg := range msgs {
+				if msg.AuthorKind == "user" {
+					views[i].Name = names[msg.AuthorID]
+				}
+			}
+		}
+		if shared {
+			views = stripCreatorCards(views)
+		}
+		body, err = execTemplate("messages", page{Messages: views})
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		if anchor != "" {
+			body = markFeedOOB(body, anchor)
+		}
 	}
 	lives := s.feedLives(r, owner, user, av, dm.ID, anchor, shared)
 	if len(lives) > 0 {

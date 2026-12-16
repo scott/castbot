@@ -148,3 +148,53 @@ func TestApprovalsAuditedFlagAndListUnconfirmed(t *testing.T) {
 		t.Fatalf("expected 0 unconfirmed after audit, got %v err=%v", unconf, err)
 	}
 }
+
+func TestPerfBatchedQueriesUserScoping(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	a := makeUser(t, s, "scope-a@example.com", "User A")
+	b := makeUser(t, s, "scope-b@example.com", "User B")
+	secA, err := s.CreateSection(ctx, a.ID, "Agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentA, threadA, err := s.CreateAgent(ctx, a.ID, AgentInput{SectionID: secA.ID, Name: "BotA", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateMessage(ctx, a.ID, threadA.ID, "user", a.ID, "hello from A"); err != nil {
+		t.Fatal(err)
+	}
+
+	// ListLiveVMs must not leak User A's VMs to User B.
+	if vmsB, err := s.ListLiveVMs(ctx, b.ID); err != nil || len(vmsB) != 0 {
+		t.Fatalf("user B saw user A vms: %v err=%v", vmsB, err)
+	}
+	_ = agentA
+
+	// ThreadHasOrigin must not leak User A's thread messages to User B.
+	if has, err := s.ThreadHasOrigin(ctx, b.ID, threadA.ID, "web"); err != nil || has {
+		t.Fatalf("user B saw user A thread origin: has=%v err=%v", has, err)
+	}
+	if has, err := s.ThreadHasOrigin(ctx, a.ID, threadA.ID, "web"); err != nil || !has {
+		t.Fatalf("user A missed own thread origin: has=%v err=%v", has, err)
+	}
+
+	// DistinctThreadUserAuthors must not leak User A's authors to User B.
+	if authorsB, err := s.DistinctThreadUserAuthors(ctx, b.ID, threadA.ID); err != nil || len(authorsB) != 0 {
+		t.Fatalf("user B saw user A authors: %v err=%v", authorsB, err)
+	}
+	if authorsA, err := s.DistinctThreadUserAuthors(ctx, a.ID, threadA.ID); err != nil || len(authorsA) != 1 || authorsA[0] != a.ID {
+		t.Fatalf("user A authors mismatch: %v err=%v", authorsA, err)
+	}
+
+	// GetSessionWithUser must return both session and user cleanly.
+	sess, err := s.CreateSession(ctx, a.ID, "ua-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotSess, gotUser, err := s.GetSessionWithUser(ctx, sess.ID)
+	if err != nil || gotSess.ID != sess.ID || gotUser.ID != a.ID {
+		t.Fatalf("GetSessionWithUser: sess=%v user=%v err=%v", gotSess, gotUser, err)
+	}
+}

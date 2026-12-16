@@ -60,8 +60,9 @@ func Search(query string, limit int) []SearchHit {
 			if secID != "" {
 				href += "#" + secID
 			}
-			// Drop the heading line so the snippet shows body prose rather than repeating the heading.
-			if _, bodyAfterHeading, hasBody := strings.Cut(bestSec.Content, "\n"); hasBody && strings.TrimSpace(bodyAfterHeading) != "" {
+			if bestSec.plainBody != "" {
+				snippetSource = bestSec.plainBody
+			} else if _, bodyAfterHeading, hasBody := strings.Cut(bestSec.Content, "\n"); hasBody && strings.TrimSpace(bodyAfterHeading) != "" {
 				snippetSource = stripMarkdown(bodyAfterHeading)
 			} else {
 				snippetSource = stripMarkdown(bestSec.Content)
@@ -108,12 +109,30 @@ func Search(query string, limit int) []SearchHit {
 }
 
 func scoreDoc(doc Doc, lowQuery string, terms []string) (score int, matched int, bestSec *Section) {
-	titleLow := strings.ToLower(doc.Title)
-	slugLow := strings.ToLower(doc.Slug)
-	catLow := strings.ToLower(doc.Category)
-	sumLow := strings.ToLower(doc.Summary)
-	kwLow := strings.ToLower(strings.Join(doc.Keywords, " "))
-	bodyLow := strings.ToLower(doc.Plain)
+	titleLow := doc.titleLow
+	if titleLow == "" && doc.Title != "" {
+		titleLow = strings.ToLower(doc.Title)
+	}
+	slugLow := doc.slugLow
+	if slugLow == "" && doc.Slug != "" {
+		slugLow = strings.ToLower(doc.Slug)
+	}
+	catLow := doc.catLow
+	if catLow == "" && doc.Category != "" {
+		catLow = strings.ToLower(doc.Category)
+	}
+	sumLow := doc.sumLow
+	if sumLow == "" && doc.Summary != "" {
+		sumLow = strings.ToLower(doc.Summary)
+	}
+	kwLow := doc.kwLow
+	if kwLow == "" && len(doc.Keywords) > 0 {
+		kwLow = strings.ToLower(strings.Join(doc.Keywords, " "))
+	}
+	bodyLow := doc.bodyLow
+	if bodyLow == "" && doc.Plain != "" {
+		bodyLow = strings.ToLower(doc.Plain)
+	}
 
 	if slugLow == lowQuery || titleLow == lowQuery {
 		score += 120
@@ -159,8 +178,14 @@ func scoreDoc(doc Doc, lowQuery string, terms []string) (score int, matched int,
 	bestSecScore := 0
 	for i := range doc.Sections {
 		sec := &doc.Sections[i]
-		stLow := strings.ToLower(sec.Title)
-		scLow := strings.ToLower(sec.Content)
+		stLow := sec.titleLow
+		if stLow == "" && sec.Title != "" {
+			stLow = strings.ToLower(sec.Title)
+		}
+		scLow := sec.contentLow
+		if scLow == "" && sec.Content != "" {
+			scLow = strings.ToLower(sec.Content)
+		}
 		secScore := 0
 		if strings.Contains(stLow, lowQuery) {
 			secScore += 50

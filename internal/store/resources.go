@@ -703,6 +703,31 @@ func scanThreads(rows *sql.Rows) ([]Thread, error) {
 	return out, rows.Err()
 }
 
+// ThreadHasOrigin reports whether a thread owned by userID contains any message with origin.
+func (s *Store) ThreadHasOrigin(ctx context.Context, userID, threadID, origin string) (bool, error) {
+	var found int
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = ? AND thread_id = ? AND origin = ?)`, userID, threadID, origin).Scan(&found)
+	return found != 0, err
+}
+
+// DistinctThreadUserAuthors returns distinct user author IDs in a thread owned by userID.
+func (s *Store) DistinctThreadUserAuthors(ctx context.Context, userID, threadID string) ([]string, error) {
+	rows, err := s.readDB().QueryContext(ctx, `SELECT DISTINCT author_id FROM messages WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND author_id != ''`, userID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ListMessages returns messages in one of the caller's threads.
 func (s *Store) ListMessages(ctx context.Context, userID, threadID string) ([]Message, error) {
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {

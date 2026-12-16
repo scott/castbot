@@ -334,6 +334,43 @@ func (s *Store) CreateSession(ctx context.Context, userID, userAgent string, rem
 	return Session{ID: id, WorkspaceID: user.WorkspaceID, UserID: user.ID, CSRF: csrf, UserAgent: userAgent, Remember: remember, ExpiresAt: exp, CreatedAt: now}, nil
 }
 
+// GetSessionWithUser loads a session and its non-disabled user in a single join.
+func (s *Store) GetSessionWithUser(ctx context.Context, id string) (Session, User, error) {
+	var sess Session
+	var u User
+	var exp, created string
+	var remember int
+	var disabled sql.NullString
+	err := s.readDB().QueryRowContext(ctx, `
+SELECT s.id, s.workspace_id, s.user_id, s.expires_at, s.csrf, s.user_agent, s.remember, s.created_at,
+       u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+JOIN workspaces w ON w.id = u.workspace_id
+WHERE s.id = ?`, id).Scan(
+		&sess.ID, &sess.WorkspaceID, &sess.UserID, &exp, &sess.CSRF, &sess.UserAgent, &remember, &created,
+		&u.ID, &u.WorkspaceID, &u.WorkspaceName, &u.Email, &u.DisplayName, &u.Role, &u.Theme, &u.Timezone, &u.PasswordChangedAt, &u.CreatedAt, &disabled,
+	)
+	if err != nil {
+		return Session{}, User{}, scanErr(err)
+	}
+	sess.Remember = remember == 1
+	sess.ExpiresAt, _ = parseTime(exp)
+	sess.CreatedAt, _ = parseTime(created)
+	if !sess.ExpiresAt.After(s.Now()) {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
+		return Session{}, User{}, ErrNotFound
+	}
+	u.Disabled = disabled.Valid && disabled.String != ""
+	if u.Disabled {
+		return Session{}, User{}, ErrNotFound
+	}
+	if u.Timezone == "" {
+		u.Timezone = "America/Denver"
+	}
+	return sess, u, nil
+}
+
 // GetSession loads a session by its id. The cookie layer checks the HMAC before this is called.
 func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
 	var sess Session
