@@ -189,6 +189,35 @@ func TestAutoscrollOncePerFrame(t *testing.T) {
 	}
 }
 
+func TestAutoscrollReliabilityGuards(t *testing.T) {
+	cssBytes, err := staticFS.ReadFile("static/castbot.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(cssBytes)
+	if strings.Contains(css, "content-visibility: auto") {
+		t.Fatal("castbot.css uses content-visibility: auto on chat items, which breaks scrollHeight bottom pinning")
+	}
+
+	jsBytes, err := staticFS.ReadFile("static/stream.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(jsBytes)
+	for _, needle := range []string{
+		"function swapTarget(",
+		"ResizeObserver",
+		"cur < prev",
+		`t.id === "stage"`,
+		`t.id === "group-feed"`,
+		"stick = true;",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Fatalf("stream.js missing autoscroll guard %q", needle)
+		}
+	}
+}
+
 func lastEventData(ev []sseEvent, name string) string {
 	last := ""
 	for _, e := range ev {
