@@ -96,6 +96,9 @@ type DockerHost struct {
 	activity   map[string]*containerActivity
 	byEndpoint map[string]string
 
+	opMu    sync.Mutex
+	opLocks map[string]*sync.Mutex
+
 	sweepCancel context.CancelFunc
 	closeOnce   sync.Once
 	wg          sync.WaitGroup
@@ -496,12 +499,29 @@ func (d *DockerHost) Status(ctx context.Context, id string) (Machine, error) {
 	return m, nil
 }
 
+func (d *DockerHost) containerLock(id string) *sync.Mutex {
+	d.opMu.Lock()
+	defer d.opMu.Unlock()
+	if d.opLocks == nil {
+		d.opLocks = map[string]*sync.Mutex{}
+	}
+	mu := d.opLocks[id]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		d.opLocks[id] = mu
+	}
+	return mu
+}
+
 // Wake starts a stopped container or unpauses a cgroup-paused container, then
 // inspects the live published loopback port and resets idle tracking.
 func (d *DockerHost) Wake(ctx context.Context, id string) (Machine, error) {
 	if strings.TrimSpace(id) == "" || id == "pending" {
 		return Machine{}, errors.New("missing machine id")
 	}
+	mu := d.containerLock(id)
+	mu.Lock()
+	defer mu.Unlock()
 	d.forget(id)
 	info, err := d.api.containerInspect(ctx, id)
 	if err != nil {
@@ -531,6 +551,13 @@ func (d *DockerHost) Pause(ctx context.Context, id string) (Machine, error) {
 	if strings.TrimSpace(id) == "" || id == "pending" {
 		return Machine{}, errors.New("missing machine id")
 	}
+	mu := d.containerLock(id)
+	mu.Lock()
+	defer mu.Unlock()
+	return d.pauseLocked(ctx, id)
+}
+
+func (d *DockerHost) pauseLocked(ctx context.Context, id string) (Machine, error) {
 	d.forget(id)
 	if d.pauseMode == "pause" {
 		if err := d.api.containerPause(ctx, id); err != nil {
@@ -557,6 +584,9 @@ func (d *DockerHost) Delete(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" || id == "pending" {
 		return errors.New("missing machine id")
 	}
+	mu := d.containerLock(id)
+	mu.Lock()
+	defer mu.Unlock()
 	var vols []string
 	if info, err := d.api.containerInspect(ctx, id); err == nil {
 		vols = parseVolumesLabel(info.Config.Labels)
@@ -1101,22 +1131,37 @@ func (d *DockerHost) sweepIdle(ctx context.Context) {
 	}
 	d.actMu.Unlock()
 
+	if len(due) == 0 {
+		return
+	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for _, id := range due {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		checkNow := d.now()
-		d.actMu.Lock()
-		entry, ok := d.activity[id]
-		stillIdle := ok && entry.isIdleAt(checkNow)
-		d.actMu.Unlock()
-		if !stillIdle {
-			continue
-		}
-		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, _ = d.Pause(pctx, id)
-		cancel()
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(containerID string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			mu := d.containerLock(containerID)
+			mu.Lock()
+			defer mu.Unlock()
+			checkNow := d.now()
+			d.actMu.Lock()
+			entry, ok := d.activity[containerID]
+			stillIdle := ok && entry.isIdleAt(checkNow)
+			d.actMu.Unlock()
+			if !stillIdle {
+				return
+			}
+			pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			_, _ = d.pauseLocked(pctx, containerID)
+			cancel()
+		}(id)
 	}
+	wg.Wait()
 }
 
 func (e *containerActivity) isIdleAt(now time.Time) bool {

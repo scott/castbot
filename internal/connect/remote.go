@@ -58,12 +58,12 @@ func (r *Remote) RoundTrip(ctx context.Context, connection, token, endpoint stri
 		return nil, errBad
 	}
 	key := connection + ":" + hex.EncodeToString(sumToken(token))
-	gate := r.gate(key)
-	gate.Lock()
-	defer gate.Unlock()
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
+		gate := r.gate(key)
+		gate.Lock()
 		sess, err := r.ensure(ctx, key, connection, token, endpoint, dial)
+		gate.Unlock()
 		if err != nil {
 			return nil, err
 		}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -300,14 +301,24 @@ func groupWritableShared(st syscall.Stat_t) bool {
 	return int(st.Gid) == os.Getgid()
 }
 
+var (
+	castworkOnce sync.Once
+	castworkID   int
+	castworkOK   bool
+)
+
 func castworkGID() (int, bool) {
-	grp, err := user.LookupGroup("castwork")
-	if err != nil {
-		return 0, false
-	}
-	id, err := strconv.Atoi(grp.Gid)
-	if err != nil {
-		return 0, false
-	}
-	return id, true
+	castworkOnce.Do(func() {
+		grp, err := user.LookupGroup("castwork")
+		if err != nil {
+			return
+		}
+		id, err := strconv.Atoi(grp.Gid)
+		if err != nil {
+			return
+		}
+		castworkID = id
+		castworkOK = true
+	})
+	return castworkID, castworkOK
 }

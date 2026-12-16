@@ -245,7 +245,7 @@ func catalogRank(id string) int {
 // Lookup returns a catalog entry. Unknown ids are rejected.
 func Lookup(id string) (Entry, bool) {
 	id = strings.ToLower(strings.TrimSpace(id))
-	for _, e := range Catalog() {
+	for _, e := range registry {
 		if e.ID == id {
 			return e, true
 		}
@@ -272,7 +272,7 @@ func VaultName(name string) bool {
 	if IsCustomVaultName(name) {
 		return true
 	}
-	for _, e := range Catalog() {
+	for _, e := range registry {
 		if strings.EqualFold(e.SecretName, name) {
 			return true
 		}
@@ -287,7 +287,7 @@ func ProviderEnv(name string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	for _, e := range Catalog() {
+	for _, e := range registry {
 		if strings.EqualFold(e.SecretName, name) {
 			return e.ID, true
 		}

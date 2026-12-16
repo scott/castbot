@@ -38,26 +38,57 @@ func googleAPIListMessages(ctx context.Context, args map[string]any) ([]byte, er
 		return nil, ErrUpstream
 	}
 	secret, _ := VaultFrom(ctx)
-	msgs := []googleListed{}
+	var ids []string
 	for _, item := range listed.Messages {
-		if len(msgs) >= limit {
+		if len(ids) >= limit {
 			break
 		}
-		id, ok := googleAPIID(item.ID)
-		if !ok {
-			continue
+		if id, ok := googleAPIID(item.ID); ok {
+			ids = append(ids, id)
 		}
-		meta, err := googleAPI(ctx, http.MethodGet, googleGmailMessageURL(id, true), "", nil)
-		if err != nil {
-			return nil, err
+	}
+	msgs := make([]googleListed, len(ids))
+	if len(ids) > 0 {
+		fctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		sem := make(chan struct{}, 6)
+		var wg sync.WaitGroup
+		var firstErr error
+		var errOnce sync.Once
+		for i, id := range ids {
+			if fctx.Err() != nil {
+				break
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(idx int, msgID string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				meta, err := googleAPI(fctx, http.MethodGet, googleGmailMessageURL(msgID, true), "", nil)
+				if err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+				msg, ok := googleAPIMessage(meta)
+				if !ok {
+					errOnce.Do(func() {
+						firstErr = ErrUpstream
+						cancel()
+					})
+					return
+				}
+				msgs[idx] = googleListed{
+					UID: msgID, From: clipText(msg.From, 300), Subject: clipText(msg.Subject, 300), Date: clipText(msg.Date, 120),
+				}
+			}(i, id)
 		}
-		msg, ok := googleAPIMessage(meta)
-		if !ok {
-			return nil, ErrUpstream
+		wg.Wait()
+		if firstErr != nil {
+			return nil, firstErr
 		}
-		msgs = append(msgs, googleListed{
-			UID: id, From: clipText(msg.From, 300), Subject: clipText(msg.Subject, 300), Date: clipText(msg.Date, 120),
-		})
 	}
 	return googleJSON(secret, map[string]any{"messages": msgs})
 }

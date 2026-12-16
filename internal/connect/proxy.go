@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -144,7 +145,14 @@ func Do(ctx context.Context, token string, call Call, tr *Dial) (Result, error) 
 		applyAuth(req, call.Connection, token)
 	}
 	client := clientFor(call.Connection, token, tr, call.PublicURL)
-	defer client.CloseIdleConnections()
+	if client.Transport != sharedProxyTransport {
+		defer client.CloseIdleConnections()
+	} else {
+		req = req.WithContext(context.WithValue(req.Context(), dialPolicyKey{}, dialPolicy{
+			connection: call.Connection,
+			public:     call.PublicURL,
+		}))
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
@@ -166,14 +174,75 @@ func Do(ctx context.Context, token string, call Call, tr *Dial) (Result, error) 
 	if len(raw) > RelayBody {
 		return Result{Outcome: OutcomeBad}, errBad
 	}
-	raw = []byte(Redact(token, string(raw)))
+	raw = redactBytes(token, raw)
 	headers := relayHeaders(res.Header, token)
 	return Result{Status: res.StatusCode, Type: headers["content-type"], Headers: headers, Body: raw, Outcome: OutcomeOK}, nil
 }
 
+type dialPolicyKey struct{}
+
+type dialPolicy struct {
+	connection string
+	public     bool
+}
+
+var sharedProxyTransport = &http.Transport{
+	Proxy:               nil,
+	MaxIdleConns:        64,
+	MaxIdleConnsPerHost: 16,
+	IdleConnTimeout:     60 * time.Second,
+	TLSHandshakeTimeout: 10 * time.Second,
+	ForceAttemptHTTP2:   true,
+	TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		pol, ok := ctx.Value(dialPolicyKey{}).(dialPolicy)
+		if !ok {
+			return nil, errAllow
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, errAllow
+		}
+		if pol.public {
+			if net.ParseIP(host) != nil {
+				return nil, errAllow
+			}
+		} else if !HostAllowed(pol.connection, host) {
+			return nil, errAllow
+		}
+		return dialPublic(ctx, host, port)
+	},
+}
+
 func clientFor(connection, token string, tr *Dial, public bool) *http.Client {
+	checkRedirect := func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errRedirect
+		}
+		if public {
+			if _, err := CheckPublicURL(req.URL.String()); err != nil {
+				return errRedirect
+			}
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("X-Access-Token")
+			return nil
+		}
+		if _, err := CheckURL(connection, req.URL.String()); err != nil {
+			return errRedirect
+		}
+		applyAuth(req, connection, token)
+		return nil
+	}
+	if tr == nil || (tr.Roots == nil && tr.DialContext == nil) {
+		return &http.Client{
+			Transport:     sharedProxyTransport,
+			Timeout:       30 * time.Second,
+			CheckRedirect: checkRedirect,
+		}
+	}
 	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
-	if tr != nil && tr.Roots != nil {
+	if tr.Roots != nil {
 		tlsConf.RootCAs = tr.Roots
 	}
 	transport := &http.Transport{
@@ -195,34 +264,16 @@ func clientFor(connection, token string, tr *Dial, public bool) *http.Client {
 			} else if !HostAllowed(connection, host) {
 				return nil, errAllow
 			}
-			if tr != nil && tr.DialContext != nil {
+			if tr.DialContext != nil {
 				return tr.DialContext(ctx, network, addr)
 			}
 			return dialPublic(ctx, host, port)
 		},
 	}
 	return &http.Client{
-		Transport: transport,
-		Timeout:   30 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errRedirect
-			}
-			if public {
-				if _, err := CheckPublicURL(req.URL.String()); err != nil {
-					return errRedirect
-				}
-				req.Header.Del("Authorization")
-				req.Header.Del("Cookie")
-				req.Header.Del("X-Access-Token")
-				return nil
-			}
-			if _, err := CheckURL(connection, req.URL.String()); err != nil {
-				return errRedirect
-			}
-			applyAuth(req, connection, token)
-			return nil
-		},
+		Transport:     transport,
+		Timeout:       30 * time.Second,
+		CheckRedirect: checkRedirect,
 	}
 }
 
@@ -431,6 +482,29 @@ func tokenIn(token, text string) bool {
 		return false
 	}
 	return strings.Contains(text, token)
+}
+
+var redactedTag = []byte("[redacted]")
+
+func redactBytes(token string, raw []byte) []byte {
+	if token == "" || len(raw) == 0 {
+		return raw
+	}
+	tokBytes := []byte(token)
+	if bytes.Contains(raw, tokBytes) {
+		raw = bytes.ReplaceAll(raw, tokBytes, redactedTag)
+	}
+	basic := []byte(base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token)))
+	if bytes.Contains(raw, basic) {
+		raw = bytes.ReplaceAll(raw, basic, redactedTag)
+	}
+	if len(token) >= 8 {
+		bearer := []byte(base64.StdEncoding.EncodeToString(tokBytes))
+		if bytes.Contains(raw, bearer) {
+			raw = bytes.ReplaceAll(raw, bearer, redactedTag)
+		}
+	}
+	return raw
 }
 
 // Redact removes a token and its basic-auth encoding from text.

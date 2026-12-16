@@ -112,6 +112,10 @@ type Supervisor struct {
 	procDone     <-chan struct{}
 	host         *tooliso.RuntimeHost
 	bootErr      string
+
+	httpMu   sync.Mutex
+	ctrlTr   *http.Transport
+	egressTr *http.Transport
 }
 
 // UseRuntimeHost sends runtime output to the log and starts the runtime
@@ -166,8 +170,10 @@ func New(cfg Config) (*Supervisor, error) {
 		logs:  &ring{max: logCap},
 		proxyClient: &http.Client{Transport: &http.Transport{
 			DisableCompression:    true,
-			DisableKeepAlives:     true,
 			Proxy:                 nil,
+			MaxIdleConns:          16,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		}},
@@ -450,10 +456,31 @@ func (s *Supervisor) do(req *http.Request) (*http.Response, error) {
 }
 
 func (s *Supervisor) controlClient() (*http.Client, error) {
+	tr, err := s.sharedTransport(true)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second}, nil
+}
+
+func (s *Supervisor) sharedTransport(useProxy bool) (*http.Transport, error) {
+	s.httpMu.Lock()
+	defer s.httpMu.Unlock()
+	if useProxy && s.ctrlTr != nil {
+		return s.ctrlTr, nil
+	}
+	if !useProxy && s.egressTr != nil {
+		return s.egressTr, nil
+	}
 	transport := &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
 		TLSHandshakeTimeout: 10 * time.Second,
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     60 * time.Second,
+		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	}
+	if useProxy {
+		transport.Proxy = http.ProxyFromEnvironment
 	}
 	if s.cfg.CAFile != "" {
 		raw, err := os.ReadFile(s.cfg.CAFile)
@@ -466,7 +493,12 @@ func (s *Supervisor) controlClient() (*http.Client, error) {
 		}
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
-	return &http.Client{Transport: transport, Timeout: 30 * time.Second}, nil
+	if useProxy {
+		s.ctrlTr = transport
+	} else {
+		s.egressTr = transport
+	}
+	return transport, nil
 }
 
 func (s *Supervisor) startRuntime(ctx context.Context) error {

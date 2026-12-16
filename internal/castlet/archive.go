@@ -2,6 +2,7 @@ package castlet
 
 import (
 	"archive/tar"
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -81,7 +82,8 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-tar")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set(archivePartialHeader, "1")
-	tw := tar.NewWriter(w)
+	bw := bufio.NewWriterSize(w, 64<<10)
+	tw := tar.NewWriter(bw)
 	for _, root := range s.archiveDirs() {
 		if _, err := os.Lstat(root.dir); err != nil {
 			continue
@@ -134,10 +136,12 @@ func (s *Supervisor) exportArchive(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			_ = tw.Close()
+			_ = bw.Flush()
 			return
 		}
 	}
 	_ = tw.Close()
+	_ = bw.Flush()
 }
 
 // unreadableArchive opens every regular file before the tar starts.
