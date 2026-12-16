@@ -237,7 +237,14 @@
       var left = secs ? " · about " + secs + " s left" : "";
       item.line = mb(loaded) + " of " + mb(total) + " MB" + left + " · keep this tab open";
       item.state = "up";
-      refresh();
+      if (item.node && item.node.isConnected) {
+        var lineEl = item.node.querySelector(".line");
+        if (lineEl) lineEl.textContent = item.line;
+        var barEl = item.node.querySelector(".fbar i");
+        if (barEl) barEl.style.width = item.pct + "%";
+      } else if (item.where !== "composer-only") {
+        refresh();
+      }
     };
     xhr.onload = function () {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -589,8 +596,13 @@
     var pop = document.getElementById("search-pop");
     if (search && pop) {
       var timer = 0;
+      var searchCtrl = null;
       search.addEventListener("input", function () {
         clearTimeout(timer);
+        if (searchCtrl) {
+          searchCtrl.abort();
+          searchCtrl = null;
+        }
         var q = search.value;
         if (!q.trim()) {
           pop.hidden = true;
@@ -598,9 +610,16 @@
           return;
         }
         timer = setTimeout(function () {
-          fetch("/search?q=" + encodeURIComponent(q), { headers: { Accept: "text/html" }, credentials: "same-origin" })
+          var opts = { headers: { Accept: "text/html" }, credentials: "same-origin" };
+          if (typeof AbortController !== "undefined") {
+            searchCtrl = new AbortController();
+            opts.signal = searchCtrl.signal;
+          }
+          var ctrl = searchCtrl;
+          fetch("/search?q=" + encodeURIComponent(q), opts)
             .then(function (res) { return res.text(); })
             .then(function (html) {
+              if (ctrl && ctrl.signal.aborted) return;
               pop.innerHTML = html;
               pop.hidden = false;
             })

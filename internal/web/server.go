@@ -745,7 +745,7 @@ func (s *Server) Handler() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))
-	return s.logRequests(s.wrap(mux))
+	return s.logRequests(s.gzipResponses(s.wrap(mux)))
 }
 
 // CastletHandler serves only /api/castlet/* routes for the internal container
@@ -1158,14 +1158,18 @@ func oneIP(ip net.IP) *net.IPNet {
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) error {
+	buf := getRenderBuf()
+	defer putRenderBuf(buf)
+	if err := views.ExecuteTemplate(buf, name, p); err != nil {
+		log.Printf("render %s failed", name)
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return err
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := views.ExecuteTemplate(w, name, p); err != nil {
-		log.Printf("render %s failed", name)
-		return err
-	}
-	return nil
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 func writeText(w http.ResponseWriter, status int, body string) {

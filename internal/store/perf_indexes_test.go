@@ -197,4 +197,35 @@ func TestPerfBatchedQueriesUserScoping(t *testing.T) {
 	if err != nil || gotSess.ID != sess.ID || gotUser.ID != a.ID {
 		t.Fatalf("GetSessionWithUser: sess=%v user=%v err=%v", gotSess, gotUser, err)
 	}
+
+	// ListMessagesPage must paginate chronologically and isolate users.
+	for i := 0; i < 4; i++ {
+		if _, err := s.CreateMessage(ctx, a.ID, threadA.ID, "user", a.ID, "msg-"+string(rune('0'+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.ListMessagesPage(ctx, b.ID, threadA.ID, "", 2); err != ErrNotFound {
+		t.Fatalf("user B read user A messages page: err=%v, want ErrNotFound", err)
+	}
+	page1, more1, err := s.ListMessagesPage(ctx, a.ID, threadA.ID, "", 2)
+	if err != nil || len(page1) != 2 || !more1 {
+		t.Fatalf("page1: len=%d more=%v err=%v", len(page1), more1, err)
+	}
+	if page1[0].Body != "msg-2" || page1[1].Body != "msg-3" {
+		t.Fatalf("page1 order: %q, %q", page1[0].Body, page1[1].Body)
+	}
+	page2, more2, err := s.ListMessagesPage(ctx, a.ID, threadA.ID, page1[0].ID, 2)
+	if err != nil || len(page2) != 2 || !more2 {
+		t.Fatalf("page2: len=%d more=%v err=%v", len(page2), more2, err)
+	}
+	if page2[0].Body != "msg-0" || page2[1].Body != "msg-1" {
+		t.Fatalf("page2 order: %q, %q", page2[0].Body, page2[1].Body)
+	}
+	page3, more3, err := s.ListMessagesPage(ctx, a.ID, threadA.ID, page2[0].ID, 2)
+	if err != nil || len(page3) != 1 || more3 {
+		t.Fatalf("page3: len=%d more=%v err=%v", len(page3), more3, err)
+	}
+	if page3[0].Body != "hello from A" {
+		t.Fatalf("page3 body: %q", page3[0].Body)
+	}
 }
