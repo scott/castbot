@@ -155,7 +155,7 @@ for c in git curl rg node npm go gh doctl castbot-mcp castbot-git-credential; do
   command -v "$c" >/dev/null
 done
 git --version | grep -F 'git version'
-node --version | grep -F 'v26.13.1'
+node --version | grep -F 'v26.15.1'
 npm --version >/dev/null
 go version | grep -F 'go1.27.4'
 gh version | grep -F '2.104.0'
