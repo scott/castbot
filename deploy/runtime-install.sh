@@ -13,7 +13,7 @@ case "$raw_arch" in
   amd64|x86_64)
     arch=amd64
     node_arch=x64
-    node_sum=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778
+    node_sum=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
     go_sum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
     gh_sum=98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
     doctl_sum=7027c4cc2738421d5d4391e2f1646bc773de08844cf78fd8c81ae1506fffa172
@@ -21,7 +21,7 @@ case "$raw_arch" in
   arm64|aarch64)
     arch=arm64
     node_arch=arm64
-    node_sum=80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d
+    node_sum=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5
     go_sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
     gh_sum=cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3
     doctl_sum=bf07866c4c8ac21e9a49e86b98ed744dff19d749fdef4cf24fa549fd66fcbcfc
@@ -66,12 +66,12 @@ install_tarball() {
 mkdir -p /opt/castbot/libexec /opt /usr/local
 
 install_tarball \
-  "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-${node_arch}.tar.gz" \
+  "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-${node_arch}.tar.gz" \
   "$node_sum" \
   /tmp/node.tgz
 tar -xzf /tmp/node.tgz -C /opt
 rm -rf /opt/node
-mv "/opt/node-v26.13.1-linux-${node_arch}" /opt/node
+mv "/opt/node-v26.15.1-linux-${node_arch}" /opt/node
 rm -f /tmp/node.tgz
 
 install_tarball \

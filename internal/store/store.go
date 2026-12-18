@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,8 @@ const (
 // Store scopes every owned-row query by the caller's user id.
 type Store struct {
 	db                *sql.DB
+	ro                *sql.DB
+	openedAt          time.Time
 	clockMu           sync.RWMutex
 	now               func() time.Time
 	stepFail          string
@@ -103,7 +106,7 @@ func sqliteFileURI(path, query string) (string, error) {
 
 // Open opens a SQLite database in WAL mode and runs migrations.
 func Open(path string, opt Options) (*Store, error) {
-	dsn, err := sqliteFileURI(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	dsn, err := sqliteFileURI(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -113,16 +116,8 @@ func Open(path string, opt Options) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
-		db.Close()
-		return nil, err
-	}
 	var mode string
-	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+	if err := db.QueryRow(`PRAGMA journal_mode=WAL`).Scan(&mode); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -139,7 +134,7 @@ func Open(path string, opt Options) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, now: opt.Now, argon: argon, dummy: dummy}
+	s := &Store{db: db, openedAt: time.Now(), now: opt.Now, argon: argon, dummy: dummy}
 	if len(opt.SecretsKey) > 0 {
 		if err := s.SetSecretsKey(opt.SecretsKey); err != nil {
 			db.Close()
@@ -150,11 +145,50 @@ func Open(path string, opt Options) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	roDSN, err := sqliteFileURI(path, "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	ro, err := sql.Open("sqlite", roDSN)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readers := runtime.NumCPU()
+	if readers < 4 {
+		readers = 4
+	}
+	ro.SetMaxOpenConns(readers)
+	ro.SetMaxIdleConns(readers)
+	s.ro = ro
 	return s, nil
 }
 
+// readDB returns the concurrent read-only pool when available.
+func (s *Store) readDB() *sql.DB {
+	if s.ro != nil {
+		return s.ro
+	}
+	return s.db
+}
+
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if !s.openedAt.IsZero() && time.Since(s.openedAt) >= time.Minute {
+		_, _ = s.db.Exec(`PRAGMA analysis_limit=400`)
+		_, _ = s.db.Exec(`PRAGMA optimize`)
+	}
+	var roErr error
+	if s.ro != nil {
+		roErr = s.ro.Close()
+	}
+	err := s.db.Close()
+	if err != nil {
+		return err
+	}
+	return roErr
+}
 
 // Now returns the store clock.
 func (s *Store) Now() time.Time {

@@ -118,7 +118,7 @@ WHERE user_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ?`
 		args = append(args, agentID)
 	}
 	q += ` GROUP BY agent_id ORDER BY agent_id`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ WHERE user_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ?`
 		args = append(args, agentID)
 	}
 	var total int64
-	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&total); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&total); err != nil {
 		return 0, err
 	}
 	return total, nil

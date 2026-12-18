@@ -38,6 +38,8 @@ type MicroVM struct {
 	base       string
 	http       *http.Client
 	edge       *http.Client
+	stream     *http.Client
+	long       *http.Client
 	interval   time.Duration
 	retryFor   time.Duration
 	addressFor time.Duration
@@ -103,12 +105,16 @@ func New(opt Options) (*MicroVM, error) {
 		addressFor: addressFor,
 		insecure:   opt.InsecureEdge,
 		edge:       newEdgeHTTPClient(),
+		stream:     newStreamHTTPClient(),
+		long:       newLongHTTPClient(),
 	}, nil
 }
 
 func (m *MicroVM) castlet() *castletClient {
 	return &castletClient{
 		edge:     m.edge,
+		stream:   m.stream,
+		long:     m.long,
 		interval: m.interval,
 		retryFor: m.retryFor,
 		validateEdge: func(endpoint string) error {

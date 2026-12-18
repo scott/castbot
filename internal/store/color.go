@@ -89,6 +89,13 @@ func (s *Store) SetAgentColor(ctx context.Context, userID, id, color string) err
 // A color that is already pickable is left alone, including on a second open.
 // The update touches avatar_color only.
 func (s *Store) migrateV20() error {
+	var done int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 20`).Scan(&done); err != nil {
+		return err
+	}
+	if done > 0 {
+		return nil
+	}
 	rows, err := s.db.Query(`SELECT user_id, id, COALESCE(avatar_color, ''), CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END FROM agents ORDER BY user_id, created_at, id`)
 	if err != nil {
 		return err

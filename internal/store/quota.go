@@ -421,7 +421,7 @@ func (s *Store) LiveVM(ctx context.Context, userID, agentID string) (VM, error) 
 	}
 	var vm VM
 	var wake sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
 FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userID, agentID).
 		Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.State, &vm.Failure, &wake, &vm.CreatedAt, &vm.CreatedRunning, &vm.StateGen)
 	if err != nil {
@@ -431,12 +431,44 @@ FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userI
 	return vm, nil
 }
 
+// VMSummary holds lightweight machine readiness metadata for sidebar rendering
+// without returning raw agent tokens.
+type VMSummary struct {
+	AgentID     string
+	MicroVMID   string
+	State       string
+	HasEndpoint bool
+	HasToken    bool
+}
+
+// ListLiveVMs returns live machine summaries for every agent owned by userID.
+func (s *Store) ListLiveVMs(ctx context.Context, userID string) (map[string]VMSummary, error) {
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id, microvm_id, state, endpoint != '', agent_token != ''
+FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]VMSummary{}
+	for rows.Next() {
+		var row VMSummary
+		var hasEnd, hasTok int
+		if err := rows.Scan(&row.AgentID, &row.MicroVMID, &row.State, &hasEnd, &hasTok); err != nil {
+			return nil, err
+		}
+		row.HasEndpoint = hasEnd != 0
+		row.HasToken = hasTok != 0
+		out[row.AgentID] = row
+	}
+	return out, rows.Err()
+}
+
 // VMCredentials returns the endpoint and agent token for one of the caller's machines.
 func (s *Store) VMCredentials(ctx context.Context, userID, agentID string) (endpoint, token string, err error) {
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return "", "", err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT endpoint, agent_token FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userID, agentID).Scan(&endpoint, &token)
+	err = s.readDB().QueryRowContext(ctx, `SELECT endpoint, agent_token FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userID, agentID).Scan(&endpoint, &token)
 	if err != nil {
 		return "", "", scanErr(err)
 	}

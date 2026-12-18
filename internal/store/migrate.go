@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 50
+const SchemaVersion = 51
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -608,6 +608,11 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	}
 	// Version 50 stores the per-agent opt-in flag for redacted vision snapshots.
 	if err := s.migrateV50(); err != nil {
+		return err
+	}
+	// Version 51 adds performance indexes, drops redundant prefix indexes,
+	// and adds approvals.audited for O(1) unconfirmed decision sweeps.
+	if err := s.migrateV51(); err != nil {
 		return err
 	}
 	return nil

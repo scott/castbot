@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 // tag is the content hash of body, so a changed file changes the URL.
 type staticAsset struct {
 	body  []byte
+	gz    []byte
 	tag   string
 	ctype string
 }
@@ -66,9 +68,40 @@ func loadStaticAssets() (map[string]staticAsset, error) {
 			body = rewriteStaticCSS(name, body, tags)
 		}
 		tag := contentTag(body)
-		out[name] = staticAsset{body: body, tag: tag, ctype: staticContentType(name)}
+		out[name] = staticAsset{
+			body:  body,
+			gz:    precompressStatic(name, body),
+			tag:   tag,
+			ctype: staticContentType(name),
+		}
 	}
 	return out, nil
+}
+
+func precompressStatic(name string, body []byte) []byte {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".css", ".js", ".svg":
+	default:
+		return nil
+	}
+	if len(body) < 256 {
+		return nil
+	}
+	var buf bytes.Buffer
+	w, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil
+	}
+	if _, err := w.Write(body); err != nil {
+		return nil
+	}
+	if err := w.Close(); err != nil {
+		return nil
+	}
+	if buf.Len() >= len(body) {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 func contentTag(body []byte) string {
@@ -195,9 +228,18 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Cache-Control", staticCacheRevalidate)
 	}
-	w.Header().Set("ETag", `"`+asset.tag+`"`)
 	if asset.ctype != "" {
 		w.Header().Set("Content-Type", asset.ctype)
 	}
+	if len(asset.gz) > 0 {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if acceptsGzip(r) && r.Header.Get("Range") == "" {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("ETag", `"`+asset.tag+`-gz"`)
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(asset.gz))
+			return
+		}
+	}
+	w.Header().Set("ETag", `"`+asset.tag+`"`)
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(asset.body))
 }

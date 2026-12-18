@@ -100,6 +100,7 @@ type Server struct {
 	recEvery      time.Duration
 
 	approvalFor time.Duration
+	approvalVer atomic.Uint64
 	expireMu    sync.Mutex
 	sweepMu     sync.Mutex
 	sweeping    bool
@@ -188,6 +189,14 @@ func (s *Server) pauseSweeps() {
 	s.sweepPause.Store(true)
 }
 
+func (s *Server) bumpApprovals() {
+	s.approvalVer.Add(1)
+}
+
+func (s *Server) approvalVersion() uint64 {
+	return s.approvalVer.Load()
+}
+
 // New builds a server. key is the 32-byte session key.
 // client talks to the agent runtime. S03 and S04 swap that client.
 func New(st *store.Store, key []byte, client runtime.Client) *Server {
@@ -225,6 +234,7 @@ func New(st *store.Store, key []byte, client runtime.Client) *Server {
 	// After settleTalk and settleInboundChat, so queued runs see settled replies
 	// and enqueue outbound replies strictly after the finished run.
 	s.runs.SetAfterRun(func(job run.Job, _ string) {
+		clearDwell(job.RunID)
 		if s.base.Err() != nil {
 			return
 		}
@@ -735,7 +745,7 @@ func (s *Server) Handler() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))
-	return s.logRequests(s.wrap(mux))
+	return s.logRequests(s.gzipResponses(s.wrap(mux)))
 }
 
 // CastletHandler serves only /api/castlet/* routes for the internal container
@@ -780,9 +790,9 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
-		// Static files and inbound webhooks do not use browser sessions or CSRF.
+		// Static files, inbound webhooks, and castlet bearer-token APIs do not use browser sessions or CSRF.
 		// Webhook handlers read raw body bytes directly for HMAC verification.
-		if staticRequest(r.URL.Path) || hookRequest(r.URL.Path) {
+		if staticRequest(r.URL.Path) || hookRequest(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/castlet/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -846,14 +856,11 @@ func (s *Server) loadState(w http.ResponseWriter, r *http.Request) requestState 
 	}
 	if c, err := r.Cookie(cookieSession); err == nil {
 		if id, ok := openSeal("session", c.Value, s.key); ok {
-			sess, err := s.store.GetSession(r.Context(), id)
-			if err == nil {
-				user, err := s.store.GetUser(r.Context(), sess.UserID)
-				if err == nil && !user.Disabled {
-					st.Session = &sess
-					st.User = &user
-					st.CSRF = sess.CSRF
-				}
+			sess, user, err := s.store.GetSessionWithUser(r.Context(), id)
+			if err == nil && !user.Disabled {
+				st.Session = &sess
+				st.User = &user
+				st.CSRF = sess.CSRF
 			}
 		}
 	}
@@ -888,9 +895,11 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (store.User
 	// An owner opening a member's bot uses that member's rows, so the full
 	// panel can read the machine, secrets, and chat. The session user stays
 	// on the request for the sidebar.
-	if id := r.PathValue("id"); id != "" && strings.Contains(r.URL.Path, "/agents/") && !strings.HasPrefix(r.URL.Path, "/api/") {
-		if acct, _, err := s.store.StewardAccount(r.Context(), user.ID, id); err == nil && acct.ID != user.ID {
-			user = acct
+	if user.Role == "owner" {
+		if id := r.PathValue("id"); id != "" && strings.Contains(r.URL.Path, "/agents/") && !strings.HasPrefix(r.URL.Path, "/api/") {
+			if acct, _, err := s.store.StewardAccount(r.Context(), user.ID, id); err == nil && acct.ID != user.ID {
+				user = acct
+			}
 		}
 	}
 	return user, *st.Session, true
@@ -1149,14 +1158,18 @@ func oneIP(ip net.IP) *net.IPNet {
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) error {
+	buf := getRenderBuf()
+	defer putRenderBuf(buf)
+	if err := views.ExecuteTemplate(buf, name, p); err != nil {
+		log.Printf("render %s failed", name)
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return err
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := views.ExecuteTemplate(w, name, p); err != nil {
-		log.Printf("render %s failed", name)
-		return err
-	}
-	return nil
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 func writeText(w http.ResponseWriter, status int, body string) {

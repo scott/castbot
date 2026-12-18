@@ -78,8 +78,10 @@ func (s *Server) approvalTimeout() time.Duration {
 func (s *Server) expireLoop() {
 	s.recoverDecisions(s.base, 0)
 	_, _ = s.store.SweepOrphanCLIDecisions(s.base)
+	_ = s.store.DropStaleCreateDrafts(s.base)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	lastHousekeep := time.Now()
 	for {
 		select {
 		case <-s.base.Done():
@@ -94,16 +96,22 @@ func (s *Server) expireLoop() {
 			for _, row := range expired {
 				s.cancelNotify(s.base, row.UserID, notify.KindApproval, row.ID)
 			}
-			_, _ = s.store.SweepOrphanCLIDecisions(s.base)
-			_ = s.store.DropStaleCreateDrafts(s.base)
-			s.kickApprovalFollowUp()
+			if time.Since(lastHousekeep) >= 30*time.Second {
+				_, _ = s.store.SweepOrphanCLIDecisions(s.base)
+				_ = s.store.DropStaleCreateDrafts(s.base)
+				lastHousekeep = time.Now()
+			}
+			s.kickApprovalFollowUp(expired)
 		}
 	}
 }
 
 // kickApprovalFollowUp posts at most one denial and one recovery at a time.
 // The ticker keeps marking rows due while that post is in flight.
-func (s *Server) kickApprovalFollowUp() {
+func (s *Server) kickApprovalFollowUp(expired []store.Approval) {
+	if s.base.Err() != nil {
+		return
+	}
 	s.sweepMu.Lock()
 	if s.sweeping {
 		s.sweepMu.Unlock()
@@ -111,14 +119,19 @@ func (s *Server) kickApprovalFollowUp() {
 	}
 	s.sweeping = true
 	s.sweepMu.Unlock()
+	s.loopWG.Add(1)
 	go func() {
+		defer s.loopWG.Done()
 		defer func() {
 			s.sweepMu.Lock()
 			s.sweeping = false
 			s.sweepMu.Unlock()
 		}()
-		s.ExpireDue(context.Background())
-		s.recoverDecisions(context.Background(), confirmGrace)
+		s.postDenials(s.base, expired, true)
+		if left, err := s.store.ListRestartDenials(s.base); err == nil {
+			s.postDenials(s.base, left, false)
+		}
+		s.recoverDecisions(s.base, confirmGrace)
 	}()
 }
 
@@ -193,6 +206,7 @@ func (s *Server) deliverDenial(ctx context.Context, row store.Approval, resume b
 	if resume && !runTerminal(runRow.Status) {
 		_ = s.store.ResumeAfterApproval(ctx, row.UserID, row.RunID)
 	}
+	s.bumpApprovals()
 	s.runs.Hub.Notify(row.RunID)
 	return nil
 }
@@ -519,6 +533,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		}
 		if changed {
 			s.cancelNotify(r.Context(), account.ID, notify.KindApproval, current.ID)
+			s.bumpApprovals()
 			s.runs.Hub.Notify(runRow.ID)
 		}
 		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
@@ -547,6 +562,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
 			}
+			s.bumpApprovals()
 			s.runs.Hub.Notify(runRow.ID)
 			s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 			return
@@ -557,6 +573,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 				s.writeCard(r.Context(), w, user, row, from(r).CSRF)
 				return
 			}
+			s.bumpApprovals()
 			s.runs.Hub.Notify(runRow.ID)
 			s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 			return
@@ -575,7 +592,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 	}
 	s.cancelNotify(ctx, account.ID, notify.KindApproval, row.ID)
 	_ = s.store.ResumeAfterApproval(ctx, account.ID, runRow.ID)
-	go s.afterSecretRun(run.Job{UserID: account.ID, AgentID: runRow.AgentID, RunID: runRow.ID})
+	s.bumpApprovals()
+	if s.base.Err() == nil {
+		s.loopWG.Add(1)
+		go func() {
+			defer s.loopWG.Done()
+			s.afterSecretRun(run.Job{UserID: account.ID, AgentID: runRow.AgentID, RunID: runRow.ID})
+		}()
+	}
 	next, err := s.store.GetApproval(ctx, account.ID, row.ID)
 	if err != nil {
 		s.runs.Hub.Notify(runRow.ID)
@@ -697,10 +721,66 @@ func (s *Server) postMachine(ctx context.Context, h host.AgentHost, userID, agen
 	return h.Approve(ctx, endpoint, token, requestID, allow)
 }
 
+type approvalPresenter struct {
+	s      *Server
+	ctx    context.Context
+	user   store.User
+	csrf   string
+	loc    *time.Location
+	people map[string]string
+	extras map[string]approvalMeta
+}
+
+type approvalMeta struct {
+	extra string
+	from  string
+}
+
+func (s *Server) newApprovalPresenter(ctx context.Context, user store.User, csrf string) *approvalPresenter {
+	return &approvalPresenter{
+		s:      s,
+		ctx:    ctx,
+		user:   user,
+		csrf:   csrf,
+		loc:    userLocation(user.Timezone),
+		people: map[string]string{},
+		extras: map[string]approvalMeta{},
+	}
+}
+
+func (p *approvalPresenter) person(id string) string {
+	if v, ok := p.people[id]; ok {
+		return v
+	}
+	name := p.s.personName(p.ctx, id)
+	p.people[id] = name
+	return name
+}
+
+func (p *approvalPresenter) meta(row store.Approval) (string, string) {
+	key := row.RunID + "|" + row.Status + "|" + row.DecidedBy
+	if m, ok := p.extras[key]; ok {
+		return m.extra, m.from
+	}
+	extra, from := p.s.routineCardExtra(row, p.user)
+	if from == "" {
+		if name := p.s.specialistCardName(p.user, row.RunID); name != "" {
+			from = name
+		}
+	}
+	p.extras[key] = approvalMeta{extra: extra, from: from}
+	return extra, from
+}
+
 func (s *Server) presentApproval(ctx context.Context, row store.Approval, user store.User, csrf string) cardView {
-	loc := userLocation(user.Timezone)
+	return s.newApprovalPresenter(ctx, user, csrf).present(row)
+}
+
+func (p *approvalPresenter) present(row store.Approval) cardView {
+	loc := p.loc
+	user := p.user
 	view := cardView{
-		ID: row.ID, RunID: row.RunID, Tool: row.Tool, CSRF: csrf,
+		ID: row.ID, RunID: row.RunID, Tool: row.Tool, CSRF: p.csrf,
 		Args:       approvalArgs(row.Arguments, row.Redacted),
 		When:       clockLabel(row.CreatedAt, loc),
 		ApproveURL: "/runs/" + url.PathEscape(row.RunID) + "/approvals/" + url.PathEscape(row.ID) + "/approve",
@@ -737,7 +817,7 @@ func (s *Server) presentApproval(ctx context.Context, row store.Approval, user s
 			who := ""
 			if row.DecidedBy == "" || row.DecidedBy == user.ID || row.DecidedBy == "routine" || strings.HasPrefix(row.DecidedBy, "system:") {
 				who = "you"
-			} else if name := s.personName(ctx, row.DecidedBy); name != "" {
+			} else if name := p.person(row.DecidedBy); name != "" {
 				who = name
 			}
 			if who == "" {
@@ -759,7 +839,7 @@ func (s *Server) presentApproval(ctx context.Context, row store.Approval, user s
 		case row.DecidedBy == user.ID:
 			view.Line = "Denied by you"
 		case row.DecidedBy != "" && !strings.HasPrefix(row.DecidedBy, "system:"):
-			if name := s.personName(ctx, row.DecidedBy); name != "" {
+			if name := p.person(row.DecidedBy); name != "" {
 				view.Line = "Denied by " + name
 			}
 		}
@@ -780,12 +860,7 @@ func (s *Server) presentApproval(ctx context.Context, row store.Approval, user s
 		}
 	}
 	view.At = row.CreatedAt
-	view.Extra, view.From = s.routineCardExtra(row, user)
-	if view.From == "" {
-		if name := s.specialistCardName(user, row.RunID); name != "" {
-			view.From = name
-		}
-	}
+	view.Extra, view.From = p.meta(row)
 	return view
 }
 
@@ -928,9 +1003,10 @@ func (s *Server) cardsFor(ctx context.Context, user store.User, runID, csrf stri
 	if err != nil {
 		return nil, err
 	}
+	pres := s.newApprovalPresenter(ctx, user, csrf)
 	var out []cardView
 	for _, row := range rows {
-		out = append(out, s.presentApproval(ctx, row, user, csrf))
+		out = append(out, pres.present(row))
 	}
 	return chatApprovals(out), nil
 }
@@ -940,9 +1016,10 @@ func (s *Server) sharedCardsHTML(ctx context.Context, account, viewer store.User
 	if err != nil {
 		return "", err
 	}
+	pres := s.newApprovalPresenter(ctx, viewer, csrf)
 	var cards []cardView
 	for _, row := range rows {
-		cards = append(cards, stripCreatorCard(s.presentApproval(ctx, row, viewer, csrf)))
+		cards = append(cards, stripCreatorCard(pres.present(row)))
 	}
 	runRow, err := s.store.GetRun(ctx, account.ID, runID)
 	if err != nil {

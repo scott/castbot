@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/scott/castbot/internal/store"
@@ -62,6 +64,40 @@ func (s *Server) updateConfig() (version, commit, envMode, cachePath string, set
 	return s.updateVersion, s.updateCommit, s.updateEnv, s.updateCache, s.updateSet, s.updateApply
 }
 
+type updateCacheEntry struct {
+	mod  time.Time
+	size int64
+	data update.Cache
+}
+
+var (
+	updateCacheMu sync.Mutex
+	updateCache   = map[string]updateCacheEntry{}
+)
+
+func readCachedUpdate(path string) (update.Cache, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		updateCacheMu.Lock()
+		delete(updateCache, path)
+		updateCacheMu.Unlock()
+		return update.Cache{}, err
+	}
+	updateCacheMu.Lock()
+	if ent, ok := updateCache[path]; ok && ent.mod.Equal(info.ModTime()) && ent.size == info.Size() {
+		updateCacheMu.Unlock()
+		return ent.data, nil
+	}
+	updateCacheMu.Unlock()
+	data, err := update.ReadCache(path)
+	if err != nil {
+		return update.Cache{}, err
+	}
+	updateCacheMu.Lock()
+	updateCache[path] = updateCacheEntry{mod: info.ModTime(), size: info.Size(), data: data}
+	updateCacheMu.Unlock()
+	return data, nil
+}
 func (s *Server) fillUpdate(ctx context.Context, user store.User, p *page) {
 	panel, _ := s.loadUpdate(ctx, user)
 	p.Update = panel
@@ -93,7 +129,7 @@ func (s *Server) loadUpdate(ctx context.Context, user store.User) (updatePanel, 
 	if cachePath == "" {
 		cachePath = update.DefaultCachePath
 	}
-	cache, err := update.ReadCache(cachePath)
+	cache, err := readCachedUpdate(cachePath)
 	if err != nil || (!cache.Available && !cache.ImageBlocked) || !update.Newer(version, cache.Version) {
 		return panel, nil
 	}

@@ -25,10 +25,13 @@ type Entry struct {
 
 // Section is one h2 or h3 heading extracted from a documentation page.
 type Section struct {
-	Level   int
-	Title   string
-	ID      string
-	Content string
+	Level      int
+	Title      string
+	ID         string
+	Content    string
+	titleLow   string
+	contentLow string
+	plainBody  string
 }
 
 // Doc is a loaded documentation page with its raw markdown and parsed sections.
@@ -37,6 +40,12 @@ type Doc struct {
 	Markdown string
 	Plain    string
 	Sections []Section
+	titleLow string
+	slugLow  string
+	catLow   string
+	sumLow   string
+	kwLow    string
+	bodyLow  string
 }
 
 // CategoryGroup groups ordered documentation pages for navigation.
@@ -355,11 +364,27 @@ func buildIndex(fsys fs.FS) (*index, error) {
 		}
 		src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		sections := parseSections(src)
+		for i := range sections {
+			sections[i].titleLow = strings.ToLower(sections[i].Title)
+			sections[i].contentLow = strings.ToLower(sections[i].Content)
+			if _, bodyAfterHeading, hasBody := strings.Cut(sections[i].Content, "\n"); hasBody && strings.TrimSpace(bodyAfterHeading) != "" {
+				sections[i].plainBody = stripMarkdown(bodyAfterHeading)
+			} else {
+				sections[i].plainBody = stripMarkdown(sections[i].Content)
+			}
+		}
+		plain := stripMarkdown(src)
 		doc := Doc{
 			Entry:    entry,
 			Markdown: src,
-			Plain:    stripMarkdown(src),
+			Plain:    plain,
 			Sections: sections,
+			titleLow: strings.ToLower(entry.Title),
+			slugLow:  strings.ToLower(entry.Slug),
+			catLow:   strings.ToLower(entry.Category),
+			sumLow:   strings.ToLower(entry.Summary),
+			kwLow:    strings.ToLower(strings.Join(entry.Keywords, " ")),
+			bodyLow:  strings.ToLower(plain),
 		}
 		pos := len(idx.docs)
 		idx.docs = append(idx.docs, doc)
@@ -427,17 +452,24 @@ func Neighbors(slug string) (prev, next *Doc) {
 	return prev, next
 }
 
+var renderedHTMLCache sync.Map
+
 // RenderHTML renders a documentation page to safe HTML with stable heading IDs
-// and resolved internal /docs/... links.
+// and resolved internal /docs/... links. Results are cached per slug since
+// embedded documentation is immutable for the lifetime of the binary.
 func RenderHTML(slug string) (string, bool) {
 	doc, ok := Get(slug)
 	if !ok {
 		return "", false
 	}
+	if cached, hit := renderedHTMLCache.Load(doc.Slug); hit {
+		return cached.(string), true
+	}
 	body := stripLeadingH1(doc.Markdown)
 	html := md.RenderDoc(body, func(href string) string {
 		return resolveDocLink(doc.File, href)
 	})
+	renderedHTMLCache.Store(doc.Slug, html)
 	return html, true
 }
 

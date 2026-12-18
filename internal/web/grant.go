@@ -44,6 +44,7 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 			s.writeCard(r.Context(), w, user, current, from(r).CSRF)
 			return
 		}
+		s.bumpApprovals()
 		s.runs.Hub.Notify(runRow.ID)
 		s.writeCard(r.Context(), w, user, next, from(r).CSRF)
 		return
@@ -89,11 +90,13 @@ func (s *Server) alwaysApproveRun(w http.ResponseWriter, r *http.Request) {
 			writeText(w, http.StatusBadGateway, "The agent did not take that decision.\n")
 			return
 		}
+		s.bumpApprovals()
 		s.runs.Hub.Notify(runRow.ID)
 		s.writeCard(r.Context(), w, user, fresh, from(r).CSRF)
 		return
 	}
 	s.cancelNotify(ctx, user.ID, notify.KindApproval, row.ID)
+	s.bumpApprovals()
 	s.runs.Hub.Notify(runRow.ID)
 	extras, agents := s.sweepGrant(ctx, user, msgID, row.ID, "")
 	s.writeGrantCards(w, user, s.presentApproval(r.Context(), next, user, from(r).CSRF), extras, runRow.AgentID, agents, runRow.ID, from(r).CSRF)

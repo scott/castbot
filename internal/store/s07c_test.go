@@ -537,7 +537,7 @@ func TestV14AddsStateGenAndRecoverSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`DROP INDEX IF EXISTS idx_messages_journal`); err != nil {
+	if _, err := s.db.Exec(`DROP INDEX IF EXISTS idx_messages_journal; DROP INDEX IF EXISTS idx_journal_unplaced_decisions; DROP INDEX IF EXISTS idx_journal_vm_unplaced`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`ALTER TABLE agent_vms DROP COLUMN state_gen`); err != nil {

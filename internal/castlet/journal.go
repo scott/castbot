@@ -365,28 +365,7 @@ func writeSeq(dir string, next int) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	f, err = os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	cerr := f.Close()
-	if err != nil {
-		return err
-	}
-	if cerr != nil {
-		return cerr
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = d.Sync()
-	cerr = d.Close()
-	if err != nil {
-		return err
-	}
-	return cerr
+	return nil
 }
 
 func (s *Supervisor) loadJournalLocked() error {
@@ -529,6 +508,9 @@ func (s *Supervisor) journalAfter(after int) []journalEntry {
 	s.journalMu.Lock()
 	defer s.journalMu.Unlock()
 	if err := s.loadJournalLocked(); err != nil {
+		return nil
+	}
+	if after >= s.journalNext-1 {
 		return nil
 	}
 	start := int64(0)

@@ -320,22 +320,82 @@ func fileManifestSHA(files []blob) string {
 }
 
 func copyBlobs(src, dest string) ([]blob, error) {
-	files, err := listBlobs(src)
+	entries, err := os.ReadDir(src)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
-	if len(files) == 0 {
+	var names []string
+	for _, ent := range entries {
+		name := ent.Name()
+		if !hashRE.MatchString(name) {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(src, name))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
 		return nil, nil
 	}
+	sort.Strings(names)
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return nil, err
 	}
-	for _, f := range files {
-		if err := copyRegular(filepath.Join(src, f.name), filepath.Join(dest, f.name), 0o600); err != nil {
+	var out []blob
+	for _, name := range names {
+		size, ok, err := copyVerifiedBlob(filepath.Join(src, name), filepath.Join(dest, name), name, 0o600)
+		if err != nil {
 			return nil, err
 		}
+		if !ok {
+			continue
+		}
+		out = append(out, blob{name: name, size: size})
 	}
-	return files, nil
+	return out, nil
+}
+
+func copyVerifiedBlob(src, dst, wantHex string, mode os.FileMode) (int64, bool, error) {
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return 0, false, nil
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false, nil
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return 0, false, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(out, io.TeeReader(in, h))
+	if err != nil {
+		out.Close()
+		_ = os.Remove(dst)
+		return 0, false, err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != wantHex {
+		out.Close()
+		_ = os.Remove(dst)
+		return 0, false, nil
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		_ = os.Remove(dst)
+		return 0, false, err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return 0, false, err
+	}
+	return n, true, nil
 }
 
 func listBlobs(dir string) ([]blob, error) {

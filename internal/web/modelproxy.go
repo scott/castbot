@@ -19,6 +19,15 @@ const modelBodyCap = 8 << 20
 
 var modelHTTP = &http.Client{
 	Timeout: 10 * time.Minute,
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          128,
+		MaxIdleConnsPerHost:   32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+	},
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
@@ -267,8 +276,10 @@ func (s *Server) allowModelCall(id string, now time.Time) bool {
 func (s *Server) finishModelCall(id string) {
 	s.modelMu.Lock()
 	defer s.modelMu.Unlock()
-	if s.modelInflight[id] > 0 {
+	if s.modelInflight[id] > 1 {
 		s.modelInflight[id]--
+	} else {
+		delete(s.modelInflight, id)
 	}
 }
 
@@ -371,8 +382,11 @@ func copyHeader(dst, src http.Header, name string, limit int) {
 func redactCopy(w http.ResponseWriter, src io.Reader, secret string, observe func([]byte)) int64 {
 	flusher, _ := w.(http.Flusher)
 	hold := 0
+	var secretBytes, redactedBytes []byte
 	if secret != "" {
 		hold = len(secret) - 1
+		secretBytes = []byte(secret)
+		redactedBytes = []byte("[redacted]")
 	}
 	buf := make([]byte, 32*1024)
 	var pending []byte
@@ -395,26 +409,26 @@ func redactCopy(w http.ResponseWriter, src io.Reader, secret string, observe fun
 		nr, err := src.Read(buf)
 		if nr > 0 {
 			acc := append(pending, buf[:nr]...)
-			if secret != "" {
-				acc = bytes.ReplaceAll(acc, []byte(secret), []byte("[redacted]"))
+			if len(secretBytes) > 0 && bytes.Contains(acc, secretBytes) {
+				acc = bytes.ReplaceAll(acc, secretBytes, redactedBytes)
 			}
 			if err == nil && hold > 0 && len(acc) > hold {
 				if !write(acc[:len(acc)-hold]) {
 					return n
 				}
-				pending = append([]byte(nil), acc[len(acc)-hold:]...)
+				pending = append(pending[:0], acc[len(acc)-hold:]...)
 			} else if err == nil && hold > 0 {
 				pending = acc
 			} else {
-				pending = nil
+				pending = pending[:0]
 				if !write(acc) {
 					return n
 				}
 			}
 		}
 		if err != nil {
-			if len(pending) > 0 && secret != "" {
-				pending = bytes.ReplaceAll(pending, []byte(secret), []byte("[redacted]"))
+			if len(pending) > 0 && len(secretBytes) > 0 && bytes.Contains(pending, secretBytes) {
+				pending = bytes.ReplaceAll(pending, secretBytes, redactedBytes)
 			}
 			write(pending)
 			return n

@@ -271,7 +271,7 @@ func (s *Store) ClaimDecision(ctx context.Context, userID, id, runID, status, ac
 		return Approval{}, false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, sent = 0 WHERE id = ? AND user_id = ? AND run_id = ? AND status = 'pending' AND origin = 'web'`,
+	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, sent = 0, audited = 0 WHERE id = ? AND user_id = ? AND run_id = ? AND status = 'pending' AND origin = 'web'`,
 		status, actor, s.stamp(s.Now()), id, userID, runID)
 	if err != nil {
 		return Approval{}, false, err
@@ -302,7 +302,7 @@ func (s *Store) ReleaseDecision(ctx context.Context, userID, id, status, actor s
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = 'pending', decided_by = '', decided_at = NULL WHERE id = ? AND user_id = ? AND status = ? AND decided_by = ? AND origin = 'web'`,
+	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = 'pending', decided_by = '', decided_at = NULL, audited = 0 WHERE id = ? AND user_id = ? AND status = ? AND decided_by = ? AND origin = 'web'`,
 		id, userID, status, actor)
 	if err != nil {
 		return err
@@ -396,6 +396,11 @@ func (s *Store) WriteDecisionAudit(ctx context.Context, userID, id, action, acto
 			return err
 		}
 	}
+	if action == "approval.approved" || action == "approval.denied" {
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET audited = 1 WHERE id = ? AND user_id = ?`, id, userID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -404,55 +409,66 @@ func (s *Store) WriteDecisionAudit(ctx context.Context, userID, id, action, acto
 // The sweep is the control plane. Each update is bound to that row's user id.
 func (s *Store) ExpireDue(ctx context.Context) ([]Approval, error) {
 	now := s.stamp(s.Now())
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	var hasDue int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approvals WHERE status = 'pending' AND origin = 'web' AND expires_at <= ?)`, now).Scan(&hasDue); err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT a.id, a.user_id FROM approvals a WHERE a.status = 'pending' AND a.origin = 'web' AND a.expires_at <= ?`, now)
-	if err != nil {
-		return nil, err
-	}
-	type key struct{ id, user string }
-	var due []key
-	for rows.Next() {
-		var k key
-		if err := rows.Scan(&k.id, &k.user); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		due = append(due, k)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, k := range due {
-		res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = 'expired', decided_by = 'system:timeout', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'`,
-			now, k.id, k.user)
+	if hasDue != 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-		n, err := res.RowsAffected()
+		defer tx.Rollback()
+		rows, err := tx.QueryContext(ctx, `SELECT a.id, a.user_id FROM approvals a WHERE a.status = 'pending' AND a.origin = 'web' AND a.expires_at <= ?`, now)
 		if err != nil {
 			return nil, err
 		}
-		if n != 1 {
-			continue
+		type key struct{ id, user string }
+		var due []key
+		for rows.Next() {
+			var k key
+			if err := rows.Scan(&k.id, &k.user); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			due = append(due, k)
 		}
-		row, err := scanApproval(tx.QueryRowContext(ctx, approvalSelect+` WHERE a.user_id = ? AND a.id = ?`, k.user, k.id))
-		if err != nil {
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		if err := s.insertAudit(ctx, tx, row.WorkspaceID, k.user, "system", "system:timeout", "approval.expired", "approval:"+row.ID, auditDetail(row.Tool, row.RequestID, json.RawMessage(row.Arguments), decodeList(row.Redacted))); err != nil {
+		type userAgent struct{ user, agent string }
+		touched := map[userAgent]struct{}{}
+		for _, k := range due {
+			res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = 'expired', decided_by = 'system:timeout', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'`,
+				now, k.id, k.user)
+			if err != nil {
+				return nil, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return nil, err
+			}
+			if n != 1 {
+				continue
+			}
+			row, err := scanApproval(tx.QueryRowContext(ctx, approvalSelect+` WHERE a.user_id = ? AND a.id = ?`, k.user, k.id))
+			if err != nil {
+				return nil, err
+			}
+			if err := s.insertAudit(ctx, tx, row.WorkspaceID, k.user, "system", "system:timeout", "approval.expired", "approval:"+row.ID, auditDetail(row.Tool, row.RequestID, json.RawMessage(row.Arguments), decodeList(row.Redacted))); err != nil {
+				return nil, err
+			}
+			touched[userAgent{user: k.user, agent: row.AgentID}] = struct{}{}
+		}
+		for ua := range touched {
+			if err := s.syncApprovalCount(ctx, tx, ua.user, ua.agent); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
-		if err := s.syncApprovalCount(ctx, tx, k.user, row.AgentID); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
 	}
 	return s.listApprovals(ctx, approvalSelect+` WHERE a.status = 'expired' AND a.sent = 0 AND a.origin = 'web' ORDER BY a.expires_at, a.id`)
 }
@@ -497,12 +513,7 @@ func (s *Store) ResumeAfterApproval(ctx context.Context, userID, id string) erro
 // before is the newest decided_at to include, so an in-flight click is left alone.
 func (s *Store) ListUnconfirmed(ctx context.Context, before time.Time) ([]Approval, error) {
 	cut := s.stamp(before.UTC())
-	return s.listApprovals(ctx, approvalSelect+` WHERE a.origin = 'web' AND a.status IN ('approved', 'denied') AND a.decided_at != '' AND a.decided_at <= ? AND (
-  a.sent = 0 OR NOT EXISTS (
-    SELECT 1 FROM audit_log g WHERE g.user_id = a.user_id AND g.target = 'approval:' || a.id
-    AND g.action = CASE a.status WHEN 'approved' THEN 'approval.approved' ELSE 'approval.denied' END
-  )
-) ORDER BY a.decided_at, a.id`, cut)
+	return s.listApprovals(ctx, approvalSelect+` WHERE a.origin = 'web' AND a.status IN ('approved', 'denied') AND a.decided_at != '' AND a.decided_at <= ? AND (a.sent = 0 OR a.audited = 0) ORDER BY a.decided_at, a.id`, cut)
 }
 
 // ListRestartDenials returns approvals a restart left inactive before Deny was posted.
@@ -516,7 +527,7 @@ func (s *Store) PendingApprovalCount(ctx context.Context, userID string) (int, e
 		return 0, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE user_id = ? AND status = 'pending' AND origin = 'web'`, userID).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE user_id = ? AND status = 'pending' AND origin = 'web'`, userID).Scan(&n)
 	return n, err
 }
 
@@ -525,7 +536,7 @@ func (s *Store) ListAudit(ctx context.Context, userID string) ([]Audit, error) {
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, actor_kind, actor_id, action, target, detail_json, created_at FROM audit_log WHERE user_id = ? ORDER BY id`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, actor_kind, actor_id, action, target, detail_json, created_at FROM audit_log WHERE user_id = ? ORDER BY id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +555,7 @@ func (s *Store) ListAudit(ctx context.Context, userID string) ([]Audit, error) {
 const approvalSelect = `SELECT a.id, a.workspace_id, a.user_id, a.run_id, r.agent_id, a.request_id, a.tool, a.arguments_json, a.redacted_json, a.status, a.origin, a.decided_by, COALESCE(a.decided_at, ''), a.expires_at, a.created_at, a.sent, a.recover_seq, COALESCE(a.via, '') FROM approvals a JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id`
 
 func (s *Store) listApprovals(ctx context.Context, query string, args ...any) ([]Approval, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.readDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

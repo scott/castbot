@@ -500,9 +500,10 @@ func (s *Server) fillApprovalsCtx(ctx context.Context, user store.User, agent st
 	}
 	loc := userLocation(user.Timezone)
 	now := s.store.Now()
+	pres := s.newApprovalPresenter(ctx, user, csrf)
 	var earlier []earlierCard
 	for i, row := range rows {
-		card := s.presentApproval(ctx, row, user, csrf)
+		card := pres.present(row)
 		if row.Status == "expired" {
 			card.Line = "No answer in 10 min, denied"
 		}
@@ -738,19 +739,52 @@ func (s *Server) approvalsLive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := s.shell(r, user)
+	rows, err := s.store.ListPendingApprovals(r.Context(), user.ID)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	p.User = user
 	current := r.URL.Query().Get("agent")
-	s.fillToasts(w, r, current, &p)
+	seen := toastedSet(r)
+	var due []store.Approval
+	for _, row := range rows {
+		if row.AgentID == current || seen[row.ID] {
+			continue
+		}
+		due = append(due, row)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if len(p.Toasts) == 0 {
+	if len(due) == 0 {
 		w.WriteHeader(http.StatusOK)
 		return
+	}
+	names := map[string]string{}
+	if agents, aerr := s.store.ListAgents(r.Context(), user.ID); aerr == nil {
+		for _, a := range agents {
+			names[a.ID] = a.Name
+		}
+	}
+	p := page{User: user}
+	var added []string
+	for _, row := range due {
+		name := names[row.AgentID]
+		if name == "" {
+			name = "An agent"
+		}
+		tool := row.Tool
+		if tool == "" {
+			tool = "a tool"
+		}
+		p.Toasts = append(p.Toasts, toastView{
+			AgentName: name,
+			Tool:      tool,
+			Href:      "/agents/" + url.PathEscape(row.AgentID) + "?panel=approvals",
+		})
+		added = append(added, row.ID)
+	}
+	if len(added) > 0 {
+		rememberToasts(w, r, added)
 	}
 	_ = s.render(w, http.StatusOK, "toastList", p)
 }

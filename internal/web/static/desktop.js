@@ -155,8 +155,19 @@
     };
   }
 
-  function pos(ev) {
-    var rect = canvas.getBoundingClientRect();
+  var cachedRect = null;
+  var moveRAF = 0;
+  var pendingMove = null;
+
+  function dropRect() {
+    cachedRect = null;
+  }
+  window.addEventListener("resize", dropRect, { passive: true });
+  window.addEventListener("scroll", dropRect, { passive: true, capture: true });
+
+  function pos(ev, useCache) {
+    var rect = (useCache && cachedRect) ? cachedRect : canvas.getBoundingClientRect();
+    cachedRect = rect;
     var w = rect.width || 1;
     var h = rect.height || 1;
     return {
@@ -173,17 +184,25 @@
   document.addEventListener("pointerdown", function (ev) {
     if (!held || !canvas || ev.target !== canvas) return;
     try { canvas.setPointerCapture(ev.pointerId); } catch (err) {}
-    var p = pos(ev);
+    var p = pos(ev, false);
     send({ t: "down", x: p.x, y: p.y });
   });
   document.addEventListener("pointermove", function (ev) {
     if (!held || !canvas || ev.target !== canvas) return;
-    var p = pos(ev);
-    send({ t: "move", x: p.x, y: p.y });
+    pendingMove = { clientX: ev.clientX, clientY: ev.clientY };
+    if (moveRAF) return;
+    moveRAF = window.requestAnimationFrame(function () {
+      moveRAF = 0;
+      if (!pendingMove || !held || !canvas) return;
+      var p = pos(pendingMove, true);
+      pendingMove = null;
+      send({ t: "move", x: p.x, y: p.y });
+    });
   });
   document.addEventListener("pointerup", function (ev) {
     if (!held || !canvas) return;
-    var p = pos(ev);
+    pendingMove = null;
+    var p = pos(ev, false);
     send({ t: "up", x: p.x, y: p.y });
   });
   function typing(ev) {
@@ -233,6 +252,7 @@
   });
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
+    if (target && target.closest && target.closest(".pending")) return;
     if (target && target.id === "desk-note") {
       syncSwitch();
       return;

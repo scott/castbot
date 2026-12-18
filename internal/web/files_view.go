@@ -395,6 +395,36 @@ func groupWorkspace(base string, rows []store.CachedFile, paused bool, loc *time
 	return out
 }
 
+func (s *Server) attachSearchLight(r *http.Request, p *page) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" || p.User.ID == "" {
+		return
+	}
+	p.SearchQuery = q
+	low := strings.ToLower(q)
+	loc := userLocation(p.User.Timezone)
+	region := s.hostMeta().RegionLabel
+	byID := map[string]agentView{}
+	if agents, err := s.store.ListAgents(r.Context(), p.User.ID); err == nil {
+		for _, a := range agents {
+			v := presentAgentWithRegion(a, false, loc, region)
+			byID[a.ID] = v
+			if strings.Contains(strings.ToLower(a.Name), low) || strings.Contains(strings.ToLower(a.Title), low) {
+				p.SearchAgents = append(p.SearchAgents, v)
+			}
+		}
+	}
+	if shared, err := s.store.ListSharedAgents(r.Context(), p.User.ID); err == nil {
+		for _, card := range shared {
+			if strings.Contains(strings.ToLower(card.Name), low) || strings.Contains(strings.ToLower(card.Title), low) {
+				v := s.paintSharedCard(r.Context(), card, false, loc)
+				p.SearchAgents = append(p.SearchAgents, v)
+			}
+		}
+	}
+	s.fillSearchHits(r, p, q, byID)
+}
+
 func (s *Server) attachSearch(r *http.Request, p *page) {
 	if strings.HasPrefix(r.URL.Path, "/docs") {
 		return
@@ -405,34 +435,44 @@ func (s *Server) attachSearch(r *http.Request, p *page) {
 	}
 	p.SearchQuery = q
 	low := strings.ToLower(q)
+	byID := map[string]agentView{}
 	for _, sec := range p.Sections {
 		for _, a := range sec.Agents {
+			byID[a.ID] = a
 			if strings.Contains(strings.ToLower(a.Name), low) || strings.Contains(strings.ToLower(a.Title), low) {
 				p.SearchAgents = append(p.SearchAgents, a)
 			}
 		}
 	}
+	s.fillSearchHits(r, p, q, byID)
+}
+
+func (s *Server) fillSearchHits(r *http.Request, p *page, q string, byID map[string]agentView) {
 	hits, err := s.store.SearchFiles(r.Context(), p.User.ID, q)
-	if err != nil {
-		return
-	}
-	for _, hit := range hits {
-		agent, err := s.store.GetAgent(r.Context(), p.User.ID, hit.AgentID)
-		if err != nil {
-			continue
+	if err == nil {
+		for _, hit := range hits {
+			av, ok := byID[hit.AgentID]
+			if !ok {
+				agent, err := s.store.GetAgent(r.Context(), p.User.ID, hit.AgentID)
+				if err != nil {
+					continue
+				}
+				av = agentView{Name: agent.Name, Color: agent.Color}
+				byID[hit.AgentID] = av
+			}
+			place := "workspace"
+			if hit.Source == "upload" {
+				place = "uploads"
+			} else if dir := path.Dir(hit.Name); dir != "." && dir != "" {
+				place = "workspace/" + dir
+			}
+			p.FileHits = append(p.FileHits, fileHitView{
+				Name:   path.Base(hit.Name),
+				Sub:    hit.AgentName + " · " + place + " · " + formatSize(hit.Size),
+				Href:   "/agents/" + url.PathEscape(hit.AgentID) + "?panel=files&file=" + url.QueryEscape(hit.ID),
+				Letter: letter(av.Name), Color: av.Color,
+			})
 		}
-		place := "workspace"
-		if hit.Source == "upload" {
-			place = "uploads"
-		} else if dir := path.Dir(hit.Name); dir != "." && dir != "" {
-			place = "workspace/" + dir
-		}
-		p.FileHits = append(p.FileHits, fileHitView{
-			Name:   path.Base(hit.Name),
-			Sub:    hit.AgentName + " · " + place + " · " + formatSize(hit.Size),
-			Href:   "/agents/" + url.PathEscape(hit.AgentID) + "?panel=files&file=" + url.QueryEscape(hit.ID),
-			Letter: letter(agent.Name), Color: agent.Color,
-		})
 	}
 	for _, dh := range docs.Search(q, 5) {
 		p.DocHits = append(p.DocHits, docHitView{

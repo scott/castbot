@@ -486,18 +486,43 @@ func (s *Store) AgentBusy(ctx context.Context, userID, agentID string) (bool, er
 // ClaimDue claims every enabled routine whose next fire is due.
 // The insert and the next_run_at advance commit together. A second claim is a no-op.
 func (s *Store) ClaimDue(ctx context.Context) ([]RoutineRun, error) {
+	now := s.Now()
+	nowStamp := s.stamp(now)
+	var hasDue int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(
+  SELECT 1 FROM routines
+  WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both')
+    AND next_run_at IS NOT NULL AND next_run_at != '' AND next_run_at <= ?
+)`, nowStamp).Scan(&hasDue); err != nil {
+		return nil, err
+	}
+	if hasDue == 0 {
+		var last string
+		if err := s.readDB().QueryRowContext(ctx, `SELECT last_tick_at FROM scheduler_meta WHERE id = 1`).Scan(&last); err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		if last != "" {
+			if t, err := parseTime(last); err == nil && !now.Before(t) && now.Sub(t) < 30*time.Second {
+				return nil, nil
+			}
+		}
+		_, err := s.db.ExecContext(ctx, `INSERT INTO scheduler_meta(id, last_tick_at) VALUES (1, ?)
+ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at`, nowStamp)
+		return nil, err
+	}
 	conn, err := s.beginImmediate(ctx)
 	if err != nil {
 		return nil, err
 	}
 	commit := false
 	defer func() { _ = s.endImmediate(ctx, conn, commit) }()
-	now := s.Now()
+	now = s.Now()
+	nowStamp = s.stamp(now)
 	var last string
 	if err := conn.QueryRowContext(ctx, `SELECT last_tick_at FROM scheduler_meta WHERE id = 1`).Scan(&last); err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, routineSelect+` WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both') AND next_run_at IS NOT NULL AND next_run_at != '' AND next_run_at <= ? ORDER BY next_run_at, id`, s.stamp(now))
+	rows, err := conn.QueryContext(ctx, routineSelect+` WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both') AND next_run_at IS NOT NULL AND next_run_at != '' AND next_run_at <= ? ORDER BY next_run_at, id`, nowStamp)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +541,7 @@ func (s *Store) ClaimDue(ctx context.Context) ([]RoutineRun, error) {
 		claimed = append(claimed, got...)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO scheduler_meta(id, last_tick_at) VALUES (1, ?)
-ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at`, s.stamp(now)); err != nil {
+ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at`, nowStamp); err != nil {
 		return nil, err
 	}
 	commit = true
@@ -531,7 +556,7 @@ func (s *Store) claimOne(ctx context.Context, conn *sql.Conn, routine Routine, n
 	if err != nil {
 		return nil, nil
 	}
-	loc, err := time.LoadLocation(routine.Timezone)
+	loc, err := cachedLocation(routine.Timezone)
 	if err != nil {
 		return nil, nil
 	}
@@ -1039,11 +1064,14 @@ func (s *Store) beginImmediate(ctx context.Context) (*sql.Conn, error) {
 }
 
 func (s *Store) endImmediate(ctx context.Context, conn *sql.Conn, commit bool) error {
-	stmt := `ROLLBACK`
+	var err error
 	if commit {
-		stmt = `COMMIT`
+		_, err = conn.ExecContext(ctx, `COMMIT`)
+	} else {
+		rbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err = conn.ExecContext(rbCtx, `ROLLBACK`)
+		cancel()
 	}
-	_, err := conn.ExecContext(ctx, stmt)
 	cerr := conn.Close()
 	if err != nil {
 		return err
@@ -1094,7 +1122,7 @@ func policyMissed(v string) string {
 }
 
 func loadLoc(name string) *time.Location {
-	loc, err := time.LoadLocation(name)
+	loc, err := cachedLocation(name)
 	if err != nil {
 		return time.UTC
 	}

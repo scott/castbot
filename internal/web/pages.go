@@ -78,9 +78,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.store.TouchAgentUse(r.Context(), user.ID, id); err != nil && !errors.Is(err, store.ErrNotFound) {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return
+	if !panelPartial(r) {
+		if err := s.store.TouchAgentUse(r.Context(), user.ID, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
 	}
 	if _, err := s.store.GetAgent(r.Context(), user.ID, id); errors.Is(err, store.ErrNotFound) {
 		if requestedPanel(r) == "computer" {
@@ -129,37 +131,74 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		agent = fresh
 	}
 	machine := s.syncMachine(r.Context(), user.ID, &agent)
+	loc := userLocation(user.Timezone)
 	if machine.LastWake != "" {
-		if t, ok := inZone(machine.LastWake, userLocation(user.Timezone)); ok {
+		if t, ok := inZone(machine.LastWake, loc); ok {
 			machine.LastWake = t.Format("Jan 2, 3:04 PM")
 		}
 	}
 	if machine.ShowFirst {
 		if machine.FirstRunning == "" {
 			machine.FirstRunning = "unknown"
-		} else if t, ok := inZone(machine.FirstRunning, userLocation(user.Timezone)); ok {
+		} else if t, ok := inZone(machine.FirstRunning, loc); ok {
 			machine.FirstRunning = t.Format("Jan 2, 3:04 PM")
 		}
 	}
-	p, err := s.shell(r, user)
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return nil
+	isMachineCard := strings.HasSuffix(r.URL.Path, "/machine/card") || strings.HasSuffix(r.URL.Path, "/machine/refresh")
+	isPanelOnly := panelPartial(r)
+	isSwitch := switchPartial(r)
+	needShell := !isMachineCard && !isPanelOnly && !isSwitch
+	panelAsk := requestedPanel(r)
+	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
+		panelAsk = "machine"
 	}
-	p.Agent = s.paintAgent(r.Context(), user.ID, agent, true, userLocation(user.Timezone))
-	if rows, err := s.store.ListOpenRuns(r.Context(), user.ID); err == nil {
-		for _, row := range rows {
-			if row.AgentID == agent.ID {
-				s.decorateAgent(r.Context(), user.ID, &p.Agent, row, true)
+
+	var p page
+	if needShell {
+		p, err = s.shell(r, user)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return nil
+		}
+	} else {
+		p = page{
+			Theme:    user.Theme,
+			CSRF:     from(r).CSRF,
+			User:     user,
+			HasUser:  true,
+			Initials: initials(user.DisplayName),
+		}
+		if isPanelOnly && panelAsk == "approvals" {
+			if n, cerr := s.store.PendingApprovalCount(r.Context(), user.ID); cerr == nil {
+				p.Approvals = n
+			}
+		}
+	}
+	p.Agent = s.paintAgent(r.Context(), user.ID, agent, true, loc)
+	if !isPanelOnly && !isMachineCard {
+		if rows, err := s.store.ListOpenRuns(r.Context(), user.ID); err == nil {
+			for _, row := range rows {
+				if row.AgentID == agent.ID {
+					s.decorateAgent(r.Context(), user.ID, &p.Agent, row, true)
+				}
 			}
 		}
 	}
 	p.HasAgent = true
 	p.Machine = machine
-	if agent.CanDelegate {
+	if agent.CanDelegate && !isPanelOnly && !isMachineCard {
 		var names []string
-		for _, sec := range p.Sections {
-			for _, ag := range sec.Agents {
+		if needShell {
+			for _, sec := range p.Sections {
+				for _, ag := range sec.Agents {
+					if ag.ID == agent.ID || strings.TrimSpace(ag.Name) == "" {
+						continue
+					}
+					names = append(names, ag.Name)
+				}
+			}
+		} else if list, lerr := s.store.ListAgents(r.Context(), user.ID); lerr == nil {
+			for _, ag := range list {
 				if ag.ID == agent.ID || strings.TrimSpace(ag.Name) == "" {
 					continue
 				}
@@ -173,45 +212,52 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		p.Notice = n
 	}
 	p.Pane = pane
-	p.markOn(agent.ID)
-	threads, err := s.store.ListThreadsByAgent(r.Context(), user.ID, agent.ID)
-	if err != nil {
-		http.Error(w, "Error", http.StatusInternalServerError)
-		return nil
+	if needShell {
+		p.markOn(agent.ID)
 	}
-	current, err := s.pickThread(r, user.ID, agent.ID)
-	if err != nil && len(threads) > 0 {
-		http.Error(w, "Not found\n", http.StatusNotFound)
-		return nil
-	}
-	showThreads := false
-	for _, t := range threads {
-		if t.Kind == "cli" || t.Kind == "agent_dm" || t.Kind == "agent_chat" {
-			showThreads = true
-			break
+	var current store.Thread
+	if !isMachineCard && (!isPanelOnly || panelAsk == "routines") {
+		threads, err := s.store.ListThreadsByAgent(r.Context(), user.ID, agent.ID)
+		if err != nil {
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return nil
 		}
-	}
-	if showThreads {
-		for _, t := range threads {
-			title := t.Title
-			if title == "" || (t.Kind != "cli" && t.Kind != "agent_dm" && t.Kind != "agent_chat") {
-				title = "Chat"
+		current, err = s.pickThread(r, user.ID, agent.ID)
+		if err != nil && len(threads) > 0 {
+			http.Error(w, "Not found\n", http.StatusNotFound)
+			return nil
+		}
+		if !isPanelOnly {
+			showThreads := false
+			for _, t := range threads {
+				if t.Kind == "cli" || t.Kind == "agent_dm" || t.Kind == "agent_chat" {
+					showThreads = true
+					break
+				}
 			}
-			p.Threads = append(p.Threads, threadView{
-				Title: title,
-				Href:  "/agents/" + url.PathEscape(agent.ID) + "?thread=" + url.QueryEscape(t.ID),
-				On:    t.ID == current.ID,
-			})
+			if showThreads {
+				for _, t := range threads {
+					title := t.Title
+					if title == "" || (t.Kind != "cli" && t.Kind != "agent_dm" && t.Kind != "agent_chat") {
+						title = "Chat"
+					}
+					p.Threads = append(p.Threads, threadView{
+						Title: title,
+						Href:  "/agents/" + url.PathEscape(agent.ID) + "?thread=" + url.QueryEscape(t.ID),
+						On:    t.ID == current.ID,
+					})
+				}
+			}
 		}
 	}
-	if current.ID != "" {
+	if !isMachineCard && !isPanelOnly && current.ID != "" {
 		p.ThreadID = current.ID
 		msgs, err := s.store.ListMessages(r.Context(), user.ID, current.ID)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return nil
 		}
-		p.Messages = presentMessages(msgs, p.Agent, s.store.Now(), userLocation(user.Timezone))
+		p.Messages = presentMessages(msgs, p.Agent, s.store.Now(), loc)
 		if current.Kind == "dm" {
 			s.nameHumanLines(r.Context(), current.Kind, msgs, p.Messages)
 		}
@@ -227,9 +273,10 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 					live[lv.RunID] = true
 				}
 			}
+			pres := s.newApprovalPresenter(r.Context(), user, from(r).CSRF)
 			var cards []cardView
 			for _, row := range rows {
-				cards = append(cards, s.presentApproval(r.Context(), row, user, from(r).CSRF))
+				cards = append(cards, pres.present(row))
 			}
 			p.Messages = groupFoldedApprovals(weaveCards(p.Messages, cards, live))
 		}
@@ -257,17 +304,12 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			}
 		}
 	}
-	panelAsk := requestedPanel(r)
-	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
-		panelAsk = "machine"
-	}
-	if tab == "machine" || tab == "" || panelAsk == "machine" || strings.HasSuffix(r.URL.Path, "/machine/card") {
+	if tab == "machine" || panelAsk == "machine" || isMachineCard || (!isPanelOnly && tab == "") {
 		tokens, err := s.store.ListCLITokens(r.Context(), user.ID, agent.ID)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return nil
 		}
-		loc := userLocation(user.Timezone)
 		for _, tok := range tokens {
 			p.CLITokens = append(p.CLITokens, cliTokenView(tok, loc))
 		}
@@ -282,7 +324,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		p.CLIBlob = flash.blob
 		p.CLINote = flash.note
 	}
-	s.attachRoutines(r, user, agent, current, &p)
+	if !isMachineCard && (!isPanelOnly || panelAsk == "routines") {
+		s.attachRoutines(r, user, agent, current, &p)
+	}
 	if filter := strings.TrimSpace(r.URL.Query().Get("threads")); filter != "" {
 		if err := s.filterRoutineThreads(r, user, agent, filter, &p); s.missing(w, err) {
 			return nil
@@ -313,7 +357,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			return nil
 		}
 	}
-	s.attachReplace(r.Context(), user, agent, machine, &p)
+	if isMachineCard || tab == "machine" || panelAsk == "machine" || panelAsk == "agent" || !isPanelOnly {
+		s.attachReplace(r.Context(), user, agent, machine, &p)
+	}
 	if wantsConfirm(r) && p.Replace.CanReplace {
 		p.Replace.Confirm = true
 		if vm, err := s.store.LiveVM(r.Context(), user.ID, agent.ID); err == nil && vm.State == "paused" {
@@ -326,7 +372,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 			p.Replace.PausedNote = true
 		}
 	}
-	p.LowSpace = s.diskLow()
+	if !isPanelOnly || panelAsk == "files" {
+		p.LowSpace = s.diskLow()
+	}
 	filesOn := (r.URL.Query().Get("panel") == "files" || strings.HasSuffix(r.URL.Path, "/files")) && p.Page != "machine"
 	if filesOn {
 		p.Page = "chat"
@@ -341,15 +389,19 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	if machinePanelShown(r, p) {
 		s.fillMachineExtras(r, user, agent, &p.Machine)
 	}
-	if p.Page == "chat" {
+	if p.Page == "chat" && !isPanelOnly && !isMachineCard {
 		s.attachBoot(r, user, agent, &p)
 	}
 	viewerID := user.ID
 	if su := from(r).User; su != nil && su.ID != "" {
 		viewerID = su.ID
 	}
-	s.fillPageCards(r.Context(), viewerID, user.WorkspaceID, p.Messages)
-	s.armChatResume(&p, agent.ID, machine)
+	if len(p.Messages) > 0 {
+		s.fillPageCards(r.Context(), viewerID, user.WorkspaceID, p.Messages)
+	}
+	if !isPanelOnly && !isMachineCard {
+		s.armChatResume(&p, agent.ID, machine)
+	}
 	if su := from(r).User; su != nil && su.ID != "" && su.ID != user.ID {
 		p.StewardOf = strings.TrimSpace(user.DisplayName)
 		if p.StewardOf == "" {
@@ -831,11 +883,21 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 			open[row.AgentID] = row
 		}
 	}
+	region := s.hostMeta().RegionLabel
+	s.mu.Lock()
+	hasHost := s.machine != nil
+	s.mu.Unlock()
+	var liveVMs map[string]store.VMSummary
+	if hasHost && len(agents) > 0 {
+		if m, verr := s.store.ListLiveVMs(ctx, user.ID); verr == nil {
+			liveVMs = m
+		}
+	}
 	by := map[string][]agentView{}
 	approvals := 0
 	for _, a := range agents {
 		approvals += a.Approvals
-		view := s.paintAgent(ctx, user.ID, a, false, loc)
+		view := paintAgentWithVM(a, false, loc, region, hasHost, liveVMs)
 		row, has := open[a.ID]
 		s.decorateAgent(ctx, user.ID, &view, row, has)
 		by[a.SectionID] = append(by[a.SectionID], view)
@@ -896,11 +958,6 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 			return "Last changed " + d
 		}(),
 	}
-	on, err := s.store.HasTOTP(ctx, user.ID)
-	if err != nil {
-		return page{}, err
-	}
-	p.TwoFactorOn = on
 	return p, nil
 }
 

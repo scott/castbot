@@ -210,12 +210,22 @@ func (s *Server) agentsSectionHTML(ctx context.Context, user store.User, current
 			open[row.AgentID] = row
 		}
 	}
+	region := s.hostMeta().RegionLabel
+	s.mu.Lock()
+	hasHost := s.machine != nil
+	s.mu.Unlock()
+	var liveVMs map[string]store.VMSummary
+	if hasHost && len(agents) > 0 {
+		if m, verr := s.store.ListLiveVMs(ctx, user.ID); verr == nil {
+			liveVMs = m
+		}
+	}
 	var views []agentView
 	for _, agent := range agents {
 		if agent.SectionID != sec.ID {
 			continue
 		}
-		view := s.paintAgent(ctx, user.ID, agent, agent.ID == currentID, loc)
+		view := paintAgentWithVM(agent, agent.ID == currentID, loc, region, hasHost, liveVMs)
 		row, has := open[agent.ID]
 		s.decorateAgent(ctx, user.ID, &view, row, has)
 		views = append(views, view)

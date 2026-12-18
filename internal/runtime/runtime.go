@@ -131,20 +131,24 @@ func (c *HTTPClient) SetToken(token string) { c.token = token }
 // The value is not logged.
 func (c *HTTPClient) SetEdgeToken(token string) { c.edge = token }
 
-// NewHTTP returns a client for one runtime base URL.
+var sharedRuntimeHTTP = &http.Client{
+	Transport: &http.Transport{
+		DisableCompression:    true,
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 45 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	},
+}
+
+// NewHTTP returns a client for one runtime base URL backed by a pooled keep-alive transport.
 func NewHTTP(base string) *HTTPClient {
 	return &HTTPClient{
-		base: strings.TrimRight(base, "/"),
-		client: &http.Client{Transport: &http.Transport{
-			DisableKeepAlives:  true,
-			DisableCompression: true,
-			Proxy:              http.ProxyFromEnvironment,
-			// Approve waits up to the 45s decision deadline. A shorter
-			// header timeout would cut that call off.
-			ResponseHeaderTimeout: 45 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		}},
+		base:   strings.TrimRight(base, "/"),
+		client: sharedRuntimeHTTP,
 	}
 }
 
@@ -254,50 +258,35 @@ func (c *HTTPClient) Respond(ctx context.Context, requestID string, allow bool) 
 type httpStream struct {
 	body   io.ReadCloser
 	reader *bufio.Reader
-	buf    strings.Builder
 }
 
 func (s *httpStream) Close() error { return s.body.Close() }
 
 func (s *httpStream) Next() (Frame, error) {
+	var block strings.Builder
 	for {
-		if block, ok := takeBlock(&s.buf); ok {
-			if strings.TrimSpace(block) == "" {
-				continue
-			}
-			return parseBlock(block), nil
-		}
-		chunk := make([]byte, 1024)
-		n, err := s.reader.Read(chunk)
-		if n > 0 {
-			s.buf.Write(chunk[:n])
-		}
+		line, err := s.reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				if s.buf.Len() == 0 {
+				if line == "" && block.Len() == 0 {
 					return Frame{}, io.EOF
 				}
 				return Frame{}, io.ErrUnexpectedEOF
 			}
 			return Frame{}, err
 		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			if block.Len() == 0 {
+				continue
+			}
+			return parseBlock(block.String()), nil
+		}
+		if block.Len() > 0 {
+			block.WriteByte('\n')
+		}
+		block.WriteString(trimmed)
 	}
-}
-
-func takeBlock(buf *strings.Builder) (string, bool) {
-	raw := buf.String()
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	i := strings.Index(raw, "\n\n")
-	if i < 0 {
-		buf.Reset()
-		buf.WriteString(raw)
-		return "", false
-	}
-	block := raw[:i]
-	rest := raw[i+2:]
-	buf.Reset()
-	buf.WriteString(rest)
-	return block, true
 }
 
 func parseBlock(block string) Frame {

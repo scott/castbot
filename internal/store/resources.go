@@ -227,7 +227,7 @@ func scanSections(rows *sql.Rows) ([]Section, error) {
 
 // ListAgents returns the caller's live agents.
 func (s *Store) ListAgents(ctx context.Context, userID string) ([]Agent, error) {
-	rows, err := s.db.QueryContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.deleted_at IS NULL ORDER BY s.position, a.position, a.created_at`, userID)
+	rows, err := s.readDB().QueryContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.deleted_at IS NULL ORDER BY s.position, a.position, a.created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (s *Store) ListAgentsInSection(ctx context.Context, userID, sectionID strin
 	if _, err := s.GetSection(ctx, userID, sectionID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.section_id = ? AND a.deleted_at IS NULL ORDER BY a.position, a.created_at`, userID, sectionID)
+	rows, err := s.readDB().QueryContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.section_id = ? AND a.deleted_at IS NULL ORDER BY a.position, a.created_at`, userID, sectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func (s *Store) MoveAgentSection(ctx context.Context, userID, agentID, sectionID
 // GetAgent returns one live agent owned by the caller.
 func (s *Store) GetAgent(ctx context.Context, userID, id string) (Agent, error) {
 	var a Agent
-	err := s.db.QueryRowContext(ctx, agentSelect+` WHERE a.id = ? AND a.user_id = ? AND a.deleted_at IS NULL`, id, userID).Scan(agentScan(&a)...)
+	err := s.readDB().QueryRowContext(ctx, agentSelect+` WHERE a.id = ? AND a.user_id = ? AND a.deleted_at IS NULL`, id, userID).Scan(agentScan(&a)...)
 	if err != nil {
 		return Agent{}, scanErr(err)
 	}
@@ -703,17 +703,84 @@ func scanThreads(rows *sql.Rows) ([]Thread, error) {
 	return out, rows.Err()
 }
 
+// ThreadHasOrigin reports whether a thread owned by userID contains any message with origin.
+func (s *Store) ThreadHasOrigin(ctx context.Context, userID, threadID, origin string) (bool, error) {
+	var found int
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE user_id = ? AND thread_id = ? AND origin = ?)`, userID, threadID, origin).Scan(&found)
+	return found != 0, err
+}
+
+// DistinctThreadUserAuthors returns distinct user author IDs in a thread owned by userID.
+func (s *Store) DistinctThreadUserAuthors(ctx context.Context, userID, threadID string) ([]string, error) {
+	rows, err := s.readDB().QueryContext(ctx, `SELECT DISTINCT author_id FROM messages WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND author_id != ''`, userID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ListMessages returns messages in one of the caller's threads.
 func (s *Store) ListMessages(ctx context.Context, userID, threadID string) ([]Message, error) {
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE user_id = ? AND thread_id = ? ORDER BY created_at, COALESCE(journal_seq, 0), rowid`, userID, threadID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE user_id = ? AND thread_id = ? ORDER BY created_at, COALESCE(journal_seq, 0), rowid`, userID, threadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanMessages(rows)
+}
+
+// ListMessagesPage returns up to limit messages in chronological order for one
+// of the caller's threads, plus whether older messages remain. When beforeID is
+// empty, the newest limit messages are returned. When beforeID is set, messages
+// inserted before beforeID's rowid are returned.
+func (s *Store) ListMessagesPage(ctx context.Context, userID, threadID, beforeID string, limit int) ([]Message, bool, error) {
+	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	q := `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE user_id = ? AND thread_id = ?`
+	args := []any{userID, threadID}
+	if strings.TrimSpace(beforeID) != "" {
+		q += ` AND rowid < (SELECT rowid FROM messages WHERE id = ? AND user_id = ? AND thread_id = ?)`
+		args = append(args, beforeID, userID, threadID)
+	}
+	q += ` ORDER BY rowid DESC LIMIT ?`
+	args = append(args, limit+1)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	list, err := scanMessages(rows)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := false
+	if len(list) > limit {
+		hasMore = true
+		list = list[:limit]
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, hasMore, nil
 }
 
 // MessagesAfter returns messages on the owner's thread inserted after sinceID.
@@ -731,7 +798,7 @@ func (s *Store) MessagesAfter(ctx context.Context, userID, threadID, sinceID str
 		args = append(args, sinceID, userID, threadID)
 	}
 	q += ` ORDER BY created_at, COALESCE(journal_seq, 0), rowid`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -743,7 +810,7 @@ func (s *Store) MessagesAfter(ctx context.Context, userID, threadID, sinceID str
 func (s *Store) GetMessage(ctx context.Context, userID, id string) (Message, error) {
 	var m Message
 	var seq sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at FROM messages WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&m.ID, &m.WorkspaceID, &m.UserID, &m.ThreadID, &m.AuthorKind, &m.AuthorID, &m.Body, &m.Steps, &m.Origin, &seq, &m.CreatedAt)
 	if seq.Valid {
 		m.JournalSeq = int(seq.Int64)

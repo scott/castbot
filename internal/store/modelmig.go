@@ -10,6 +10,13 @@ import (
 // provider is not touched, so an existing agent keeps working.
 // The bundle hash is rebuilt with the yaml so a later pull still matches.
 func (s *Store) migrateV21() error {
+	var done int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 21`).Scan(&done); err != nil {
+		return err
+	}
+	if done > 0 {
+		return nil
+	}
 	type modelRow struct {
 		user, id, model string
 	}

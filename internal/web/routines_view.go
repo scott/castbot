@@ -431,7 +431,7 @@ func listPill(runs []store.RoutineRun, now time.Time, loc *time.Location, waitin
 }
 
 func (s *Server) runWaiting(r *http.Request, userID string, row store.RoutineRun) bool {
-	if row.RunID == "" {
+	if row.RunID == "" || row.FinishedAt != "" {
 		return false
 	}
 	runRow, err := s.store.GetRun(r.Context(), userID, row.RunID)
@@ -777,18 +777,29 @@ func (s *Server) mergeMarkers(r *http.Request, user store.User, agent store.Agen
 	if err != nil || len(rows) == 0 {
 		return msgs
 	}
+	routineCache := map[string]store.Routine{}
+	routineMissing := map[string]bool{}
 	var markers []msgView
 	for _, row := range rows {
-		routine, err := s.store.GetRoutine(r.Context(), user.ID, row.RoutineID)
-		if err != nil {
+		if routineMissing[row.RoutineID] {
 			continue
+		}
+		routine, ok := routineCache[row.RoutineID]
+		if !ok {
+			var rerr error
+			routine, rerr = s.store.GetRoutine(r.Context(), user.ID, row.RoutineID)
+			if rerr != nil {
+				routineMissing[row.RoutineID] = true
+				continue
+			}
+			routineCache[row.RoutineID] = routine
 		}
 		name := routine.Name
 		if routine.DeletedAt != "" {
 			name = "deleted routine"
 		}
 		rloc := loc
-		if loaded, err := time.LoadLocation(routine.Timezone); err == nil {
+		if loaded, err := loadLocation(routine.Timezone); err == nil {
 			rloc = loaded
 		}
 		pill, class := "Done", "ok"
