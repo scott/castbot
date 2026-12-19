@@ -385,6 +385,13 @@ func (d *DockerHost) Create(ctx context.Context, spec CreateSpec) (Machine, erro
 	}
 
 	containerID, err := d.api.containerCreate(ctx, spec.Name, createReq, spec.Bootstrap)
+	if errors.Is(err, ErrNotFound) {
+		if pullErr := d.api.imagePull(ctx, spec.Image); pullErr != nil {
+			cleanup("")
+			return Machine{}, pullErr
+		}
+		containerID, err = d.api.containerCreate(ctx, spec.Name, createReq, spec.Bootstrap)
+	}
 	if err != nil {
 		cleanup("")
 		return Machine{}, err

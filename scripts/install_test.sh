@@ -1431,6 +1431,61 @@ if grep -q '^CASTBOT_DO_TOKEN=' "$envfile" || grep -q '^CASTBOT_PUBLIC_URL=' "$e
 fi
 rm -rf "$prefix"
 
+# Docker with public host opens the control plane port only on Docker bridges
+# and pre-pulls the runtime image when missing locally.
+prefix=$(mktemp -d)
+stub="$prefix/castbot"
+write_user_stub "$stub"
+: > "$prefix/stub.log"
+mkdir -p "$prefix/stubs"
+cat > "$prefix/stubs/docker" <<'EOF'
+#!/bin/sh
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  exit 1
+fi
+exit 0
+EOF
+chmod 0755 "$prefix/stubs/docker"
+out=$(run_install "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_PUBLIC_HOST='docker.example.com' \
+  CASTBOT_DOCKER_CONTROL_PORT='8444' \
+  CASTBOT_IMAGE='example.invalid/castbot-runtime:docker-ufw' \
+  CASTBOT_BINARY="$stub" \
+  CASTBOT_HOST_STUB_DIR="$prefix/stubs")
+printf '%s\n' "$out" | grep -q 'castbot is installed.' || fail "docker public host success"
+assert_cmd_order "$prefix/host-cmd.log" \
+  "ufw allow 443/tcp" \
+  "ufw allow in on docker0 to any port 8444 proto tcp comment castbot docker control plane" \
+  "ufw allow in on br-+ to any port 8444 proto tcp comment castbot docker control plane" \
+  "ufw --force enable" \
+  "docker image inspect example.invalid/castbot-runtime:docker-ufw" \
+  "docker pull example.invalid/castbot-runtime:docker-ufw" \
+  "systemctl enable --now castbot.service"
+if grep -q '^ufw allow 8444/tcp$' "$prefix/host-cmd.log"; then
+  fail "docker control port opened publicly"
+fi
+
+# When the runtime image is already present locally, skip docker pull.
+cat > "$prefix/stubs/docker" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod 0755 "$prefix/stubs/docker"
+: > "$prefix/host-cmd.log"
+out2=$(run_install "$prefix" \
+  CASTBOT_HOST=docker \
+  CASTBOT_PUBLIC_HOST='docker.example.com' \
+  CASTBOT_IMAGE='example.invalid/castbot-runtime:docker-ufw' \
+  CASTBOT_BINARY="$stub" \
+  CASTBOT_HOST_STUB_DIR="$prefix/stubs")
+printf '%s\n' "$out2" | grep -q 'castbot is installed.' || fail "docker cached image rerun"
+grep -q '^docker image inspect example.invalid/castbot-runtime:docker-ufw$' "$prefix/host-cmd.log" || fail "docker inspect did not run on rerun"
+if grep -q '^docker pull ' "$prefix/host-cmd.log"; then
+  fail "docker pull ran when image was already present"
+fi
+rm -rf "$prefix"
+
 prefix=$(mktemp -d)
 out=$(run_release "$prefix" "$copy" CASTBOT_HOST=docker)
 printf '%s\n' "$out" | grep -q 'Runtime image: ghcr.io/scott/castbot-runtime:fedcba9876543210fedcba9876543210fedcba98' || fail "docker release image output"

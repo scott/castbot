@@ -52,21 +52,26 @@ type fakeDockerExec struct {
 }
 
 type fakeDockerServer struct {
-	mu           sync.Mutex
-	srv          *httptest.Server
-	networks     map[string]*fakeDockerNetwork
-	volumes      map[string]*fakeDockerVolume
-	containers   map[string]*fakeDockerContainer
-	execs        map[string]*fakeDockerExec
-	nextPort     int
-	fixedPort    int
-	nextID       int
-	nextExecID   int
-	execExitCode int
-	failCreate   string
-	failStart    bool
-	unmanaged    []dockerContainerSummary
-	events       []string
+	mu             sync.Mutex
+	srv            *httptest.Server
+	networks       map[string]*fakeDockerNetwork
+	volumes        map[string]*fakeDockerVolume
+	containers     map[string]*fakeDockerContainer
+	execs          map[string]*fakeDockerExec
+	nextPort       int
+	fixedPort      int
+	nextID         int
+	nextExecID     int
+	execExitCode   int
+	failCreate     string
+	failStart      bool
+	requireImage   bool
+	images         map[string]bool
+	failPullStatus int
+	failPullStream string
+	pullQueries    []string
+	unmanaged      []dockerContainerSummary
+	events         []string
 }
 
 func newFakeDockerServer(t *testing.T) *fakeDockerServer {
@@ -76,6 +81,7 @@ func newFakeDockerServer(t *testing.T) *fakeDockerServer {
 		volumes:    map[string]*fakeDockerVolume{},
 		containers: map[string]*fakeDockerContainer{},
 		execs:      map[string]*fakeDockerExec{},
+		images:     map[string]bool{},
 		nextPort:   49152,
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -146,6 +152,44 @@ func (f *fakeDockerServer) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"message":"volume not found"}`)
 
+	case r.Method == http.MethodPost && path == "/images/create":
+		q := r.URL.Query()
+		fromImage := q.Get("fromImage")
+		tag := q.Get("tag")
+		f.mu.Lock()
+		f.pullQueries = append(f.pullQueries, r.URL.RawQuery)
+		f.events = append(f.events, "image:pull:"+fromImage+":"+tag)
+		failStatus := f.failPullStatus
+		failStream := f.failPullStream
+		f.mu.Unlock()
+		if failStatus != 0 {
+			w.WriteHeader(failStatus)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "pull rejected"})
+			return
+		}
+		if failStream != "" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"status":"Pulling from repo"}`+"\n")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":       failStream,
+				"errorDetail": map[string]string{"message": failStream},
+			})
+			return
+		}
+		ref := fromImage
+		if tag != "" && !strings.Contains(fromImage, "@") {
+			ref = fromImage + ":" + tag
+		}
+		f.mu.Lock()
+		if f.images == nil {
+			f.images = map[string]bool{}
+		}
+		f.images[ref] = true
+		f.images[fromImage] = true
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"status":"Pulling layer"}`+"\n"+`{"status":"Status: Downloaded newer image"}`+"\n")
+
 	case r.Method == http.MethodPost && path == "/containers/create":
 		var req dockerContainerCreateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -158,6 +202,12 @@ func (f *fakeDockerServer) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": msg})
+			return
+		}
+		if f.requireImage && !f.images[req.Image] {
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such image: " + req.Image})
 			return
 		}
 		f.nextID++
@@ -1181,5 +1231,109 @@ func TestDockerAPIErrorUnwrapsNotFound(t *testing.T) {
 	_, err = h.Status(context.Background(), "missing-id")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Status missing got %v, want ErrNotFound", err)
+	}
+}
+
+func TestSplitImageRef(t *testing.T) {
+	cases := []struct {
+		in       string
+		wantRepo string
+		wantTag  string
+	}{
+		{"ghcr.io/scott/castbot-runtime:ce7be9e", "ghcr.io/scott/castbot-runtime", "ce7be9e"},
+		{"localhost:5000/castbot-runtime:v1", "localhost:5000/castbot-runtime", "v1"},
+		{"localhost:5000/castbot-runtime", "localhost:5000/castbot-runtime", "latest"},
+		{"ubuntu", "ubuntu", "latest"},
+		{"ghcr.io/scott/castbot-runtime@sha256:deadbeef", "ghcr.io/scott/castbot-runtime@sha256:deadbeef", ""},
+		{"  ", "", ""},
+	}
+	for _, tc := range cases {
+		repo, tag := splitImageRef(tc.in)
+		if repo != tc.wantRepo || tag != tc.wantTag {
+			t.Errorf("splitImageRef(%q) = (%q, %q), want (%q, %q)", tc.in, repo, tag, tc.wantRepo, tc.wantTag)
+		}
+	}
+}
+
+func TestDockerHostCreateAutoPullsMissingImage(t *testing.T) {
+	api := newFakeDockerServer(t)
+	api.requireImage = true
+
+	h, err := NewDocker(DockerOptions{Host: api.srv.URL, IdleSweepInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	m, err := h.Create(context.Background(), CreateSpec{
+		Name:       "castbot-pull-1",
+		AgentID:    "agent-pull-1",
+		Image:      "ghcr.io/scott/castbot-runtime:ce7be9e",
+		ControlURL: "https://host.docker.internal:8443",
+		Bootstrap:  "boot-demo",
+	})
+	if err != nil {
+		t.Fatalf("Create with missing image: %v", err)
+	}
+	if m.State != "running" || m.ID == "" {
+		t.Fatalf("unexpected machine: %+v", m)
+	}
+
+	api.mu.Lock()
+	pulls := append([]string(nil), api.pullQueries...)
+	api.mu.Unlock()
+	if len(pulls) != 1 {
+		t.Fatalf("expected 1 image pull, got %d (%v)", len(pulls), pulls)
+	}
+	if !strings.Contains(pulls[0], "fromImage=ghcr.io%2Fscott%2Fcastbot-runtime") || !strings.Contains(pulls[0], "tag=ce7be9e") {
+		t.Fatalf("unexpected pull query: %q", pulls[0])
+	}
+}
+
+func TestDockerHostCreateAutoPullFailureCleansUpVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		streamErr  string
+		wantSubstr string
+	}{
+		{name: "stream error", streamErr: "manifest unknown", wantSubstr: "manifest unknown"},
+		{name: "http error", status: http.StatusNotFound, wantSubstr: "pull rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeDockerServer(t)
+			api.requireImage = true
+			api.failPullStatus = tc.status
+			api.failPullStream = tc.streamErr
+
+			h, err := NewDocker(DockerOptions{Host: api.srv.URL, IdleSweepInterval: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = h.Close() })
+
+			_, err = h.Create(context.Background(), CreateSpec{
+				Name:       "castbot-pull-fail",
+				AgentID:    "agent-pull-fail",
+				Image:      "ghcr.io/scott/castbot-runtime:missing",
+				ControlURL: "https://host.docker.internal:8443",
+				Bootstrap:  "boot-demo",
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Fatalf("Create err = %v, want substring %q", err, tc.wantSubstr)
+			}
+
+			api.mu.Lock()
+			volCount := len(api.volumes)
+			for name, v := range api.volumes {
+				if !v.deleted {
+					t.Errorf("volume %q leaked after failed pull", name)
+				}
+			}
+			api.mu.Unlock()
+			if volCount != 3 {
+				t.Fatalf("expected 3 cleaned volumes, got %d", volCount)
+			}
+		})
 	}
 }

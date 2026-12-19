@@ -795,20 +795,83 @@ docker_host_active() {
   return 1
 }
 
+docker_host_uri() {
+  local sock=$DOCKER_SOCKET
+  if [[ -z "$sock" && -e "$ENV_FILE" ]]; then
+    sock=$(sed -n 's/^CASTBOT_DOCKER_SOCKET=//p' "$ENV_FILE" | head -n 1)
+  fi
+  if [[ -z "$sock" ]]; then
+    return 0
+  fi
+  if [[ "$sock" == *"://"* ]]; then
+    printf '%s' "$sock"
+  else
+    printf 'unix://%s' "$sock"
+  fi
+}
+
+docker_control_port() {
+  local port=$DOCKER_CONTROL_PORT
+  if [[ -z "$port" && -e "$ENV_FILE" ]]; then
+    port=$(sed -n 's/^CASTBOT_DOCKER_CONTROL_PORT=//p' "$ENV_FILE" | head -n 1)
+  fi
+  if [[ -z "$port" ]]; then
+    port=8443
+  fi
+  if ! valid_docker_control_port "$port"; then
+    die "CASTBOT_DOCKER_CONTROL_PORT must be a number between 1 and 65535"
+  fi
+  printf '%s' "$port"
+}
+
+configured_image() {
+  local img=$IMAGE
+  if [[ -z "$img" && -e "$ENV_FILE" ]]; then
+    img=$(sed -n 's/^CASTBOT_IMAGE=//p' "$ENV_FILE" | head -n 1)
+  fi
+  printf '%s' "$img"
+}
+
 check_docker() {
   local docker_host=""
-  if [[ -n "$DOCKER_SOCKET" ]]; then
-    if [[ "$DOCKER_SOCKET" == *"://"* ]]; then
-      docker_host=$DOCKER_SOCKET
-    else
-      docker_host="unix://${DOCKER_SOCKET}"
-    fi
-  fi
+  docker_host=$(docker_host_uri)
   if [[ -n "$docker_host" ]]; then
     DOCKER_HOST="$docker_host" host_cmd docker info >/dev/null 2>&1
   else
     host_cmd docker info >/dev/null 2>&1
   fi
+}
+
+pull_docker_image() {
+  if ! docker_host_active; then
+    return 0
+  fi
+  local img docker_host
+  img=$(configured_image)
+  if [[ -z "$img" ]]; then
+    return 0
+  fi
+  docker_host=$(docker_host_uri)
+  if [[ -n "$docker_host" ]]; then
+    if DOCKER_HOST="$docker_host" host_cmd docker image inspect "$img" >/dev/null 2>&1; then
+      return 0
+    fi
+    printf 'Pulling runtime image %s\n' "$img" >&2
+    DOCKER_HOST="$docker_host" host_cmd docker pull "$img" || printf 'install: warning: could not pre-pull %s; castbot will pull it on first machine start.\n' "$img" >&2
+  else
+    if host_cmd docker image inspect "$img" >/dev/null 2>&1; then
+      return 0
+    fi
+    printf 'Pulling runtime image %s\n' "$img" >&2
+    host_cmd docker pull "$img" || printf 'install: warning: could not pre-pull %s; castbot will pull it on first machine start.\n' "$img" >&2
+  fi
+}
+
+allow_docker_control_ufw() {
+  local control_port
+  control_port=$(docker_control_port)
+  host_cmd ufw allow in on docker0 to any port "${control_port}" proto tcp comment "castbot docker control plane"
+  host_cmd ufw allow in on br-+ to any port "${control_port}" proto tcp comment "castbot docker control plane"
 }
 
 ensure_docker() {
@@ -1653,8 +1716,16 @@ start_services() {
     host_cmd ufw allow "${port}/tcp"
     host_cmd ufw allow 80/tcp
     host_cmd ufw allow 443/tcp
+    if docker_host_active; then
+      allow_docker_control_ufw
+    fi
     host_cmd ufw --force enable
+  elif docker_host_active && [[ -z "$PREFIX" ]] && command -v ufw >/dev/null 2>&1; then
+    if ufw status 2>/dev/null | grep -q '^Status: active'; then
+      allow_docker_control_ufw
+    fi
   fi
+  pull_docker_image
   host_cmd systemctl daemon-reload
   host_cmd systemctl enable --now castbot.service
   RESTART_ON_EXIT=0

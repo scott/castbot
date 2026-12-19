@@ -14,7 +14,7 @@ CastBot supports two real machine host backends plus a local echo mode for UI de
 
 ### Docker host options
 
-When `CASTBOT_HOST=docker`, CastBot runs each agent in an isolated container attached to a dedicated bridge network (`CASTBOT_DOCKER_NETWORK`, default `castbot-agents`) and exposes an internal TLS control-plane listener (`CASTBOT_DOCKER_CONTROL_PORT`, default `8443`) for castlet callbacks.
+When `CASTBOT_HOST=docker`, CastBot runs each agent in an isolated container attached to a dedicated bridge network (`CASTBOT_DOCKER_NETWORK`, default `castbot-agents`) and exposes an internal TLS control-plane listener (`CASTBOT_DOCKER_CONTROL_PORT`, default `8443`) for castlet callbacks. If `CASTBOT_IMAGE` is not yet present locally, CastBot pulls it automatically before starting a container. On Linux hosts running UFW or another host firewall with default-deny inbound rules, allow `CASTBOT_DOCKER_CONTROL_PORT/tcp` on Docker bridge interfaces (`docker0` and `br-+`) so containers can reach the control plane without exposing that port externally (`scripts/install.sh` configures these UFW rules automatically).
 
 - `CASTBOT_DOCKER_SOCKET`: Path or URI to the Docker daemon socket (default `/var/run/docker.sock`; set for Colima or rootless Docker).
 - `CASTBOT_DOCKER_PAUSE_MODE`: Idle behavior, `stop` (default, frees RAM) or `pause` (cgroups freeze).
