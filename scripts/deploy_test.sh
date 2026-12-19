@@ -256,12 +256,12 @@ fi
 if [[ "${1:-}" == "version" && "${2:-}" == "-m" ]]; then
   file=$3
   [[ -f "$file" ]] || exit 1
-  printf '%s: go1.27.4\n' "$file"
+  printf '%s: go1.27.5\n' "$file"
   tail -n +2 "$file"
   exit 0
 fi
 if [[ "${1:-}" == "version" ]]; then
-  printf 'go version go1.27.4 linux/amd64\n'
+  printf 'go version go1.27.5 linux/amd64\n'
   exit 0
 fi
 if [[ "${1:-}" == "build" ]]; then
@@ -487,7 +487,7 @@ init_repo() {
   git init -b main "$repo" >/dev/null
   git -C "$repo" config user.email "castbot-dev@users.noreply.github.com"
   git -C "$repo" config user.name "castbot-dev"
-  printf 'module example.com/castbot\n\ngo 1.26.0\n\ntoolchain go1.27.4\n' >"$repo/go.mod"
+  printf 'module example.com/castbot\n\ngo 1.26.0\n\ntoolchain go1.27.5\n' >"$repo/go.mod"
   printf 'FROM scratch\n# runtime one\n' >"$repo/Dockerfile"
   mkdir -p "$repo/guest" "$repo/internal/castlet" "$repo/cmd/castlet" "$repo/cmd/castbot"
   printf 'guest\n' >"$repo/guest/README"

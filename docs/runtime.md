@@ -16,7 +16,7 @@ The image is Debian bookworm with Python 3.11, castlet, and the Cast runtime fro
 | build-essential | Debian bookworm `12.9` (gcc, g++, make) |
 | ca-certificates | Debian bookworm `20250419~deb12u2` |
 | Node.js and npm | `26.15.1` official linux-x64 and linux-arm64 tarballs, SHA256 in `deploy/runtime-install.sh` |
-| Go | `1.27.4` official linux-amd64 tarball, same toolchain as this repo |
+| Go | `1.27.5` official linux-amd64 tarball, same toolchain as this repo |
 | gh | `2.104.0` official linux-amd64 tarball |
 | doctl | `2.4.0` official linux-amd64 tarball |
 | Xvfb | Debian bookworm `2:21.1.7-3+deb12u12` |

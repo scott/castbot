@@ -50,7 +50,7 @@ seed_repo() {
   local repo=$1
   git init -q -b main "$repo"
   mkdir -p "$repo/cmd/castlet" "$repo/cmd/castbot-guest" "$repo/cmd/cast-standin" "$repo/internal/castlet" "$repo/deploy"
-  printf 'module example.com/castbot\n\ngo 1.27.4\n' >"$repo/go.mod"
+  printf 'module example.com/castbot\n\ngo 1.27.5\n' >"$repo/go.mod"
   printf 'FROM scratch\n# one\n' >"$repo/Dockerfile"
   printf 'package main\n\nfunc main() {}\n' >"$repo/cmd/castlet/main.go"
   printf 'package main\n\nfunc main() {}\n' >"$repo/cmd/castbot-guest/main.go"
@@ -157,7 +157,7 @@ grep -q 'could not reach the runtime image registry' /tmp/castbot-runtime-image.
 
 # Verify multi-arch Dockerfile, deploy/runtime-install.sh, workflow, and build subcommand.
 sh -n "$root/deploy/runtime-install.sh"
-grep -F -q -- "FROM --platform=\$BUILDPLATFORM golang:1.27.4 AS gobuild" "$root/Dockerfile" || fail "dockerfile buildplatform"
+grep -F -q -- "FROM --platform=\$BUILDPLATFORM golang:1.27.5 AS gobuild" "$root/Dockerfile" || fail "dockerfile buildplatform"
 grep -q '^ARG TARGETARCH$' "$root/Dockerfile" || fail "dockerfile targetarch"
 grep -F -q -- "TARGETARCH=\"\${TARGETARCH}\" sh /tmp/runtime-install.sh" "$root/Dockerfile" || fail "dockerfile runtime-install targetarch"
 grep -q 'docker/setup-qemu-action@[0-9a-f]\{40\}' "$root/.github/workflows/runtime-image.yml" || fail "workflow qemu pin"

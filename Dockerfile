@@ -11,7 +11,7 @@
 # 25154fe10b8861cd68331ef385f475cfaa209136:
 #   python -m cast.runtime --agent-path PATH --port PORT --host HOST
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS gobuild
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS gobuild
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src

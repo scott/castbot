@@ -6,7 +6,7 @@ Nothing in this repository names a real host. Put the real host, user, and URL i
 
 ## Setup
 
-The laptop needs bash, git, Go `go1.27.4` (the `toolchain` line in `go.mod`), `python3`, `ssh`, `scp`, `curl`, `readelf`, and `sha256sum`. The host needs bash, `flock`, `sqlite3`, `sha256sum`, GNU `find`, GNU `mv`, `install`, `sudo`, `systemctl`, and `journalctl`. The host also needs a `castbot` user and group.
+The laptop needs bash, git, Go `go1.27.5` (the `toolchain` line in `go.mod`), `python3`, `ssh`, `scp`, `curl`, `readelf`, and `sha256sum`. The host needs bash, `flock`, `sqlite3`, `sha256sum`, GNU `find`, GNU `mv`, `install`, `sudo`, `systemctl`, and `journalctl`. The host also needs a `castbot` user and group.
 
 ```
 cp deploy.env.example deploy.env
@@ -45,7 +45,7 @@ The server env file is searched with `grep` for one line, `CASTBOT_IMAGE=`. The 
 scripts/deploy.sh --dry-run
 ```
 
-A dry run refuses a dirty tree, resolves `origin/main`, checks that Go is `go1.27.4`, checks SSH and `sudo -n`, requires the `ci` workflow on that exact commit to be green, checks the running image tag, and builds the binary. It then reads the live release, the in-flight count, the schema version, checks that the journal is readable, reads free disk space, and prints every release directory a real run would delete. The target release is not on disk yet. The dry run still counts it as the newest kept directory, because a real run uploads it before pruning. It does not take a backup, upload, restart, or take the lock.
+A dry run refuses a dirty tree, resolves `origin/main`, checks that Go is `go1.27.5`, checks SSH and `sudo -n`, requires the `ci` workflow on that exact commit to be green, checks the running image tag, and builds the binary. It then reads the live release, the in-flight count, the schema version, checks that the journal is readable, reads free disk space, and prints every release directory a real run would delete. The target release is not on disk yet. The dry run still counts it as the newest kept directory, because a real run uploads it before pruning. It does not take a backup, upload, restart, or take the lock.
 
 Run a dry run before the first real deploy on a host that already has release directories. That first run can delete every release except the newest `DEPLOY_KEEP_RELEASES`, the live binary, and the rollback target. Backups are never deleted.
 
@@ -73,7 +73,7 @@ The script refuses to run under `bash -x`, because trace output would include th
 | --- | --- |
 | Dirty work tree | The binary must come from the commit that was tested. |
 | Commit is not on `origin/main` | Production installs `main` only. |
-| Go is not `go1.27.4` | The binary must match the `go.mod` toolchain. |
+| Go is not `go1.27.5` | The binary must match the `go.mod` toolchain. |
 | SSH fails, `sudo -n` fails, or the known hosts file is empty | The host key has to be pinned, and the SSH user needs passwordless sudo. |
 | The latest `ci` push run for that commit is missing, unfinished, or not successful on both `test` and `shots` | A red or flaky run is not waived. The newest run is the one that counts. |
 | `Dockerfile`, `deploy/`, `go.mod`, `go.sum`, `cmd/castlet`, `cmd/castbot-guest`, `cmd/cast-standin`, `internal/castlet`, or a repo package those commands import differs from the commit in the image tag | The control plane would move ahead of the guest image. Imports come from `GOOS=linux GOARCH=amd64 go list -deps` at both commits. Files named `*_test.go` are not part of that diff. |
