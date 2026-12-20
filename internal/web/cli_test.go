@@ -66,6 +66,9 @@ func TestExportShowsTheTokenOnce(t *testing.T) {
 	if !strings.Contains(body, "CLI name") || !strings.Contains(body, ">atlas<") || !strings.Contains(body, "display_name") {
 		t.Fatal("cli name was not shown")
 	}
+	if !strings.Contains(body, `href="/docs/cli"`) || !strings.Contains(body, "cast import") || !strings.Contains(body, "cast connect atlas") {
+		t.Fatal("cli import hint or docs link missing")
+	}
 	code, body, _ = h.do(http.MethodGet, "/agents/"+agent.ID+"?panel=machine", "", ip, nil)
 	if code != http.StatusOK || strings.Contains(body, token) {
 		t.Fatal("token leaked on a later page")
@@ -435,16 +438,35 @@ func TestApplyPendingRechecksStatus(t *testing.T) {
 	}
 }
 
-func TestWorkaroundDocDoesNotClaimCLIChat(t *testing.T) {
+func TestCLIDocCoversImportAndManualFallback(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/cli.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, needle := range []string{"cast shutdown", "cast upgrade", "does not complete CLI chat", "~/.cast", "SHA-256", "volume_config", "unpatched Cast does not refuse", "0600"} {
+	for _, needle := range []string{
+		"DIGITALOCEAN_ACCESS_TOKEN",
+		"pbpaste | cast import",
+		"cast import --help",
+		"cast import --remove",
+		"cast connect",
+		"scott/castagent#426",
+		`provider: "microvm"`,
+		`"provider": "docker"`,
+		"cast shutdown",
+		"cast upgrade",
+		"~/.cast",
+		"SHA-256",
+		"volume_config",
+		"unpatched Cast does not refuse",
+		"0600",
+	} {
 		if !strings.Contains(text, needle) {
 			t.Fatalf("missing %s", needle)
 		}
+	}
+	if strings.Contains(text, "not merged") {
+		t.Fatal("stale unmerged draft PR note")
 	}
 	if strings.Contains(text, "\u2014") || strings.Contains(text, "\u2013") {
 		t.Fatal("em dash")
