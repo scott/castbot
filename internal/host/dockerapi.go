@@ -45,8 +45,9 @@ func (e *dockerAPIError) Unwrap() error {
 
 // dockerClient is a minimal stdlib HTTP client for the Docker Engine API.
 type dockerClient struct {
-	base string
-	http *http.Client
+	base     string
+	http     *http.Client
+	pullHTTP *http.Client
 }
 
 func newDockerClient(rawHost string, custom *http.Client) (*dockerClient, error) {
@@ -65,18 +66,22 @@ func newDockerClient(rawHost string, custom *http.Client) (*dockerClient, error)
 			return nil, errors.New("docker socket path is empty")
 		}
 		client := custom
+		pullClient := custom
 		if client == nil {
 			dialer := &net.Dialer{Timeout: 10 * time.Second}
-			client = &http.Client{
-				Timeout: 60 * time.Second,
-				Transport: &http.Transport{
-					DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-						return dialer.DialContext(ctx, "unix", sockPath)
-					},
+			tr := &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return dialer.DialContext(ctx, "unix", sockPath)
 				},
 			}
+			client = &http.Client{
+				Timeout:   60 * time.Second,
+				Transport: tr,
+			}
+			// Image pulls can take several minutes; rely on the caller context deadline.
+			pullClient = &http.Client{Transport: tr}
 		}
-		return &dockerClient{base: "http://docker", http: client}, nil
+		return &dockerClient{base: "http://docker", http: client, pullHTTP: pullClient}, nil
 
 	case strings.HasPrefix(rawHost, "tcp://"):
 		rawHost = "http://" + strings.TrimPrefix(rawHost, "tcp://")
@@ -88,10 +93,16 @@ func newDockerClient(rawHost string, custom *http.Client) (*dockerClient, error)
 			return nil, errors.New("docker host URL is invalid")
 		}
 		client := custom
+		pullClient := custom
 		if client == nil {
-			client = &http.Client{Timeout: 60 * time.Second}
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			client = &http.Client{
+				Timeout:   60 * time.Second,
+				Transport: tr,
+			}
+			pullClient = &http.Client{Transport: tr}
 		}
-		return &dockerClient{base: strings.TrimRight(u.String(), "/"), http: client}, nil
+		return &dockerClient{base: strings.TrimRight(u.String(), "/"), http: client, pullHTTP: pullClient}, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported docker host scheme")
@@ -99,8 +110,14 @@ func newDockerClient(rawHost string, custom *http.Client) (*dockerClient, error)
 }
 
 func (c *dockerClient) closeIdle() {
-	if c != nil && c.http != nil {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
 		c.http.CloseIdleConnections()
+	}
+	if c.pullHTTP != nil && c.pullHTTP != c.http {
+		c.pullHTTP.CloseIdleConnections()
 	}
 }
 
@@ -272,6 +289,76 @@ type dockerNetworkingConfig struct {
 }
 
 type dockerEndpointSettings struct{}
+
+func splitImageRef(ref string) (fromImage, tag string) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", ""
+	}
+	if strings.Contains(ref, "@") {
+		return ref, ""
+	}
+	lastSlash := strings.LastIndex(ref, "/")
+	lastColon := strings.LastIndex(ref, ":")
+	if lastColon > lastSlash {
+		return ref[:lastColon], ref[lastColon+1:]
+	}
+	return ref, "latest"
+}
+
+func (c *dockerClient) imagePull(ctx context.Context, image string) error {
+	fromImage, tag := splitImageRef(image)
+	if fromImage == "" {
+		return errors.New("docker image is empty")
+	}
+	q := url.Values{}
+	q.Set("fromImage", fromImage)
+	if tag != "" {
+		q.Set("tag", tag)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/images/create?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	client := c.pullHTTP
+	if client == nil {
+		client = c.http
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return c.apiErr(res)
+	}
+	dec := json.NewDecoder(io.LimitReader(res.Body, 64<<20))
+	for {
+		var ev struct {
+			Error       string `json:"error"`
+			ErrorDetail struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
+		}
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("docker image pull stream: %w", err)
+		}
+		msg := strings.TrimSpace(ev.ErrorDetail.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(ev.Error)
+		}
+		if msg != "" {
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			msg = strings.Join(strings.Fields(msg), " ")
+			return fmt.Errorf("docker image pull failed: %s", msg)
+		}
+	}
+}
 
 func (c *dockerClient) containerCreate(ctx context.Context, name string, req dockerContainerCreateRequest, secrets ...string) (string, error) {
 	path := "/containers/create"
