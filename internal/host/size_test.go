@@ -57,4 +57,53 @@ func TestSizeSupportsBrowserAndDesktop(t *testing.T) {
 	if SupportsDesktop(SmallSize) || SupportsDesktop(MediumSize) || !SupportsDesktop(LargeSize) {
 		t.Fatal("SupportsDesktop mismatch")
 	}
+	if !SupportsBrowserFor(UnlimitedSize, 8192) || !SupportsDesktopFor(UnlimitedSize, 8192) {
+		t.Fatal("8 GiB unlimited should support browser and desktop")
+	}
+	if !SupportsBrowserFor(UnlimitedSize, 4096) || SupportsDesktopFor(UnlimitedSize, 4096) {
+		t.Fatal("4 GiB unlimited should support browser only")
+	}
+	if SupportsBrowserFor(UnlimitedSize, 2048) {
+		t.Fatal("2 GiB unlimited should not support browser")
+	}
+	if !SupportsBrowserFor(UnlimitedSize, 0) || SupportsDesktopFor(UnlimitedSize, 0) {
+		t.Fatal("unknown host unlimited should default to browser-capable only")
+	}
+	if !SupportsBrowserFor("4:6144", 8192) || SupportsDesktopFor("4:6144", 8192) {
+		t.Fatal("6 GiB cap should support browser only")
+	}
+	if !SupportsDesktopFor("4:8192", 16384) {
+		t.Fatal("8 GiB cap on 16 GiB host should support desktop")
+	}
+}
+
+func TestParseFlexSizeAndFitsHost(t *testing.T) {
+	for _, tc := range []struct {
+		in     string
+		cpu    int
+		mem    int
+		wantOK bool
+	}{
+		{"0:0", 0, 0, true},
+		{"2:0", 2, 0, true},
+		{"0:4096", 0, 4096, true},
+		{"4:6144", 4, 6144, true},
+		{"1:512", 1, 512, true},
+		{"1:256", 0, 0, false},
+		{"-1:2048", 0, 0, false},
+		{"01:2048", 0, 0, false},
+		{"", 0, 0, false},
+		{"999:2048", 0, 0, false},
+	} {
+		cpu, mem, ok := ParseFlexSize(tc.in)
+		if ok != tc.wantOK || cpu != tc.cpu || mem != tc.mem {
+			t.Errorf("ParseFlexSize(%q) = (%d, %d, %v), want (%d, %d, %v)", tc.in, cpu, mem, ok, tc.cpu, tc.mem, tc.wantOK)
+		}
+	}
+	if !FitsHost(0, 0, 4, 8192) || !FitsHost(4, 8192, 4, 8192) {
+		t.Fatal("expected limits within host capacity to fit")
+	}
+	if FitsHost(8, 8192, 4, 8192) || FitsHost(2, 16384, 4, 8192) {
+		t.Fatal("expected limits above host capacity not to fit")
+	}
 }

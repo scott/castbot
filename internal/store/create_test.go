@@ -97,3 +97,35 @@ func TestMigrateV19GreetedAtAndDrafts(t *testing.T) {
 		t.Fatalf("version 19 rows %d %v", n, err)
 	}
 }
+
+func TestSetAgentSizeFlexibleAndAuth(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	owner := makeUser(t, s, "size-owner@example.com", "Owner")
+	other := makeUser(t, s, "size-other@example.com", "Other")
+	sec, err := s.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "Flex", Title: "Helper", Status: "draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, valid := range []string{"0:0", "2:0", "0:4096", "4:6144", "1:512", "8:16384"} {
+		if err := s.SetAgentSize(ctx, owner.ID, agent.ID, valid); err != nil {
+			t.Fatalf("SetAgentSize(%q): %v", valid, err)
+		}
+		got, err := s.GetAgent(ctx, owner.ID, agent.ID)
+		if err != nil || got.Size != valid {
+			t.Fatalf("GetAgent size = %q (%v), want %q", got.Size, err, valid)
+		}
+	}
+	for _, bad := range []string{"", "1:256", "-1:2048", "999:2048", "01:2048", "abc"} {
+		if err := s.SetAgentSize(ctx, owner.ID, agent.ID, bad); err != ErrInvalid {
+			t.Fatalf("SetAgentSize(%q) = %v, want ErrInvalid", bad, err)
+		}
+	}
+	if err := s.SetAgentSize(ctx, other.ID, agent.ID, "0:0"); err != ErrNotFound {
+		t.Fatalf("cross-user SetAgentSize = %v, want ErrNotFound", err)
+	}
+}

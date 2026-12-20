@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/scott/castbot/internal/castcfg"
-	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -166,8 +165,8 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
 		panel = "machine"
 	}
-	p.Computer = host.SupportsBrowser(agent.Size)
-	p.BrowserOnly = isBrowserOnly(agent.Size)
+	p.Computer = s.supportsBrowser(agent.Size)
+	p.BrowserOnly = s.isBrowserOnly(agent.Size)
 	if p.BrowserOnly {
 		p.ComputerLabel = "Browser"
 	} else if p.Computer {

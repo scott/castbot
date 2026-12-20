@@ -12,7 +12,7 @@ Nothing starts at boot, so an agent that never opens a browser spends zero extra
 | **Medium** (2 vCPU, 4 GiB) | Lightweight **Browser** | Chromium on Xvfb (1280x800) with no desktop environment overhead | **Browser** |
 | **Large** (8 vCPU, 16 GiB) | Full **Computer** | Xfce desktop on Xvfb (1280x800) with Chromium, terminal, and file manager | **Computer** |
 
-If an agent is on a Small machine, use **Upgrade size** on its **Machine** panel to move it to Medium or Large while preserving memory and workspace files.
+If an agent is on a Small MicroVM, use **Upgrade size** on its **Machine** panel to move it to Medium or Large while preserving memory and workspace files. On Docker hosts, Browser and Computer availability follows effective container memory (your memory limit, or host RAM when left blank for shared host resources): at least 3 GiB enables **Browser**, and at least 8 GiB enables full **Computer**. Adjust limits anytime from **Resource limits** on the **Machine** panel.
 
 ## How the agent drives the browser
 

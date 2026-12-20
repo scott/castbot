@@ -479,3 +479,13 @@ func sizePair(size string) (int, int) {
 	}
 	return host.DefaultCPU, host.DefaultMemoryMiB
 }
+
+func specSize(size string, flexible bool) (cpu, mem int, cpuUnlimited, memUnlimited bool) {
+	if flexible {
+		if c, m, ok := host.ParseFlexSize(size); ok {
+			return c, m, c == 0, m == 0
+		}
+	}
+	c, m := sizePair(size)
+	return c, m, false, false
+}

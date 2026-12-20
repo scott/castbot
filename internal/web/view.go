@@ -3,6 +3,8 @@ package web
 import (
 	"fmt"
 	"html/template"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,16 @@ type machineView struct {
 	ShowPricing                                      bool
 	RegionLabel                                      string
 	HostKind                                         string
+	HostCapacity                                     string
+	HostCPU                                          int
+	HostMemoryMiB                                    int
+	MaxMemoryGiB                                     string
+	FlexibleSizing                                   bool
+	CanResizeInPlace                                 bool
+	CPUInput                                         string
+	MemoryGiBInput                                   string
+	ContainerID                                      string
+	PauseCopy                                        string
 	RefreshNote                                      string
 	StateNote                                        string
 }
@@ -204,6 +216,7 @@ type page struct {
 	AgentBudget         agentBudgetView
 	ShowPricing         bool
 	HostKind            string
+	HostCapacity        string
 	Glance              []glanceRow
 	AgentPages          []pageLinkView
 	OwnedPages          []pageLinkView
@@ -508,18 +521,138 @@ func statusBitsWithRegion(a store.Agent, region string) (dot, class, label, meta
 
 func sizeLabel(size string) string {
 	switch size {
-	case "1:2048":
+	case "1:2048", "":
 		return "1 vCPU / 2 GiB"
 	case "2:4096":
 		return "2 vCPU / 4 GiB"
 	case "8:16384":
 		return "8 vCPU / 16 GiB"
-	default:
-		if size == "" {
-			return "1 vCPU / 2 GiB"
-		}
+	case host.UnlimitedSize:
+		return "Shared host"
+	}
+	cpu, mem, ok := host.ParseFlexSize(size)
+	if !ok {
 		return size
 	}
+	switch {
+	case cpu == 0 && mem == 0:
+		return "Shared host"
+	case cpu == 0:
+		return "Shared CPU / " + formatMemoryMiB(mem)
+	case mem == 0:
+		return fmt.Sprintf("%d vCPU / Shared RAM", cpu)
+	default:
+		return fmt.Sprintf("%d vCPU / %s", cpu, formatMemoryMiB(mem))
+	}
+}
+
+func formatMemoryMiB(memMiB int) string {
+	if memMiB <= 0 {
+		return "Shared RAM"
+	}
+	if memMiB%1024 == 0 {
+		return fmt.Sprintf("%d GiB", memMiB/1024)
+	}
+	if memMiB%512 == 0 {
+		return fmt.Sprintf("%.1f GiB", float64(memMiB)/1024.0)
+	}
+	return fmt.Sprintf("%d MiB", memMiB)
+}
+
+func formatHostMemory(memMiB int) string {
+	if memMiB <= 0 {
+		return ""
+	}
+	if memMiB%1024 == 0 {
+		return fmt.Sprintf("%d GiB", memMiB/1024)
+	}
+	return fmt.Sprintf("%.1f GiB", float64(memMiB)/1024.0)
+}
+
+func hostCapacityText(meta host.HostInfo) string {
+	if meta.HostCPU > 0 && meta.HostMemoryMiB > 0 {
+		return fmt.Sprintf("%d vCPU / %s", meta.HostCPU, formatHostMemory(meta.HostMemoryMiB))
+	}
+	if meta.HostCPU > 0 {
+		return fmt.Sprintf("%d vCPU", meta.HostCPU)
+	}
+	if meta.HostMemoryMiB > 0 {
+		return formatHostMemory(meta.HostMemoryMiB) + " RAM"
+	}
+	return ""
+}
+
+func maxMemoryGiBInput(memMiB int) string {
+	if memMiB <= 0 {
+		return ""
+	}
+	if memMiB%1024 == 0 {
+		return strconv.Itoa(memMiB / 1024)
+	}
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.1f", math.Floor(float64(memMiB)/102.4)/10.0), "0"), ".")
+}
+
+func flexInputValues(size string) (cpuVal, memGiBVal string) {
+	cpu, mem, ok := host.ParseFlexSize(size)
+	if !ok {
+		return "", ""
+	}
+	if cpu > 0 {
+		cpuVal = strconv.Itoa(cpu)
+	}
+	if mem > 0 {
+		if mem%1024 == 0 {
+			memGiBVal = strconv.Itoa(mem / 1024)
+		} else {
+			memGiBVal = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", float64(mem)/1024.0), "0"), ".")
+		}
+	}
+	return cpuVal, memGiBVal
+}
+
+func parseFlexResourceForm(cpuRaw, memGiBRaw, sizeRaw string, meta host.HostInfo) (size string, cpu, memMiB int, errMsg string) {
+	cpuRaw = strings.TrimSpace(cpuRaw)
+	memGiBRaw = strings.TrimSpace(memGiBRaw)
+	sizeRaw = strings.TrimSpace(sizeRaw)
+
+	if cpuRaw == "" && memGiBRaw == "" && sizeRaw != "" {
+		c, m, ok := host.ParseFlexSize(sizeRaw)
+		if !ok {
+			return "", 0, 0, "Choose valid CPU and memory limits, or leave blank for shared host resources."
+		}
+		cpu, memMiB = c, m
+	} else {
+		if cpuRaw != "" {
+			c, err := strconv.Atoi(cpuRaw)
+			if err != nil || c < 0 || c > host.MaxFlexCPU {
+				return "", 0, 0, "CPU limit must be a whole number (0 or blank for shared host)."
+			}
+			cpu = c
+		}
+		if memGiBRaw != "" {
+			gib, err := strconv.ParseFloat(memGiBRaw, 64)
+			if err != nil || math.IsNaN(gib) || math.IsInf(gib, 0) || gib < 0 {
+				return "", 0, 0, "Memory limit must be a number in GiB (0 or blank for shared host)."
+			}
+			if gib > 0 {
+				memMiB = int(math.Round(gib * 1024))
+				if memMiB < host.MinFlexMemoryMiB {
+					return "", 0, 0, "Memory limit must be at least 0.5 GiB, or leave blank for shared host."
+				}
+				if memMiB > host.MaxFlexMemoryMiB {
+					return "", 0, 0, "Memory limit is too large."
+				}
+			}
+		}
+	}
+
+	if meta.HostCPU > 0 && cpu > meta.HostCPU {
+		return "", 0, 0, fmt.Sprintf("CPU limit cannot exceed this host's %d vCPU.", meta.HostCPU)
+	}
+	if meta.HostMemoryMiB > 0 && memMiB > meta.HostMemoryMiB {
+		return "", 0, 0, fmt.Sprintf("Memory limit cannot exceed this host's %s RAM.", formatHostMemory(meta.HostMemoryMiB))
+	}
+	return host.FormatSize(cpu, memMiB), cpu, memMiB, ""
 }
 
 func idleLabel(sec int) string {

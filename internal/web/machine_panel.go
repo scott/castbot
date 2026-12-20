@@ -87,6 +87,7 @@ func (s *Server) fillAccountUsage(ctx context.Context, user store.User, p *page)
 	meta := s.hostMeta()
 	p.ShowPricing = meta.ShowPricing
 	p.HostKind = meta.Kind
+	p.HostCapacity = hostCapacityText(meta)
 	if !meta.ShowPricing {
 		p.Usage = ""
 		p.UsageLines = nil

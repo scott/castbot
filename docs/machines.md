@@ -16,13 +16,15 @@ CastBot supports two real machine host backends plus a local echo mode for UI de
 
 When `CASTBOT_HOST=docker`, CastBot runs each agent in an isolated container attached to a dedicated bridge network (`CASTBOT_DOCKER_NETWORK`, default `castbot-agents`) and exposes an internal TLS control-plane listener (`CASTBOT_DOCKER_CONTROL_PORT`, default `8443`) for castlet callbacks. If `CASTBOT_IMAGE` is not yet present locally, CastBot pulls it automatically before starting a container. On Linux hosts running UFW or another host firewall with default-deny inbound rules, allow `CASTBOT_DOCKER_CONTROL_PORT/tcp` on Docker bridge interfaces (`docker0` and `br-+`) so containers can reach the control plane without exposing that port externally (`scripts/install.sh` configures these UFW rules automatically).
 
+- **Flexible resources**: Docker hosts detect local CPU and RAM capacity from Docker Engine (`GET /info`) and default new containers to **Shared host** (no artificial CPU or RAM cap). On the create card and the **Machine** panel, you can set any CPU limit (vCPU) and memory limit (GiB) up to the host's capacity, or leave either blank for shared host resources.
+- **In-place resize**: Changing resource limits on a Docker agent recreates the container on its existing named volumes (`/app/agent`, `/app/.local`, `/app/.castlet`) in place without copying archives or losing installed packages. You can raise, lower, or remove limits while running or paused.
 - `CASTBOT_DOCKER_SOCKET`: Path or URI to the Docker daemon socket (default `/var/run/docker.sock`; set for Colima or rootless Docker).
 - `CASTBOT_DOCKER_PAUSE_MODE`: Idle behavior, `stop` (default, frees RAM) or `pause` (cgroups freeze).
 - `CASTBOT_DOCKER_HOST_ADDR`: Hostname containers use to reach the control plane (default `host.docker.internal`).
 
 ## Machine sizes
 
-Choose a machine size when creating an agent or upgrade later from the **Machine** panel:
+On **DigitalOcean MicroVM** hosts, choose a fixed machine size when creating an agent or upgrade later from the **Machine** panel:
 
 | Size | Spec | Capabilities |
 | --- | --- | --- |
@@ -30,7 +32,7 @@ Choose a machine size when creating an agent or upgrade later from the **Machine
 | **Medium** (`2:4096`) | 2 vCPU, 4 GiB RAM | Everything in Small plus lightweight **Browser** sessions (`desktop_open`) |
 | **Large** (`8:16384`) | 8 vCPU, 16 GiB RAM | Everything in Medium plus full Linux **Computer** desktop (Xfce + Chromium + terminal + file manager) |
 
-A machine cannot change size in place. Clicking **Upgrade size** on the Machine panel starts a new machine at the larger size, streams memory, workspace files, and `/app/.local` across, and removes the old machine only after the new one is healthy.
+A MicroVM cannot change size in place. Clicking **Upgrade size** on the Machine panel starts a new MicroVM at the larger size, streams memory, workspace files, and `/app/.local` across, and removes the old machine only after the new one is healthy. On Docker hosts, use **Resource limits** on the Machine panel to raise, lower, or remove CPU and memory caps in place.
 
 ## Lifecycle: start, pause, wake, refresh
 

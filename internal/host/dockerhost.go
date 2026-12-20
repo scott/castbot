@@ -99,6 +99,11 @@ type DockerHost struct {
 	opMu    sync.Mutex
 	opLocks map[string]*sync.Mutex
 
+	infoMu     sync.Mutex
+	infoLoaded bool
+	hostCPU    int
+	hostMemMiB int
+
 	sweepCancel context.CancelFunc
 	closeOnce   sync.Once
 	wg          sync.WaitGroup
@@ -110,6 +115,7 @@ var (
 	_ PartialCopier = (*DockerHost)(nil)
 	_ GuestSharer   = (*DockerHost)(nil)
 	_ MetaProvider  = (*DockerHost)(nil)
+	_ Resizer       = (*DockerHost)(nil)
 )
 
 // NewDocker creates a DockerHost and starts its background idle sweeper unless disabled.
@@ -192,13 +198,53 @@ func (d *DockerHost) Close() error {
 	return nil
 }
 
-// HostMeta reports Docker host metadata for display.
+// HostMeta reports Docker host metadata and detected host capacity for display.
 func (d *DockerHost) HostMeta() HostInfo {
+	hostCPU, hostMemMiB := d.hostCapacity()
 	return HostInfo{
-		Kind:        "docker",
-		RegionLabel: "local",
-		ShowPricing: false,
+		Kind:             "docker",
+		RegionLabel:      "Docker",
+		ShowPricing:      false,
+		FlexibleSizing:   true,
+		CanResizeInPlace: true,
+		HostCPU:          hostCPU,
+		HostMemoryMiB:    hostMemMiB,
+		PauseMode:        d.pauseMode,
 	}
+}
+
+func (d *DockerHost) hostCapacity() (cpu, memMiB int) {
+	d.infoMu.Lock()
+	if d.infoLoaded {
+		cpu, memMiB = d.hostCPU, d.hostMemMiB
+		d.infoMu.Unlock()
+		return cpu, memMiB
+	}
+	d.infoMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	info, err := d.api.systemInfo(ctx)
+	if err != nil {
+		return 0, 0
+	}
+	gotCPU := info.NCPU
+	if gotCPU < 0 {
+		gotCPU = 0
+	}
+	gotMem := int(info.MemTotal / (1024 * 1024))
+	if gotMem < 0 {
+		gotMem = 0
+	}
+	d.infoMu.Lock()
+	if !d.infoLoaded && (gotCPU > 0 || gotMem > 0) {
+		d.hostCPU = gotCPU
+		d.hostMemMiB = gotMem
+		d.infoLoaded = true
+	}
+	cpu, memMiB = d.hostCPU, d.hostMemMiB
+	d.infoMu.Unlock()
+	return cpu, memMiB
 }
 
 func (d *DockerHost) castlet() *castletClient {
@@ -245,11 +291,15 @@ func (d *DockerHost) Create(ctx context.Context, spec CreateSpec) (Machine, erro
 		return Machine{}, err
 	}
 	cpu := spec.CPU
-	if cpu <= 0 {
+	if spec.CPUUnlimited {
+		cpu = 0
+	} else if cpu <= 0 {
 		cpu = DefaultCPU
 	}
 	memMiB := spec.MemoryMiB
-	if memMiB <= 0 {
+	if spec.MemoryUnlimited {
+		memMiB = 0
+	} else if memMiB <= 0 {
 		memMiB = DefaultMemoryMiB
 	}
 	httpPort := spec.HTTPPort
@@ -334,10 +384,7 @@ func (d *DockerHost) Create(ctx context.Context, spec CreateSpec) (Machine, erro
 
 	portKey := fmt.Sprintf("%d/tcp", httpPort)
 	pids := dockerPidsLimit
-	shmSize := dockerShmSmall
-	if memMiB >= dockerLargeShmMinMiB {
-		shmSize = dockerShmLarge
-	}
+	shmSize := dockerShmSizeFor(memMiB)
 	memBytes := int64(memMiB) * 1024 * 1024
 
 	hc := dockerHostConfig{
@@ -403,7 +450,7 @@ func (d *DockerHost) Create(ctx context.Context, spec CreateSpec) (Machine, erro
 			Name:   spec.Name,
 			State:  "creating",
 			Image:  spec.Image,
-			Region: "local",
+			Region: "Docker",
 			CPU:    cpu,
 			Memory: memMiB,
 			Tags:   append([]string(nil), tags...),
@@ -584,6 +631,222 @@ func (d *DockerHost) pauseLocked(ctx context.Context, id string) (Machine, error
 	d.remember(m)
 	d.markPaused(id)
 	return m, nil
+}
+
+// Resize updates CPU and memory limits on an existing Docker container by
+// recreating it in place on the exact same named volumes (no archive copy).
+// Zero cpu or memoryMiB removes that limit (shared host resources).
+func (d *DockerHost) Resize(ctx context.Context, id string, cpu, memoryMiB int) (Machine, error) {
+	if strings.TrimSpace(id) == "" || id == "pending" {
+		return Machine{}, errors.New("missing machine id")
+	}
+	if cpu < 0 || cpu > MaxFlexCPU || memoryMiB < 0 || memoryMiB > MaxFlexMemoryMiB || (memoryMiB > 0 && memoryMiB < MinFlexMemoryMiB) {
+		return Machine{}, errors.New("machine resource limits are invalid")
+	}
+	mu := d.containerLock(id)
+	mu.Lock()
+	defer mu.Unlock()
+
+	info, err := d.api.containerInspect(ctx, id)
+	if err != nil {
+		return Machine{}, err
+	}
+	wasRunning := info.State.Running && !info.State.Paused
+	wasPaused := info.State.Paused
+	containerName := strings.TrimPrefix(strings.TrimSpace(info.Name), "/")
+	if containerName == "" {
+		containerName = strings.TrimSpace(info.Config.Labels[labelName])
+	}
+	vols := parseVolumesLabel(info.Config.Labels)
+	idle := parseIdleLabel(info.Config.Labels)
+
+	buildReq := func(targetCPU, targetMemMiB int) dockerContainerCreateRequest {
+		labels := make(map[string]string, len(info.Config.Labels)+2)
+		for k, v := range info.Config.Labels {
+			labels[k] = v
+		}
+		labels[labelCPU] = strconv.Itoa(targetCPU)
+		labels[labelMemoryMiB] = strconv.Itoa(targetMemMiB)
+
+		mounts := rebuildVolumeMounts(vols, info.Mounts)
+		binds := append([]string(nil), info.HostConfig.Binds...)
+		if len(binds) == 0 && d.caFile != "" {
+			binds = []string{d.caFile + ":/run/castbot-ca.pem:ro"}
+		}
+		portKey := fmt.Sprintf("%d/tcp", DefaultHTTPPort)
+		exposed := info.Config.ExposedPorts
+		if len(exposed) == 0 {
+			exposed = map[string]struct{}{portKey: {}}
+		}
+		portBindings := info.HostConfig.PortBindings
+		if len(portBindings) == 0 {
+			portBindings = map[string][]dockerPortBinding{
+				portKey: {{HostIP: "127.0.0.1", HostPort: ""}},
+			}
+		} else {
+			cloned := make(map[string][]dockerPortBinding, len(portBindings))
+			for k := range portBindings {
+				cloned[k] = []dockerPortBinding{{HostIP: "127.0.0.1", HostPort: ""}}
+			}
+			portBindings = cloned
+		}
+		netMode := strings.TrimSpace(info.HostConfig.NetworkMode)
+		if netMode == "" {
+			netMode = d.network
+		}
+		extraHosts := append([]string(nil), info.HostConfig.ExtraHosts...)
+		if len(extraHosts) == 0 && d.hostAddr != "" {
+			extraHosts = []string{d.hostAddr}
+		}
+		secOpt := append([]string(nil), info.HostConfig.SecurityOpt...)
+		if len(secOpt) == 0 {
+			secOpt = []string{"no-new-privileges"}
+		}
+		capDrop := append([]string(nil), info.HostConfig.CapDrop...)
+		if len(capDrop) == 0 {
+			capDrop = []string{"ALL"}
+		}
+		capAdd := append([]string(nil), info.HostConfig.CapAdd...)
+		if len(capAdd) == 0 {
+			capAdd = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"}
+		}
+		pids := dockerPidsLimit
+		if info.HostConfig.PidsLimit != nil && *info.HostConfig.PidsLimit > 0 {
+			pids = *info.HostConfig.PidsLimit
+		}
+		memBytes := int64(targetMemMiB) * 1024 * 1024
+		return dockerContainerCreateRequest{
+			Image:        info.Config.Image,
+			Env:          append([]string(nil), info.Config.Env...),
+			Labels:       labels,
+			ExposedPorts: exposed,
+			HostConfig: dockerHostConfig{
+				Binds:        binds,
+				Mounts:       mounts,
+				PortBindings: portBindings,
+				ExtraHosts:   extraHosts,
+				NetworkMode:  netMode,
+				SecurityOpt:  secOpt,
+				CapDrop:      capDrop,
+				CapAdd:       capAdd,
+				NanoCpus:     int64(targetCPU) * 1_000_000_000,
+				Memory:       memBytes,
+				MemorySwap:   memBytes,
+				PidsLimit:    &pids,
+				ShmSize:      dockerShmSizeFor(targetMemMiB),
+			},
+			NetworkingConfig: &dockerNetworkingConfig{
+				EndpointsConfig: map[string]dockerEndpointSettings{
+					netMode: {},
+				},
+			},
+		}
+	}
+
+	oldCPU := parseIntLabel(info.Config.Labels, labelCPU, DefaultCPU)
+	oldMem := parseIntLabel(info.Config.Labels, labelMemoryMiB, DefaultMemoryMiB)
+	newReq := buildReq(cpu, memoryMiB)
+	oldReq := buildReq(oldCPU, oldMem)
+
+	if wasPaused {
+		_ = d.api.containerUnpause(ctx, id)
+	}
+	if wasRunning || wasPaused {
+		_ = d.api.containerStop(ctx, id, dockerStopTimeoutSec)
+	}
+	if err := d.api.containerRemove(ctx, id, true); err != nil && !errors.Is(err, ErrNotFound) {
+		return Machine{}, err
+	}
+	d.forget(id)
+	d.untrack(id)
+
+	rollback := func() {
+		rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if rid, rerr := d.api.containerCreate(rctx, containerName, oldReq); rerr == nil {
+			if wasRunning {
+				_ = d.api.containerStart(rctx, rid)
+			}
+		}
+	}
+
+	newID, err := d.api.containerCreate(ctx, containerName, newReq)
+	if err != nil {
+		rollback()
+		return Machine{}, err
+	}
+
+	if wasRunning {
+		if err := d.api.containerStart(ctx, newID); err != nil {
+			_ = d.api.containerRemove(ctx, newID, true)
+			rollback()
+			return Machine{}, err
+		}
+		m, obsIdle, err := d.inspectRunning(ctx, newID, DefaultHTTPPort)
+		if err != nil {
+			return Machine{}, err
+		}
+		d.remember(m)
+		d.trackRunning(m.ID, m.Endpoint, obsIdle, vols)
+		return m, nil
+	}
+
+	newInfo, err := d.api.containerInspect(ctx, newID)
+	if err != nil {
+		return Machine{}, err
+	}
+	m := machineFromInspect(newInfo, DefaultHTTPPort)
+	m.State = "paused"
+	d.remember(m)
+	d.syncObserved(m, idle, vols)
+	return m, nil
+}
+
+func dockerShmSizeFor(memMiB int) int64 {
+	if memMiB == 0 || memMiB >= dockerLargeShmMinMiB {
+		return dockerShmLarge
+	}
+	return dockerShmSmall
+}
+
+func rebuildVolumeMounts(vols []string, existing []dockerInspectMount) []dockerMount {
+	if len(vols) > 0 {
+		out := make([]dockerMount, 0, len(vols))
+		for _, v := range vols {
+			var target string
+			switch {
+			case strings.HasSuffix(v, "-agent"):
+				target = "/app/agent"
+			case strings.HasSuffix(v, "-local"):
+				target = "/app/.local"
+			case strings.HasSuffix(v, "-castlet"):
+				target = "/app/.castlet"
+			default:
+				continue
+			}
+			out = append(out, dockerMount{
+				Type:   "volume",
+				Source: v,
+				Target: target,
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	var out []dockerMount
+	for _, m := range existing {
+		if m.Type != "volume" || m.Name == "" || m.Destination == "" {
+			continue
+		}
+		out = append(out, dockerMount{
+			Type:     "volume",
+			Source:   m.Name,
+			Target:   m.Destination,
+			ReadOnly: !m.RW,
+		})
+	}
+	return out
 }
 
 // Delete removes the container and its tracked named volumes. A missing container is success.
@@ -1241,7 +1504,7 @@ func machineFromInspect(info dockerContainerInspect, httpPort int) Machine {
 		Endpoint:        ep,
 		AddressRejected: rejected,
 		Image:           info.Config.Image,
-		Region:          "local",
+		Region:          "Docker",
 		CPU:             parseIntLabel(info.Config.Labels, labelCPU, DefaultCPU),
 		Memory:          parseIntLabel(info.Config.Labels, labelMemoryMiB, DefaultMemoryMiB),
 		Tags:            parseTagsLabel(info.Config.Labels),
@@ -1264,7 +1527,7 @@ func machineFromSummary(item dockerContainerSummary) Machine {
 		State:    state,
 		Endpoint: ep,
 		Image:    item.Image,
-		Region:   "local",
+		Region:   "Docker",
 		CPU:      parseIntLabel(item.Labels, labelCPU, DefaultCPU),
 		Memory:   parseIntLabel(item.Labels, labelMemoryMiB, DefaultMemoryMiB),
 		Tags:     parseTagsLabel(item.Labels),
@@ -1426,7 +1689,7 @@ func parseIntLabel(labels map[string]string, key string, fallback int) int {
 		return fallback
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
+	if err != nil || n < 0 {
 		return fallback
 	}
 	return n

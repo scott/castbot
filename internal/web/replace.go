@@ -162,10 +162,10 @@ func (s *Server) replaceView(ctx context.Context, user store.User, agent store.A
 		out.Confirm = true
 		out.PausedNote = has && live.State == "paused"
 	}
-	if out.CanReplace {
+	if out.CanReplace && !s.hostMeta().CanResizeInPlace {
 		out.Upgrades = upgradeOffers(agent.Size)
 	}
-	if size, _ := ctx.Value(resizeKey{}).(string); size != "" && out.CanReplace && host.Larger(agent.Size, size) {
+	if size, _ := ctx.Value(resizeKey{}).(string); size != "" && out.CanReplace && !s.hostMeta().CanResizeInPlace && host.Larger(agent.Size, size) {
 		out.UpgradeConfirm = true
 		out.UpgradeSize = size
 		out.UpgradeLabel = sizeLabel(size)
@@ -472,7 +472,95 @@ func (s *Server) confirmResize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postResize(w http.ResponseWriter, r *http.Request) {
+	if s.hostMeta().CanResizeInPlace {
+		s.postDockerResize(w, r)
+		return
+	}
 	s.launchReplace(w, r, r.FormValue("size"))
+}
+
+func (s *Server) postDockerResize(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	meta := s.hostMeta()
+	nextSize, cpu, memMiB, errMsg := parseFlexResourceForm(r.FormValue("cpu"), r.FormValue("memory_gib"), r.FormValue("size"), meta)
+	if errMsg != "" {
+		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, errMsg)
+		return
+	}
+	vm, vmErr := s.store.LiveVM(r.Context(), user.ID, agent.ID)
+	if errors.Is(vmErr, store.ErrNotFound) || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		if err := s.store.SetAgentSize(r.Context(), user.ID, agent.ID, nextSize); err != nil {
+			if s.missing(w, err) {
+				return
+			}
+			http.Error(w, "Error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/agents/"+url.PathEscape(agent.ID)+"?panel=machine", http.StatusSeeOther)
+		return
+	}
+	if vmErr != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if s.replacing(r.Context(), user.ID, agent.ID) {
+		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusConflict, "A replacement is already running.")
+		return
+	}
+	_, line, err := s.store.ReplacePrecheck(r.Context(), user.ID, agent.ID)
+	if err != nil {
+		if s.missing(w, err) {
+			return
+		}
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if line != "" {
+		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusConflict, line)
+		return
+	}
+	h, _, _ := s.hostConfig()
+	resizer, ok := h.(host.Resizer)
+	if !ok {
+		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, "This machine host does not support in-place resize.")
+		return
+	}
+	rctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	resized, rerr := resizer.Resize(rctx, vm.MicroVMID, cpu, memMiB)
+	cancel()
+	if rerr != nil {
+		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusBadGateway, "Could not update container resource limits.")
+		return
+	}
+	if err := s.store.FinishVM(r.Context(), user.ID, agent.ID, resized.ID, resized.Endpoint, resized.State, ""); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if err := s.store.SetAgentSize(r.Context(), user.ID, agent.ID, nextSize); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	if resized.State == "running" {
+		if endpoint, token, cerr := s.store.VMCredentials(r.Context(), user.ID, agent.ID); cerr == nil && endpoint != "" && token != "" {
+			if freshVM, verr := s.store.LiveVM(r.Context(), user.ID, agent.ID); verr == nil {
+				s.prov.Add(1)
+				go func() {
+					defer s.prov.Done()
+					pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+					s.probeGuest(pctx, h, user.ID, agent.ID, freshVM, endpoint, token, time.Now())
+					pcancel()
+				}()
+			}
+		}
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(agent.ID)+"?panel=machine", http.StatusSeeOther)
 }
 
 func (s *Server) launchReplace(w http.ResponseWriter, r *http.Request, upgrade string) {
