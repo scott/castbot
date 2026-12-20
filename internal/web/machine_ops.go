@@ -181,14 +181,16 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 		return
 	}
 	started := time.Now()
-	cpu, mem := sizePair(agent.Size)
-	region := s.hostMeta().RegionLabel
+	meta := s.hostMeta()
+	cpu, mem, cpuUnlim, memUnlim := specSize(agent.Size, meta.FlexibleSizing)
+	region := meta.RegionLabel
 	if region == "" {
 		region = host.DefaultRegion
 	}
 	created, err := h.Create(ctx, host.CreateSpec{
 		Name: host.MachineName(agent.Name, agent.ID), AgentID: agent.ID, Image: image,
 		Region: region, CPU: cpu, MemoryMiB: mem,
+		CPUUnlimited: cpuUnlim, MemoryUnlimited: memUnlim,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: publicURL, Bootstrap: boot,
 		Tags: []string{host.InstanceTag(inst)},
@@ -615,13 +617,31 @@ func (s *Server) syncMachine(ctx context.Context, userID string, agent *store.Ag
 // does not wake the guest.
 func (s *Server) machineFromStore(ctx context.Context, userID string, agent *store.Agent, queue bool) machineView {
 	meta := s.hostMeta()
+	cpuIn, memIn := flexInputValues(agent.Size)
+	pauseCopy := "Stops the machine until you wake it. A chat message wakes it too."
+	if meta.Kind == "docker" {
+		if meta.PauseMode == "pause" {
+			pauseCopy = "Pauses the container until you wake it. A chat message wakes it too."
+		} else {
+			pauseCopy = "Stops the container until you wake it. A chat message wakes it too."
+		}
+	}
 	view := machineView{
-		Lead:        "No machine is attached.",
-		ShowPricing: meta.ShowPricing,
-		RegionLabel: meta.RegionLabel,
-		HostKind:    meta.Kind,
-		RefreshNote: s.refreshCopy(),
-		StateNote:   s.machineStateCopy(),
+		Lead:             "No machine is attached.",
+		ShowPricing:      meta.ShowPricing,
+		RegionLabel:      meta.RegionLabel,
+		HostKind:         meta.Kind,
+		HostCapacity:     hostCapacityText(meta),
+		HostCPU:          meta.HostCPU,
+		HostMemoryMiB:    meta.HostMemoryMiB,
+		MaxMemoryGiB:     maxMemoryGiBInput(meta.HostMemoryMiB),
+		FlexibleSizing:   meta.FlexibleSizing,
+		CanResizeInPlace: meta.CanResizeInPlace,
+		CPUInput:         cpuIn,
+		MemoryGiBInput:   memIn,
+		PauseCopy:        pauseCopy,
+		RefreshNote:      s.refreshCopy(),
+		StateNote:        s.machineStateCopy(),
 	}
 	h, image, publicURL := s.hostConfig()
 	vm, err := s.store.LiveVM(ctx, userID, agent.ID)
@@ -630,6 +650,13 @@ func (s *Server) machineFromStore(ctx context.Context, userID string, agent *sto
 		return view
 	}
 	has := err == nil
+	if has && meta.Kind == "docker" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
+		cid := vm.MicroVMID
+		if len(cid) > 12 {
+			cid = cid[:12]
+		}
+		view.ContainerID = cid
+	}
 	if has && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 		if got, ok := cachedMachine(h, vm.MicroVMID); ok {
 			if got.State != vm.State || (got.Endpoint != "" && got.Endpoint != vm.Endpoint) {

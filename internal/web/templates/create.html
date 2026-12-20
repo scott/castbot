@@ -99,8 +99,20 @@
 {{template "modelPicker" .Create.Card.Pick}}
 {{if .Create.Card.ModelErr}}<span class="err">{{.Create.Card.ModelErr}}</span>{{end}}
 <div class="field"><span class="lab">Model key</span>{{template "modelKeyFine" .Create.Card.KeyFine}}</div>
+{{if .Create.Card.FlexibleSizing}}
+<div class="field"><span class="lab">Machine resources</span>
+<div class="two">
+<div class="field"><label class="lab" for="create-cpu">CPU limit (vCPU)</label><div class="inp"><input id="create-cpu" name="cpu" type="number" min="0"{{if gt .Create.Card.HostCPU 0}} max="{{.Create.Card.HostCPU}}"{{end}} step="1" value="{{.Create.Card.CPUInput}}" placeholder="Shared" inputmode="numeric" autocomplete="off"></div></div>
+<div class="field"><label class="lab" for="create-mem">Memory limit (GiB)</label><div class="inp"><input id="create-mem" name="memory_gib" type="number" min="0"{{if .Create.Card.MaxMemoryGiB}} max="{{.Create.Card.MaxMemoryGiB}}"{{end}} step="0.5" value="{{.Create.Card.MemoryGiBInput}}" placeholder="Shared" inputmode="decimal" autocomplete="off"></div></div>
+</div>
+{{if .Create.Card.SizeErr}}<span class="err">{{.Create.Card.SizeErr}}</span>{{end}}
+<p class="help">{{if .Create.Card.HostCapacity}}Docker host: {{.Create.Card.HostCapacity}}. {{end}}Leave blank to share host resources. Browser needs 3+ GiB; full desktop needs 8+ GiB. You can adjust limits later on the Machine tab.</p>
+</div>
+<div class="field"><span class="lab">Pause</span><div class="selwrap"><select class="sel" name="idle" aria-label="Pause after idle">{{range .Create.Card.Idles}}<option value="{{.Sec}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></div><p class="help">Containers pause after this idle time and wake when you send a message.</p></div>
+{{else}}
 <div class="field"><span class="lab">Machine</span><div class="sugs">{{range .Create.Card.Sizes}}<label class="pchip"><input type="radio" name="size" value="{{.ID}}"{{if .On}} checked{{end}}>{{.Label}}</label>{{end}}</div><p class="help">Medium includes a lightweight browser. Large includes a full desktop computer.</p></div>
 <div class="field"><span class="lab">Pause</span><div class="selwrap"><select class="sel" name="idle" aria-label="Pause after idle">{{range .Create.Card.Idles}}<option value="{{.Sec}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></div><p class="help">Size and idle time are fixed once the machine exists.</p></div>
+{{end}}
 </div>
 <div class="cacts"><button class="btn pri" type="submit">Save changes</button></div>
 <p class="cnote">Saving brings back the card with Create.</p>

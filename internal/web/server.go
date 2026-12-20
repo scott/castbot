@@ -414,16 +414,35 @@ func (s *Server) hostMeta() host.HostInfo {
 
 func (s *Server) refreshCopy() string {
 	if s.hostMeta().Kind == "docker" {
-		return "Checks the machine with the machine host. This does not wake it."
+		return "Checks the container with Docker. This does not wake it."
 	}
 	return refreshChecked
 }
 
 func (s *Server) machineStateCopy() string {
 	if s.hostMeta().Kind == "docker" {
-		return "State from the machine host. Checking it does not wake the machine."
+		return "State from Docker. Checking it does not wake the machine."
 	}
 	return "State from the cloud API. Checking it does not wake the machine."
+}
+
+func (s *Server) supportsBrowser(size string) bool {
+	return host.SupportsBrowserFor(size, s.hostMeta().HostMemoryMiB)
+}
+
+func (s *Server) supportsDesktop(size string) bool {
+	return host.SupportsDesktopFor(size, s.hostMeta().HostMemoryMiB)
+}
+
+func (s *Server) isBrowserOnly(size string) bool {
+	return s.supportsBrowser(size) && !s.supportsDesktop(size)
+}
+
+func (s *Server) defaultNewAgentSize() string {
+	if s.hostMeta().FlexibleSizing {
+		return host.UnlimitedSize
+	}
+	return createSize
 }
 
 func (s *Server) publicBase() string {
@@ -1158,6 +1177,15 @@ func oneIP(ip net.IP) *net.IPNet {
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) error {
+	if p.HostKind == "" || p.HostCapacity == "" {
+		meta := s.hostMeta()
+		if p.HostKind == "" {
+			p.HostKind = meta.Kind
+		}
+		if p.HostCapacity == "" {
+			p.HostCapacity = hostCapacityText(meta)
+		}
+	}
 	buf := getRenderBuf()
 	defer putRenderBuf(buf)
 	if err := views.ExecuteTemplate(buf, name, p); err != nil {

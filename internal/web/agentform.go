@@ -129,7 +129,7 @@ func (s *Server) formFromAgent(ctx context.Context, user store.User, agent store
 	f.Title = agent.Title
 	f.Job = agent.Description
 	f.CanDelegate = agent.CanDelegate
-	f.SupportsBrowser = host.SupportsBrowser(agent.Size)
+	f.SupportsBrowser = s.supportsBrowser(agent.Size)
 	if f.SupportsBrowser {
 		f.VisionSnapshots, _ = s.store.AgentVisionSnapshots(ctx, user.ID, agent.ID)
 	}
@@ -265,11 +265,21 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 		}
 	}
 	f, spec, avatar, mime, good := s.readForm(r, base)
-	switch strings.TrimSpace(r.FormValue("size")) {
-	case "2:4096", "8:16384":
-		f.Size = strings.TrimSpace(r.FormValue("size"))
-	default:
-		f.Size = createSize
+	meta := s.hostMeta()
+	rawSize := strings.TrimSpace(r.FormValue("size"))
+	if meta.FlexibleSizing {
+		if _, _, ok := host.ParseFlexSize(rawSize); ok {
+			f.Size = rawSize
+		} else {
+			f.Size = host.UnlimitedSize
+		}
+	} else {
+		switch rawSize {
+		case "2:4096", "8:16384":
+			f.Size = rawSize
+		default:
+			f.Size = createSize
+		}
 	}
 	f.Idle = createIdle
 	switch strings.TrimSpace(r.FormValue("idle")) {
@@ -314,7 +324,7 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 		}
 		return
 	}
-	if host.SupportsBrowser(f.Size) && f.VisionSnapshots {
+	if s.supportsBrowser(f.Size) && f.VisionSnapshots {
 		_ = s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, true)
 	}
 	_, scopesPosted := r.Form["scopes"]
@@ -407,7 +417,7 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if host.SupportsBrowser(agent.Size) {
+	if s.supportsBrowser(agent.Size) {
 		if err := s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, f.VisionSnapshots); err != nil {
 			if s.missing(w, err) {
 				return

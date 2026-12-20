@@ -70,6 +70,8 @@ type fakeDockerServer struct {
 	failPullStatus int
 	failPullStream string
 	pullQueries    []string
+	hostNCPU       int
+	hostMemBytes   int64
 	unmanaged      []dockerContainerSummary
 	events         []string
 }
@@ -77,12 +79,14 @@ type fakeDockerServer struct {
 func newFakeDockerServer(t *testing.T) *fakeDockerServer {
 	t.Helper()
 	f := &fakeDockerServer{
-		networks:   map[string]*fakeDockerNetwork{},
-		volumes:    map[string]*fakeDockerVolume{},
-		containers: map[string]*fakeDockerContainer{},
-		execs:      map[string]*fakeDockerExec{},
-		images:     map[string]bool{},
-		nextPort:   49152,
+		networks:     map[string]*fakeDockerNetwork{},
+		volumes:      map[string]*fakeDockerVolume{},
+		containers:   map[string]*fakeDockerContainer{},
+		execs:        map[string]*fakeDockerExec{},
+		images:       map[string]bool{},
+		hostNCPU:     4,
+		hostMemBytes: 8 * 1024 * 1024 * 1024,
+		nextPort:     49152,
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -94,6 +98,13 @@ func (f *fakeDockerServer) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	switch {
+	case r.Method == http.MethodGet && path == "/info":
+		f.mu.Lock()
+		ncpu := f.hostNCPU
+		mem := f.hostMemBytes
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(dockerSystemInfo{NCPU: ncpu, MemTotal: mem})
+
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/"):
 		name := strings.TrimPrefix(path, "/networks/")
 		f.mu.Lock()
@@ -351,9 +362,12 @@ func (f *fakeDockerServer) serve(w http.ResponseWriter, r *http.Request) {
 			Name:  "/" + c.name,
 			State: c.state,
 			Config: dockerContainerConfig{
-				Image:  c.req.Image,
-				Labels: c.req.Labels,
+				Image:        c.req.Image,
+				Env:          c.req.Env,
+				Labels:       c.req.Labels,
+				ExposedPorts: c.req.ExposedPorts,
 			},
+			HostConfig:      c.req.HostConfig,
 			NetworkSettings: dockerNetworkSettings{Ports: ports},
 		}
 		f.mu.Unlock()
@@ -483,7 +497,7 @@ func TestDockerHostLifecycle(t *testing.T) {
 	if accepted.ID == "" || accepted.ID != m.ID {
 		t.Fatalf("Accepted got %+v, want ID %q", accepted, m.ID)
 	}
-	if m.State != "running" || m.Region != "local" || m.Endpoint != "http://127.0.0.1:49152" {
+	if m.State != "running" || m.Region != "Docker" || m.Endpoint != "http://127.0.0.1:49152" {
 		t.Fatalf("Create machine = %+v", m)
 	}
 	if m.CPU != 2 || m.Memory != 4096 {
@@ -971,7 +985,7 @@ func TestDockerHostCachedStatusAndMeta(t *testing.T) {
 	// Check HostMeta on DockerHost and MicroVM.
 	var dp MetaProvider = h
 	dMeta := dp.HostMeta()
-	if dMeta.Kind != "docker" || dMeta.RegionLabel != "local" || dMeta.ShowPricing {
+	if dMeta.Kind != "docker" || dMeta.RegionLabel != "Docker" || dMeta.ShowPricing || !dMeta.FlexibleSizing || !dMeta.CanResizeInPlace || dMeta.HostCPU != 4 || dMeta.HostMemoryMiB != 8192 {
 		t.Fatalf("DockerHost HostMeta = %+v", dMeta)
 	}
 	mv, err := New(Options{Token: "demo-test-token"})
@@ -1335,5 +1349,80 @@ func TestDockerHostCreateAutoPullFailureCleansUpVolumes(t *testing.T) {
 				t.Fatalf("expected 3 cleaned volumes, got %d", volCount)
 			}
 		})
+	}
+}
+
+func TestDockerHostUnlimitedCreateAndInPlaceResize(t *testing.T) {
+	api := newFakeDockerServer(t)
+	h, err := NewDocker(DockerOptions{
+		Host:              api.srv.URL,
+		CAFile:            "/etc/castbot/ca.pem",
+		IdleSweepInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	ctx := context.Background()
+	// Create with unlimited CPU and memory (0:0 shared host).
+	m, err := h.Create(ctx, CreateSpec{
+		Name:            "castbot-flex-1",
+		AgentID:         "agent-flex-1",
+		Image:           "ghcr.io/scott/castbot-runtime:v1",
+		CPUUnlimited:    true,
+		MemoryUnlimited: true,
+		ControlURL:      "https://host.docker.internal:8443",
+		Bootstrap:       "boot-demo",
+	})
+	if err != nil {
+		t.Fatalf("Create unlimited: %v", err)
+	}
+	if m.CPU != 0 || m.Memory != 0 {
+		t.Fatalf("unlimited create got CPU=%d Memory=%d, want 0/0", m.CPU, m.Memory)
+	}
+	api.mu.Lock()
+	c1 := api.containers[m.ID]
+	api.mu.Unlock()
+	if c1.req.HostConfig.NanoCpus != 0 || c1.req.HostConfig.Memory != 0 || c1.req.HostConfig.ShmSize != dockerShmLarge {
+		t.Fatalf("unlimited HostConfig = %+v", c1.req.HostConfig)
+	}
+
+	// Resize running container to capped 2 vCPU / 4 GiB, keeping all 3 volumes intact.
+	m2, err := h.Resize(ctx, m.ID, 2, 4096)
+	if err != nil {
+		t.Fatalf("Resize running -> capped: %v", err)
+	}
+	if m2.State != "running" || m2.CPU != 2 || m2.Memory != 4096 || m2.Endpoint == "" {
+		t.Fatalf("resized machine = %+v", m2)
+	}
+	api.mu.Lock()
+	c2 := api.containers[m2.ID]
+	for vname, v := range api.volumes {
+		if v.deleted {
+			t.Errorf("volume %q was deleted during Resize", vname)
+		}
+	}
+	api.mu.Unlock()
+	if c2.req.HostConfig.NanoCpus != 2_000_000_000 || c2.req.HostConfig.Memory != 4096*1024*1024 || len(c2.req.HostConfig.Mounts) != 3 {
+		t.Fatalf("resized HostConfig = %+v", c2.req.HostConfig)
+	}
+
+	// Pause, then resize back to unlimited (0:0) while paused; container stays paused.
+	if _, err := h.Pause(ctx, m2.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	m3, err := h.Resize(ctx, m2.ID, 0, 0)
+	if err != nil {
+		t.Fatalf("Resize paused -> unlimited: %v", err)
+	}
+	if m3.State != "paused" || m3.CPU != 0 || m3.Memory != 0 {
+		t.Fatalf("paused resized machine = %+v", m3)
+	}
+	api.mu.Lock()
+	c3 := api.containers[m3.ID]
+	api.mu.Unlock()
+	if c3.req.HostConfig.NanoCpus != 0 || c3.req.HostConfig.Memory != 0 || c3.req.HostConfig.ShmSize != dockerShmLarge {
+		t.Fatalf("unlimited resized HostConfig = %+v", c3.req.HostConfig)
 	}
 }

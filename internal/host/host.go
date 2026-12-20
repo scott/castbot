@@ -62,16 +62,18 @@ func (e *Failed) Unwrap() error { return ErrFailed }
 // CreateSpec is one machine. Env on the wire is only the control plane
 // URL, the agent id, and a one-time bootstrap token.
 type CreateSpec struct {
-	Name       string
-	AgentID    string
-	Image      string
-	Region     string
-	CPU        int
-	MemoryMiB  int
-	Idle       time.Duration
-	HTTPPort   int
-	ControlURL string
-	Bootstrap  string
+	Name            string
+	AgentID         string
+	Image           string
+	Region          string
+	CPU             int
+	MemoryMiB       int
+	CPUUnlimited    bool
+	MemoryUnlimited bool
+	Idle            time.Duration
+	HTTPPort        int
+	ControlURL      string
+	Bootstrap       string
 	// Tags are added after castbot and agent:<id>. The server adds
 	// castbot-inst:<id>. The live harness sets castbot-live.
 	Tags []string
@@ -182,17 +184,29 @@ type GuestSharer interface {
 	ShareGuestRead(ctx context.Context, id string) error
 }
 
-// HostInfo describes host-level display metadata for the UI.
+// HostInfo describes host-level display metadata and capabilities for the UI.
 type HostInfo struct {
-	Kind        string
-	RegionLabel string
-	ShowPricing bool
+	Kind             string
+	RegionLabel      string
+	ShowPricing      bool
+	FlexibleSizing   bool
+	CanResizeInPlace bool
+	HostCPU          int
+	HostMemoryMiB    int
+	PauseMode        string
 }
 
 // MetaProvider is an optional interface for hosts that report their kind,
-// region label, and pricing visibility.
+// region label, pricing visibility, and host capabilities.
 type MetaProvider interface {
 	HostMeta() HostInfo
+}
+
+// Resizer is an optional interface for hosts that can update CPU and memory
+// limits on an existing machine without creating a full archive replacement.
+// A zero cpu or memoryMiB removes that limit (shared host resources).
+type Resizer interface {
+	Resize(ctx context.Context, id string, cpu, memoryMiB int) (Machine, error)
 }
 
 // Unreadable is one archive path the guest could not read.

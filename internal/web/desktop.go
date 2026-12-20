@@ -23,12 +23,8 @@ const (
 	browserCard   = "The browser is yours. Finish the step, then give it back. Do not paste a password into the chat."
 )
 
-func isBrowserOnly(size string) bool {
-	return host.SupportsBrowser(size) && !host.SupportsDesktop(size)
-}
-
-func deskCopy(size string) (yours, back, closed, card string) {
-	if isBrowserOnly(size) {
+func (s *Server) deskCopy(size string) (yours, back, closed, card string) {
+	if s.isBrowserOnly(size) {
 		return browserYours, browserBack, browserClosed, browserCard
 	}
 	return deskYours, deskBack, deskClosed, deskCard
@@ -47,11 +43,11 @@ func (s *Server) desktopLive(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	if !host.SupportsBrowser(agent.Size) {
+	if !s.supportsBrowser(agent.Size) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
-	_, _, closedCopy, _ := deskCopy(agent.Size)
+	_, _, closedCopy, _ := s.deskCopy(agent.Size)
 	if !desksock.UpgradeRequested(r) {
 		writeText(w, http.StatusBadRequest, "Bad request\n")
 		return
@@ -88,7 +84,7 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	if !host.SupportsBrowser(agent.Size) {
+	if !s.supportsBrowser(agent.Size) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
@@ -97,7 +93,7 @@ func (s *Server) desktopControl(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusBadRequest, "Bad request\n")
 		return
 	}
-	yoursCopy, backCopy, closedCopy, _ := deskCopy(agent.Size)
+	yoursCopy, backCopy, closedCopy, _ := s.deskCopy(agent.Size)
 	held := action == "take"
 	note := yoursCopy
 	desk := "yours"
@@ -130,7 +126,7 @@ func (s *Server) desktopVision(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	if !host.SupportsBrowser(agent.Size) {
+	if !s.supportsBrowser(agent.Size) {
 		writeText(w, http.StatusNotFound, "Not found\n")
 		return
 	}
@@ -157,7 +153,7 @@ func (s *Server) desktopHandback(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	card := deskCard
 	if agent, err := s.store.GetAgent(r.Context(), userID, id); err == nil {
-		_, _, _, card = deskCopy(agent.Size)
+		_, _, _, card = s.deskCopy(agent.Size)
 	}
 	thread, err := s.store.DMThread(r.Context(), userID, id)
 	if s.missing(w, err) {
@@ -194,7 +190,7 @@ func writeDeskNote(w http.ResponseWriter, held bool, text string) {
 // returns the address and token for the computer socket.
 func (s *Server) desktopGuest(r *http.Request, userID, agentID string) (host.AgentHost, string, string, error) {
 	agent, err := s.store.GetAgent(r.Context(), userID, agentID)
-	if err != nil || !host.SupportsBrowser(agent.Size) {
+	if err != nil || !s.supportsBrowser(agent.Size) {
 		return nil, "", "", host.ErrGuest
 	}
 	if s.replacing(r.Context(), userID, agentID) {

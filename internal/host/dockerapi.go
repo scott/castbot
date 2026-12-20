@@ -172,6 +172,27 @@ func redactAll(msg string, secrets ...string) string {
 	return msg
 }
 
+type dockerSystemInfo struct {
+	NCPU     int   `json:"NCPU"`
+	MemTotal int64 `json:"MemTotal"`
+}
+
+func (c *dockerClient) systemInfo(ctx context.Context) (dockerSystemInfo, error) {
+	res, err := c.do(ctx, http.MethodGet, "/info", nil)
+	if err != nil {
+		return dockerSystemInfo{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return dockerSystemInfo{}, c.apiErr(res)
+	}
+	var out dockerSystemInfo
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&out); err != nil {
+		return dockerSystemInfo{}, err
+	}
+	return out, nil
+}
+
 type dockerNetwork struct {
 	ID     string            `json:"Id"`
 	Name   string            `json:"Name"`
@@ -446,7 +467,17 @@ type dockerContainerInspect struct {
 	Name            string                `json:"Name"`
 	State           dockerContainerState  `json:"State"`
 	Config          dockerContainerConfig `json:"Config"`
+	HostConfig      dockerHostConfig      `json:"HostConfig"`
+	Mounts          []dockerInspectMount  `json:"Mounts"`
 	NetworkSettings dockerNetworkSettings `json:"NetworkSettings"`
+}
+
+type dockerInspectMount struct {
+	Type        string `json:"Type"`
+	Name        string `json:"Name"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	RW          bool   `json:"RW"`
 }
 
 type dockerContainerState struct {
@@ -461,8 +492,10 @@ type dockerContainerState struct {
 }
 
 type dockerContainerConfig struct {
-	Image  string            `json:"Image"`
-	Labels map[string]string `json:"Labels"`
+	Image        string              `json:"Image"`
+	Env          []string            `json:"Env"`
+	Labels       map[string]string   `json:"Labels"`
+	ExposedPorts map[string]struct{} `json:"ExposedPorts"`
 }
 
 type dockerNetworkSettings struct {

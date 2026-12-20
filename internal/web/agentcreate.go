@@ -241,7 +241,7 @@ func (s *Server) createRequestedAgent(ctx context.Context, user store.User, call
 		Instructions: instructionsFor(chosen, job, desc),
 		Job:          job,
 		Model:        model,
-		Size:         createSize,
+		Size:         s.defaultNewAgentSize(),
 		Idle:         createIdle,
 		HasKey:       true,
 	}

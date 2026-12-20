@@ -73,9 +73,9 @@ func shootDockerUI(t *testing.T, browser context.Context, dir string, width, hei
 			if code != http.StatusSeeOther {
 				t.Fatalf("edit status %d", code)
 			}
-			needle = `(function(){var t=document.body.innerText||'';return t.indexOf('Small')>=0&&t.indexOf('1 vCPU / 2 GiB')>=0&&t.indexOf('Medium')>=0&&t.indexOf('Large')>=0&&t.indexOf('$0.')<0&&t.indexOf('mkc1')<0&&t.indexOf('\u2014')<0;})()`
+			needle = `(function(){var t=document.body.innerText||'';return t.indexOf('Machine resources')>=0&&t.indexOf('Docker host: 4 vCPU / 8 GiB.')>=0&&t.indexOf('$0.')<0&&t.indexOf('mkc1')<0&&t.indexOf('\u2014')<0;})()`
 		} else {
-			needle = `(function(){var t=document.body.innerText||'';return t.indexOf('Scout')>=0&&t.indexOf('Small, 1 vCPU / 2 GiB')>=0&&t.indexOf('$0.')<0&&t.indexOf('an hour while running')<0&&t.indexOf('mkc1')<0&&t.indexOf('\u2014')<0;})()`
+			needle = `(function(){var t=document.body.innerText||'';return t.indexOf('Scout')>=0&&t.indexOf('Shared host (no limit)')>=0&&t.indexOf('$0.')<0&&t.indexOf('an hour while running')<0&&t.indexOf('mkc1')<0&&t.indexOf('\u2014')<0;})()`
 		}
 		targetPath = "/new-agent"
 	case "machine":
@@ -83,7 +83,7 @@ func shootDockerUI(t *testing.T, browser context.Context, dir string, width, hei
 		readyMachine(t, h, df.Fake, agent, "ctr-docker-ui", "running")
 		h.st.SetNow(func() time.Time { return when.Add(time.Hour) })
 		targetPath = "/agents/" + agent.ID + "?panel=machine"
-		needle = `(function(){var t=document.body.innerText||'';return t.indexOf('local')>=0&&t.indexOf('State from the machine host.')>=0&&t.indexOf('Checks the machine with the machine host.')>=0&&t.indexOf('mkc1')<0&&t.indexOf('cloud API')<0&&t.indexOf('$0.')<0&&t.indexOf('An estimate, not a bill.')<0&&t.indexOf('\u2014')<0;})()`
+		needle = `(function(){var t=document.body.innerText||'';return t.indexOf('Docker (4 vCPU / 8 GiB)')>=0&&t.indexOf('Resource limits')>=0&&t.indexOf('State from Docker.')>=0&&t.indexOf('Checks the container with Docker.')>=0&&t.indexOf('Upgrade to Large')<0&&t.indexOf('A machine cannot change size in place')<0&&t.indexOf('mkc1')<0&&t.indexOf('cloud API')<0&&t.indexOf('$0.')<0&&t.indexOf('An estimate, not a bill.')<0&&t.indexOf('\u2014')<0;})()`
 	}
 
 	ts := httptest.NewTLSServer(h.srv.Handler())

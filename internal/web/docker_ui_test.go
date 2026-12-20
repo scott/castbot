@@ -16,18 +16,50 @@ import (
 
 type dockerMetaFake struct {
 	*host.Fake
+	hostCPU    int
+	hostMemMiB int
+	pauseMode  string
+	resizeHits int
+	lastCPU    int
+	lastMem    int
 }
 
 func newDockerMetaFake() *dockerMetaFake {
-	return &dockerMetaFake{Fake: host.NewFake()}
+	return &dockerMetaFake{
+		Fake:       host.NewFake(),
+		hostCPU:    4,
+		hostMemMiB: 8192,
+		pauseMode:  "stop",
+	}
 }
 
 func (d *dockerMetaFake) HostMeta() host.HostInfo {
 	return host.HostInfo{
-		Kind:        "docker",
-		RegionLabel: "local",
-		ShowPricing: false,
+		Kind:             "docker",
+		RegionLabel:      "Docker",
+		ShowPricing:      false,
+		FlexibleSizing:   true,
+		CanResizeInPlace: true,
+		HostCPU:          d.hostCPU,
+		HostMemoryMiB:    d.hostMemMiB,
+		PauseMode:        d.pauseMode,
 	}
+}
+
+func (d *dockerMetaFake) Resize(_ context.Context, id string, cpu, memoryMiB int) (host.Machine, error) {
+	d.resizeHits++
+	d.lastCPU = cpu
+	d.lastMem = memoryMiB
+	m := d.Fake.Machines[id]
+	if m.ID == "" {
+		m = host.Machine{ID: id, State: "running", Endpoint: "http://127.0.0.1:49200"}
+	}
+	m.ID = id + "-resized"
+	m.CPU = cpu
+	m.Memory = memoryMiB
+	m.Region = "Docker"
+	d.Fake.Machines[m.ID] = m
+	return m, nil
 }
 
 func TestCastletHandlerIsolation(t *testing.T) {
@@ -129,7 +161,7 @@ func TestDockerModeUIAndMicroVMCompatibility(t *testing.T) {
 		h.login("docker-ui@example.com", "correct-horse-1", sess, ip, false)
 		addModelKey(t, h, user.ID)
 
-		// 1. Create-agent card and edit form omit USD pricing and show clean CPU/RAM size labels.
+		// 1. Create-agent card defaults to Shared host and edit form shows flexible CPU/RAM inputs.
 		code, _, hdr := h.do(http.MethodPost, "/new-agent/describe", h.form(urlValues("Make an agent called Scout that checks docs.")), ip, nil)
 		cardBody := html.UnescapeString(follow(t, h, ip, code, hdr))
 		for _, banned := range []string{"$0.039", "$0.078", "$0.312", "$0.01", "$0.02", "$0.08", "an hour while running", "a day while paused"} {
@@ -137,43 +169,60 @@ func TestDockerModeUIAndMicroVMCompatibility(t *testing.T) {
 				t.Fatalf("docker setup card leaked pricing copy %q", banned)
 			}
 		}
-		if !strings.Contains(cardBody, "Small, 1 vCPU / 2 GiB") {
-			t.Fatalf("docker setup card missing size label")
+		if !strings.Contains(cardBody, "Shared host (no limit)") {
+			t.Fatalf("docker setup card missing Shared host label")
 		}
 
 		code, _, hdr = h.do(http.MethodPost, "/new-agent/edit", h.form(nil), ip, nil)
 		editBody := html.UnescapeString(follow(t, h, ip, code, hdr))
 		for _, want := range []string{
-			"Small · 1 vCPU / 2 GiB",
-			"Medium · 2 vCPU / 4 GiB",
-			"Large · 8 vCPU / 16 GiB",
+			"Machine resources",
+			`name="cpu"`,
+			`name="memory_gib"`,
+			"Docker host: 4 vCPU / 8 GiB.",
+			"Leave blank to share host resources.",
 		} {
 			if !strings.Contains(editBody, want) {
 				t.Fatalf("docker edit card missing %q", want)
 			}
 		}
-		for _, banned := range []string{"$0.039/h", "$0.078/h", "$0.312/h"} {
+		for _, banned := range []string{"$0.039/h", "$0.078/h", "$0.312/h", "Small · 1 vCPU / 2 GiB", "Large · 8 vCPU / 16 GiB", "Size and idle time are fixed once the machine exists."} {
 			if strings.Contains(editBody, banned) {
-				t.Fatalf("docker edit card leaked pricing %q", banned)
+				t.Fatalf("docker edit card leaked MicroVM copy %q", banned)
 			}
 		}
 
-		// 2. Provisioning an agent sends Region="local" to the host.
+		// Exceeding host CPU on create save shows a clear validation error.
+		saveVals := urlValues("")
+		saveVals.Del("body")
+		saveVals.Set("name", "Scout")
+		saveVals.Set("job", "Checks docs")
+		saveVals.Set("instructions", "Check docs")
+		saveVals.Set("cpu", "8")
+		saveVals.Set("memory_gib", "4")
+		code, _, hdr = h.do(http.MethodPost, "/new-agent/save", h.form(saveVals), ip, nil)
+		badSave := html.UnescapeString(follow(t, h, ip, code, hdr))
+		if !strings.Contains(badSave, "CPU limit cannot exceed this host's 4 vCPU.") {
+			t.Fatalf("expected host CPU cap error, code=%d", code)
+		}
+
+		// 2. Provisioning an agent sends Region="Docker" to the host.
 		agent := makeAgent(t, h.st, user.ID, "Atlas")
 		code, _, _ = h.do(http.MethodPost, "/agents/"+agent.ID+"/machine", h.form(nil), ip, nil)
 		if code != http.StatusSeeOther && code != http.StatusOK {
 			t.Fatalf("provision status = %d", code)
 		}
 		h.srv.prov.Wait()
-		if gotRegion != "local" {
-			t.Fatalf("CreateSpec.Region = %q, want local", gotRegion)
+		if gotRegion != "Docker" {
+			t.Fatalf("CreateSpec.Region = %q, want Docker", gotRegion)
 		}
 
-		// 3. Running workspace header and machine panel show "local" and omit mkc1 / USD pricing / cloud API.
+		// 3. Running workspace header and machine panel show Docker host capacity, container ID,
+		// flexible Resource limits form, and omit MicroVM upgrade/pricing/cloud copy.
 		when := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
 		h.st.SetNow(func() time.Time { return when })
 		readyAgent := makeAgent(t, h.st, user.ID, "Beacon")
-		readyMachine(t, h, df.Fake, readyAgent, "ctr-beacon", "running")
+		readyMachine(t, h, df.Fake, readyAgent, "ctr-beacon-123456", "running")
 		h.st.SetNow(func() time.Time { return when.Add(time.Hour) })
 
 		code, body, _ := h.do(http.MethodGet, "/agents/"+readyAgent.ID+"?panel=machine", "", ip, nil)
@@ -182,11 +231,16 @@ func TestDockerModeUIAndMicroVMCompatibility(t *testing.T) {
 		}
 		shown := html.UnescapeString(body)
 		for _, want := range []string{
-			"local · 1 vCPU / 2 GiB",
+			"Docker · 1 vCPU / 2 GiB",
 			`id="machine-region"`,
-			">local<",
-			"State from the machine host. Checking it does not wake the machine.",
-			"Checks the machine with the machine host. This does not wake it.",
+			"Docker (4 vCPU / 8 GiB)",
+			`id="machine-container"`,
+			"ctr-beacon-1",
+			`id="docker-resize-form"`,
+			"Resource limits",
+			"Save resources",
+			"State from Docker. Checking it does not wake the machine.",
+			"Checks the container with Docker. This does not wake it.",
 		} {
 			if !strings.Contains(shown, want) {
 				t.Fatalf("docker machine panel missing %q", want)
@@ -199,16 +253,68 @@ func TestDockerModeUIAndMicroVMCompatibility(t *testing.T) {
 			"$0.00",
 			"An estimate, not a bill.",
 			"cloud API",
+			"cloud token",
+			"A machine cannot change size in place.",
+			"Upgrade to Medium",
+			"Upgrade to Large",
 		} {
 			if strings.Contains(shown, banned) {
 				t.Fatalf("docker machine panel leaked %q", banned)
 			}
 		}
 
-		// 4. Settings usage card hides DO cost lines in Docker mode.
+		// 3b. In-place Docker resize updates limits up, down, and to Shared host (0:0),
+		// unlocking Browser/Computer based on effective host memory, and rejects limits > host.
+		resizeVals := urlValues("")
+		resizeVals.Del("body")
+		resizeVals.Set("cpu", "8")
+		resizeVals.Set("memory_gib", "4")
+		code, badResize, _ := h.do(http.MethodPost, "/agents/"+readyAgent.ID+"/machine/resize", h.form(resizeVals), ip, nil)
+		if code != http.StatusBadRequest || !strings.Contains(html.UnescapeString(badResize), "CPU limit cannot exceed this host's 4 vCPU.") {
+			t.Fatalf("over-capacity resize got %d", code)
+		}
+
+		resizeVals.Set("cpu", "2")
+		resizeVals.Set("memory_gib", "4")
+		code, _, _ = h.do(http.MethodPost, "/agents/"+readyAgent.ID+"/machine/resize", h.form(resizeVals), ip, nil)
+		if code != http.StatusSeeOther {
+			t.Fatalf("in-place resize to 2:4096 status = %d", code)
+		}
+		h.srv.prov.Wait()
+		if df.resizeHits != 1 || df.lastCPU != 2 || df.lastMem != 4096 {
+			t.Fatalf("Resizer got hits=%d cpu=%d mem=%d", df.resizeHits, df.lastCPU, df.lastMem)
+		}
+		updated, err := h.st.GetAgent(context.Background(), user.ID, readyAgent.ID)
+		if err != nil || updated.Size != "2:4096" {
+			t.Fatalf("updated agent size = %q (%v), want 2:4096", updated.Size, err)
+		}
+
+		// Resize to Shared host (blank CPU and memory = 0:0) unlocks Computer on 8 GiB host.
+		resizeVals.Set("cpu", "")
+		resizeVals.Set("memory_gib", "")
+		code, _, _ = h.do(http.MethodPost, "/agents/"+readyAgent.ID+"/machine/resize", h.form(resizeVals), ip, nil)
+		if code != http.StatusSeeOther {
+			t.Fatalf("in-place resize to 0:0 status = %d", code)
+		}
+		h.srv.prov.Wait()
+		if df.resizeHits != 2 || df.lastCPU != 0 || df.lastMem != 0 {
+			t.Fatalf("Resizer unlimited got hits=%d cpu=%d mem=%d", df.resizeHits, df.lastCPU, df.lastMem)
+		}
+		code, sharedPanel, _ := h.do(http.MethodGet, "/agents/"+readyAgent.ID+"?panel=machine", "", ip, nil)
+		if code != http.StatusOK || !strings.Contains(html.UnescapeString(sharedPanel), "Shared host") || !strings.Contains(html.UnescapeString(sharedPanel), "Computer") {
+			t.Fatalf("shared host panel missing Shared host or Computer tab (status=%d)", code)
+		}
+
+		// 4. Settings usage card hides DO cost lines and shows Docker host summary.
 		code, setBody, _ := h.do(http.MethodGet, "/settings", "", ip, nil)
 		if code != http.StatusOK {
 			t.Fatalf("settings status = %d", code)
+		}
+		setText := html.UnescapeString(setBody)
+		for _, want := range []string{"Docker (this host) · 4 vCPU / 8 GiB", "in its own Docker container"} {
+			if !strings.Contains(setText, want) {
+				t.Fatalf("docker settings missing %q", want)
+			}
 		}
 		for _, banned := range []string{`id="month-total"`, "$0.04", "$0.00", "An estimate, not a bill."} {
 			if strings.Contains(setBody, banned) {
@@ -225,21 +331,32 @@ func TestDockerModeUIAndMicroVMCompatibility(t *testing.T) {
 			t.Fatalf("docker cli export missing provider=docker")
 		}
 
-		// 6. Machine refresh tool uses neutral wording in Docker mode.
+		// 6. Machine refresh tool uses Docker wording in Docker mode.
 		text, failed := h.srv.runMachineTool(context.Background(), user, readyAgent, machinetool.ToolRefresh, "")
 		if failed {
 			t.Fatalf("refresh tool failed: %q", text)
 		}
-		if !strings.Contains(text, "Checks the machine with the machine host. This does not wake it.") || strings.Contains(text, "cloud API") {
+		if !strings.Contains(text, "Checks the container with Docker. This does not wake it.") || strings.Contains(text, "cloud API") {
 			t.Fatalf("docker refresh tool copy = %q", text)
 		}
 
-		// 7. Cross-user authorization: another user cannot read user's agent/machine panel.
-		_, otherSess := h.account("other-docker@example.com", "Bob", "correct-horse-2")
-		h.login("other-docker@example.com", "correct-horse-2", otherSess, "203.0.113.72:9", false)
+		// 7. Cross-user authorization: another user cannot read or resize user's Docker machine.
+		_, otherSess := h.account("other-docker@example.com", "Bob", "correct-horse-1")
+		h.login("other-docker@example.com", "correct-horse-1", otherSess, "203.0.113.72:9", false)
 		code, _, _ = h.do(http.MethodGet, "/agents/"+readyAgent.ID+"?panel=machine", "", "203.0.113.72:9", nil)
 		if code != http.StatusNotFound {
 			t.Fatalf("cross-user docker machine panel status = %d, want 404", code)
+		}
+		otherResize := urlValues("")
+		otherResize.Del("body")
+		otherResize.Set("cpu", "1")
+		otherResize.Set("memory_gib", "2")
+		code, _, _ = h.do(http.MethodPost, "/agents/"+readyAgent.ID+"/machine/resize", h.form(otherResize), "203.0.113.72:9", nil)
+		if code != http.StatusNotFound {
+			t.Fatalf("cross-user docker resize status = %d, want 404", code)
+		}
+		if df.resizeHits != 2 {
+			t.Fatalf("cross-user resize mutated host (hits=%d)", df.resizeHits)
 		}
 	})
 

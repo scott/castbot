@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -413,11 +414,10 @@ func (s *Store) SetAgentModel(ctx context.Context, userID, agentID, model string
 }
 
 // SetAgentSize changes the saved machine size for one of the caller's agents.
-// The live machine stays the size it was created at until a replace.
+// Accepts fixed MicroVM sizes (1:2048, 2:4096, 8:16384) and flexible Docker
+// sizes ("cpu:memoryMiB", where 0 means unlimited/shared host).
 func (s *Store) SetAgentSize(ctx context.Context, userID, id, size string) error {
-	switch size {
-	case "1:2048", "2:4096", "8:16384":
-	default:
+	if !validAgentSize(size) {
 		return ErrInvalid
 	}
 	if _, err := s.GetAgent(ctx, userID, id); err != nil {
@@ -428,6 +428,25 @@ func (s *Store) SetAgentSize(ctx context.Context, userID, id, size string) error
 		return err
 	}
 	return rowsAffected(res)
+}
+
+func validAgentSize(size string) bool {
+	parts := strings.Split(size, ":")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return false
+	}
+	cpu, err := strconv.Atoi(parts[0])
+	if err != nil || cpu < 0 || cpu > 256 || strconv.Itoa(cpu) != parts[0] {
+		return false
+	}
+	mem, err := strconv.Atoi(parts[1])
+	if err != nil || mem < 0 || mem > 1048576 || strconv.Itoa(mem) != parts[1] {
+		return false
+	}
+	if mem > 0 && mem < 512 {
+		return false
+	}
+	return true
 }
 
 // UpdateAgent changes the title of one of the caller's agents.
