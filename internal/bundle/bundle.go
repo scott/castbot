@@ -95,11 +95,77 @@ func safeExtra(name string) bool {
 	if name == agentskill.SkillFile || name == routinetool.SkillFile || name == secretask.SkillFile || name == selftool.SkillFile || name == grouptool.SkillFile || name == machinetool.SkillFile || name == chattool.SkillFile || name == settingstool.SkillFile || name == pagetool.SkillFile || name == desktoptool.SkillFile || name == docstool.SkillFile || name == memorytool.SkillFile {
 		return true
 	}
+	if _, ok := IsCustomSkillFile(name); ok {
+		return true
+	}
 	rest, ok := strings.CutPrefix(name, "mcp/")
 	if !ok || rest == "" || strings.Contains(rest, "/") {
 		return false
 	}
 	return strings.HasSuffix(rest, ".yaml")
+}
+
+// ValidCustomSkillSlug reports whether slug is a safe, non-builtin custom
+// skill slug (2 to 48 lowercase ASCII letters, digits, and single hyphens).
+func ValidCustomSkillSlug(slug string) bool {
+	if len(slug) < 2 || len(slug) > 48 {
+		return false
+	}
+	if isBuiltinSkillSlug(slug) {
+		return false
+	}
+	prevHyphen := false
+	for i := 0; i < len(slug); i++ {
+		c := slug[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			prevHyphen = false
+			continue
+		}
+		if c == '-' && i > 0 && i < len(slug)-1 && !prevHyphen {
+			prevHyphen = true
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isBuiltinSkillSlug(slug string) bool {
+	switch slug {
+	case agentskill.SkillName, routinetool.SkillName, secretask.SkillName,
+		selftool.SkillName, grouptool.SkillName, machinetool.SkillName,
+		chattool.SkillName, settingstool.SkillName, pagetool.SkillName,
+		desktoptool.SkillName, docstool.SkillName, memorytool.SkillName:
+		return true
+	default:
+		return false
+	}
+}
+
+// CustomSkillFile returns the bundle path skills/<slug>/SKILL.md when slug is
+// a valid custom skill slug.
+func CustomSkillFile(slug string) (string, bool) {
+	if !ValidCustomSkillSlug(slug) {
+		return "", false
+	}
+	return "skills/" + slug + "/SKILL.md", true
+}
+
+// IsCustomSkillFile reports whether name is a validated custom skill path of
+// the form skills/<slug>/SKILL.md and returns the slug.
+func IsCustomSkillFile(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "skills/")
+	if !ok {
+		return "", false
+	}
+	slug, ok := strings.CutSuffix(rest, "/SKILL.md")
+	if !ok || strings.Contains(slug, "/") {
+		return "", false
+	}
+	if !ValidCustomSkillSlug(slug) {
+		return "", false
+	}
+	return slug, true
 }
 
 func write(tw *tar.Writer, name string, body []byte) error {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/scott/castbot/internal/agentfile"
 	"github.com/scott/castbot/internal/agentskill"
+	"github.com/scott/castbot/internal/bundle"
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/host"
@@ -1007,6 +1008,13 @@ func (s *Server) storeBundle(ctx context.Context, userID, agentID string, spec c
 	version = stamp + "-" + version
 	prepared := agentskill.Apply(string(raw))
 	files := connect.ShimFiles(allMCP)
+	if existing, berr := s.store.LatestBundle(ctx, userID, agentID); berr == nil {
+		for name, body := range existing.Extras {
+			if _, ok := bundle.IsCustomSkillFile(name); ok {
+				files[name] = body
+			}
+		}
+	}
 	for name, body := range agentskill.BundleFiles() {
 		files[name] = body
 	}

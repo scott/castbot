@@ -274,6 +274,8 @@ type page struct {
 	CLITokens           []cliTokView
 	Threads             []threadView
 	ThreadID            string
+	CanSaveThread       bool
+	SaveThread          saveThreadView
 	RosterNote          string
 	Cards               []cardView
 	SecretCards         []cardView
@@ -347,6 +349,8 @@ func finish(p page) page {
 		p.Nav = "agents"
 	case "create":
 		p.BodyClass = "p-chat"
+	case "save-thread":
+		p.BodyClass = "p-main no-bnav"
 	case "chat":
 		p.BodyClass = "p-chat"
 		if (p.Pane || p.Panel != "" || p.Vault.Panel) && !p.Run.On {

@@ -151,6 +151,7 @@ type Server struct {
 	uploadLog  []string
 
 	describe  DescribeClient
+	threadSum ThreadSummarizer
 	bootFor   time.Duration
 	greetMu   sync.Mutex
 	greetRuns map[string]struct{}
@@ -653,6 +654,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /agents/{id}", s.chat)
 	mux.HandleFunc("GET /agents/{id}/feed", s.chatFeed)
+	mux.HandleFunc("GET /agents/{id}/threads/{thread}/save", s.saveThreadPage)
+	mux.HandleFunc("POST /agents/{id}/threads/{thread}/save-skill", s.saveThreadSkill)
 	mux.HandleFunc("GET /agents/{id}/edit", s.editAgent)
 	mux.HandleFunc("POST /agents/{id}/edit", s.saveAgent)
 	mux.HandleFunc("POST /agents/{id}/import", s.importAgent)

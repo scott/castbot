@@ -128,6 +128,7 @@ func serveBundle(yaml, instructions string, extras map[string]string, stored []b
 
 func serveBundleWithVision(yaml, instructions string, extras map[string]string, stored []byte, storedSum string, visionOn bool) ([]byte, string) {
 	yaml = memorytool.Apply(docstool.Apply(desktoptool.ApplyWithVision(pagetool.Apply(settingstool.Apply(chattool.Apply(machinetool.Apply(grouptool.Apply(selftool.Apply(secretask.Apply(routinetool.Apply(agentskill.Apply(yaml))))))))), visionOn)))
+	yaml = registerAllCustomSkillsYAML(yaml, extras)
 	notes := memorytool.Instructions(docstool.Instructions(desktoptool.Instructions(pagetool.Instructions(settingstool.Instructions(chattool.Instructions(machinetool.Instructions(grouptool.Instructions(selftool.Instructions(secretask.Instructions(routinetool.Instructions(agentskill.Instructions(instructions))))))))))))
 	extras = memorytool.MergeExtras(docstool.MergeExtras(desktoptool.MergeExtras(pagetool.MergeExtras(settingstool.MergeExtras(chattool.MergeExtras(machinetool.MergeExtras(grouptool.MergeExtras(selftool.MergeExtras(secretask.MergeExtras(routinetool.MergeExtras(agentskill.MergeExtras(extras))))))))))))
 	raw, sum, err := bundle.ArchiveFiles(yaml, notes, extras)
