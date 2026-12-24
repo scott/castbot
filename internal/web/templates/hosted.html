@@ -37,6 +37,23 @@
 {{if eq .Kind "stats"}}<ul class="hosted-stats">{{range .Items}}<li><span>{{.Label}}</span><strong>{{.Value}}</strong>{{if .Note}}<em>{{.Note}}</em>{{end}}</li>{{end}}</ul>{{end}}
 {{if eq .Kind "table"}}<div class="hosted-scroll">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}<table class="hosted-table"><thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr{{if .When}} data-when="{{.When}}"{{end}}{{if .Hidden}} hidden{{end}}>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
 {{if eq .Kind "chart"}}<div class="hosted-scroll hosted-chart">{{if .Caption}}<p class="hosted-cap">{{.Caption}}</p>{{end}}{{.SVG}}</div>{{end}}
+{{if and (eq .Kind "action") .Action}}
+<form class="hosted-action" method="post" action="{{.Action.ActionURL}}" hx-post="{{.Action.ActionURL}}" hx-target="#page-act-{{.Action.ID}}" hx-swap="innerHTML">
+<input type="hidden" name="csrf" value="{{.Action.CSRF}}">
+<div class="hosted-action-h"><h3>{{.Action.Title}}</h3>{{if .Action.Description}}<p class="hosted-action-sub">{{.Action.Description}}</p>{{end}}</div>
+{{range .Action.Fields}}
+{{if eq .Kind "text"}}
+<label class="fld">{{.Label}}<input type="text" name="{{.Name}}" maxlength="{{.MaxLength}}" placeholder="{{.Placeholder}}"{{if .Required}} required{{end}}></label>
+{{else if eq .Kind "select"}}
+<label class="fld">{{.Label}}<select name="{{.Name}}"{{if .Required}} required{{end}}>{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+{{else if eq .Kind "checkbox"}}
+<label class="hosted-check"><input type="checkbox" name="{{.Name}}" value="1"{{if .Required}} required{{end}}><span>{{.Label}}</span></label>
+{{end}}
+{{end}}
+<div class="hosted-action-f"><button class="btn sm pri" type="submit">{{.Action.Submit}}</button></div>
+<div class="hosted-act-slot" id="page-act-{{.Action.ID}}"></div>
+</form>
+{{end}}
 </section>
 {{end}}
 {{end}}
@@ -64,8 +81,19 @@
 <p>Agents</p>
 {{range .Owner.Agents}}<label><input type="checkbox" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}> <span>{{.Label}}</span></label>{{end}}
 </div>
+<div class="hosted-action-perm">
+<input type="hidden" name="allow_member_actions_present" value="1">
+<label class="hosted-check"><input type="checkbox" name="allow_member_actions" value="1"{{if .Owner.AllowMemberActions}} checked{{end}}><span>Allow permitted workspace members to run page actions (runs as untrusted shared turn)</span></label>
+</div>
 <button class="btn sm" type="submit">Save sharing</button>
 </form>
+{{if .Owner.Actions}}
+<div class="hosted-action-list">
+<h4>Interactive actions on this page</h4>
+<ul class="tight">{{range .Owner.Actions}}<li><b>{{.Title}}</b> (<code>{{.ID}}</code>, target: {{.Target}}, {{.FieldCount}} fields)</li>{{end}}</ul>
+<p class="fineprint">Actions are never shown or executable on public /p/ links.</p>
+</div>
+{{end}}
 <div class="hosted-link">
 <label>Link<input readonly value="{{.Owner.Link}}"></label>
 <button class="btn sm" type="button" data-copy="{{.Owner.Link}}">Copy link</button>

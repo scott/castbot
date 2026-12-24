@@ -11,7 +11,7 @@ import (
 // untrusted ingress source that must never invoke owner-scoped control-plane tools.
 func isUntrustedOrigin(origin string) bool {
 	switch strings.ToLower(strings.TrimSpace(origin)) {
-	case "webhook", "slack", "telegram", "email":
+	case "webhook", "slack", "telegram", "email", "page_action_member":
 		return true
 	default:
 		return false

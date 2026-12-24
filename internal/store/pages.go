@@ -42,17 +42,18 @@ const (
 
 // Page is one hosted report. Body is empty on list results.
 type Page struct {
-	ID          string
-	WorkspaceID string
-	UserID      string
-	AgentID     string
-	Title       string
-	Token       string
-	Visibility  string
-	Body        string
-	Revision    int
-	CreatedAt   string
-	UpdatedAt   string
+	ID                 string
+	WorkspaceID        string
+	UserID             string
+	AgentID            string
+	Title              string
+	Token              string
+	Visibility         string
+	AllowMemberActions bool
+	Body               string
+	Revision           int
+	CreatedAt          string
+	UpdatedAt          string
 }
 
 // PageGrant is one person or agent who can read an invited page.
@@ -63,9 +64,39 @@ type PageGrant struct {
 	GranteeID string
 }
 
-const pageSelect = `SELECT id, workspace_id, user_id, agent_id, title, token, visibility, body, revision, created_at, updated_at FROM pages`
+const pageSelect = `SELECT id, workspace_id, user_id, agent_id, title, token, visibility, allow_member_actions, body, revision, created_at, updated_at FROM pages`
 
-const pageListSelect = `SELECT id, workspace_id, user_id, agent_id, title, token, visibility, '', revision, created_at, updated_at FROM pages`
+const pageListSelect = `SELECT id, workspace_id, user_id, agent_id, title, token, visibility, allow_member_actions, '', revision, created_at, updated_at FROM pages`
+
+func (s *Store) migrateV56() error {
+	if err := s.ensureColumn("pages", "allow_member_actions", `ALTER TABLE pages ADD COLUMN allow_member_actions INTEGER NOT NULL DEFAULT 0 CHECK (allow_member_actions IN (0, 1))`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (56) ON CONFLICT(version) DO NOTHING`)
+	return err
+}
+
+// SetPageMemberActions updates whether permitted workspace members can invoke
+// interactive action blocks on this page. Owner-only (scoped by user_id).
+func (s *Store) SetPageMemberActions(ctx context.Context, userID, key string, allow bool) (Page, error) {
+	current, err := s.ownedPage(ctx, userID, "", key)
+	if err != nil {
+		return Page{}, err
+	}
+	flag := 0
+	if allow {
+		flag = 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE pages SET allow_member_actions = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+		flag, s.stamp(s.Now()), current.ID, userID)
+	if err != nil {
+		return Page{}, err
+	}
+	if err := rowsAffected(res); err != nil {
+		return Page{}, err
+	}
+	return s.pageByID(ctx, userID, current.ID)
+}
 
 // CreatePage stores revision 1 as a private page for this agent.
 func (s *Store) CreatePage(ctx context.Context, userID, agentID, title, body string) (Page, error) {
@@ -684,7 +715,7 @@ func (s *Store) listPages(ctx context.Context, query string, args ...any) ([]Pag
 }
 
 func pageScan(row *Page) []any {
-	return []any{&row.ID, &row.WorkspaceID, &row.UserID, &row.AgentID, &row.Title, &row.Token, &row.Visibility, &row.Body, &row.Revision, &row.CreatedAt, &row.UpdatedAt}
+	return []any{&row.ID, &row.WorkspaceID, &row.UserID, &row.AgentID, &row.Title, &row.Token, &row.Visibility, &row.AllowMemberActions, &row.Body, &row.Revision, &row.CreatedAt, &row.UpdatedAt}
 }
 
 func insertPageGrant(ctx context.Context, tx *sql.Tx, row Page, kind, grantee, stamp string) error {

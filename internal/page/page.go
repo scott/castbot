@@ -39,6 +39,16 @@ const (
 	MaxControls = 6
 	// MaxOptions is the most choices on one control.
 	MaxOptions = 8
+	// MaxActions is the most interactive action forms on one page.
+	MaxActions = 6
+	// MaxActionFields is the most fields inside one action block.
+	MaxActionFields = 8
+	// MaxActionOptions is the most options on one select field.
+	MaxActionOptions = 12
+	// MaxActionPrompt is the longest prompt template on an agent action, in bytes.
+	MaxActionPrompt = 2000
+	// MaxActionFieldText is the maximum allowed max_length on a text field.
+	MaxActionFieldText = 500
 	// MaxTitle is the longest page title, in runes.
 	MaxTitle = 80
 )
@@ -68,7 +78,8 @@ func Example() string {
     {"type": "stats", "items": [{"label": "Trials", "value": "12", "note": "30 days"}]},
     {"type": "table", "caption": "By day", "columns": ["Day", "Trials"], "rows": [{"cells": ["Mon", "3"], "when": {"range": "7 days"}}, {"cells": ["Tue", "4"]}]},
     {"type": "chart", "kind": "bar", "title": "Trials", "x": "Day", "y": "Count", "series": [{"name": "Trials", "points": [{"x": "Mon", "y": 3}, {"x": "Tue", "y": 4}]}]},
-    {"type": "control", "id": "range", "label": "Range", "options": ["7 days", "30 days"]}
+    {"type": "control", "id": "range", "label": "Range", "options": ["7 days", "30 days"]},
+    {"type": "action", "id": "follow_up", "title": "Request follow-up", "description": "Ask this agent to investigate a metric.", "submit": "Send to agent", "target": "agent", "prompt": "Investigate {{topic}} (priority: {{priority}}, notify: {{notify}}).", "fields": [{"id": "topic", "label": "Topic", "kind": "text", "required": true, "placeholder": "Trials drop on Mon", "max_length": 160}, {"id": "priority", "label": "Priority", "kind": "select", "options": ["Normal", "High"]}, {"id": "notify", "label": "Send summary alert", "kind": "checkbox"}]}
   ]
 }`
 }
@@ -78,6 +89,8 @@ func Shape() string {
 	return `The document is one JSON object. v is 1. blocks has 1 to 40 objects. No other keys are allowed.
 
 markdown has text, up to 8 KiB. callout has tone (note or warn) and text, up to 500 characters. stats has items, 1 to 6, each with label and value (up to 40 characters) and an optional note (up to 80). table has an optional caption, columns (1 to 8 names), and rows (1 to 100). Each row has cells, one string per column, and no other keys. chart has kind (bar or line), an optional title, x, and y, and series (1 to 4). Each series has name and points (1 to 60). Each point has x and a number y. control has id, label, and options (2 to 8 different strings). id starts with a lowercase letter and then uses lowercase letters, digits, or underscores. A page has at most 6 controls, and each id is unique.
+
+action defines an optional interactive server-rendered form (at most 6 per page, never shown on public /p/ links). action has unique id (same format as control id), title (1 to 80 chars), optional description (up to 240 chars), submit button label (1 to 40 chars), target ("agent" or "routine"), and optional fields (0 to 8). When target is "agent", set prompt (1 to 2000 bytes, may reference {{field_id}}). When target is "routine", set routine_id (a routine on this agent). Each field has unique id, label (1 to 60 chars), kind ("text", "select", or "checkbox"), optional required (bool), optional placeholder (up to 80 chars) and max_length (1 to 500) for text, and options (2 to 12 strings, up to 60 chars each) for select.
 
 when, on a block or a table row, maps a control id to one of that control's options. Omit when to always show it. The control is on the same page.
 
@@ -94,22 +107,39 @@ type Document struct {
 
 // Block is one stacked region. Only the fields for Type are set.
 type Block struct {
-	Type    string
-	When    map[string]string
-	Text    string
-	Tone    string
-	Items   []Stat
-	Caption string
-	Columns []string
-	Rows    []Row
-	Kind    string
-	Title   string
-	XLabel  string
-	YLabel  string
-	Series  []Series
-	ID      string
-	Label   string
-	Options []string
+	Type        string
+	When        map[string]string
+	Text        string
+	Tone        string
+	Items       []Stat
+	Caption     string
+	Columns     []string
+	Rows        []Row
+	Kind        string
+	Title       string
+	XLabel      string
+	YLabel      string
+	Series      []Series
+	ID          string
+	Label       string
+	Options     []string
+	Description string
+	Submit      string
+	Target      string
+	Prompt      string
+	RoutineID   string
+	Fields      []ActionField
+}
+
+// ActionField is one structured input inside an action block.
+type ActionField struct {
+	ID          string
+	Label       string
+	Kind        string
+	Required    bool
+	Placeholder string
+	MaxLength   int
+	Options     []string
 }
 
 // Stat is one figure in a stats block.
@@ -186,6 +216,7 @@ func Parse(raw string) (Document, error) {
 	}
 	doc := Document{Blocks: make([]Block, 0, len(wire.Blocks))}
 	controls := map[string][]string{}
+	actions := map[string]bool{}
 	for i, rawBlock := range wire.Blocks {
 		block, err := decodeBlock(rawBlock)
 		if err != nil {
@@ -197,10 +228,19 @@ func Parse(raw string) (Document, error) {
 			}
 			controls[block.ID] = block.Options
 		}
+		if block.Type == "action" {
+			if actions[block.ID] {
+				return Document{}, invalidf("Block %d: each action id is used once.", i+1)
+			}
+			actions[block.ID] = true
+		}
 		doc.Blocks = append(doc.Blocks, block)
 	}
 	if len(controls) > MaxControls {
 		return Document{}, invalidf("Use at most 6 controls.")
+	}
+	if len(actions) > MaxActions {
+		return Document{}, invalidf("Use at most 6 actions.")
 	}
 	for i := range doc.Blocks {
 		if err := checkWhen(doc.Blocks[i].When, controls); err != nil {
@@ -309,8 +349,14 @@ func decodeBlock(raw json.RawMessage) (Block, error) {
 			return Block{}, err
 		}
 		return cleanControl(w.ID, w.Label, w.Options)
+	case "action":
+		var w actionWire
+		if err := strict(raw, &w); err != nil {
+			return Block{}, err
+		}
+		return w.clean()
 	default:
-		return Block{}, invalidf("A block type is markdown, callout, stats, table, chart, or control.")
+		return Block{}, invalidf("A block type is markdown, callout, stats, table, chart, control, or action.")
 	}
 }
 
@@ -474,6 +520,154 @@ func controlID(id string) bool {
 			continue
 		}
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+type actionWire struct {
+	Type        string            `json:"type"`
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Submit      string            `json:"submit"`
+	Target      string            `json:"target"`
+	Prompt      string            `json:"prompt"`
+	RoutineID   string            `json:"routine_id"`
+	Fields      []actionFieldWire `json:"fields"`
+	When        map[string]string `json:"when"`
+}
+
+type actionFieldWire struct {
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Kind        string   `json:"kind"`
+	Required    bool     `json:"required"`
+	Placeholder string   `json:"placeholder"`
+	MaxLength   int      `json:"max_length"`
+	Options     []string `json:"options"`
+}
+
+func (w actionWire) clean() (Block, error) {
+	if !controlID(w.ID) {
+		return Block{}, invalidf("An action id starts with a lowercase letter and uses only lowercase letters, digits, and underscores.")
+	}
+	title := strings.TrimSpace(w.Title)
+	if title == "" || utf8.RuneCountInString(title) > 80 || strings.ContainsAny(title, "\r\n") {
+		return Block{}, invalidf("An action needs a title, 1 to 80 characters, on one line.")
+	}
+	desc := strings.TrimSpace(w.Description)
+	if utf8.RuneCountInString(desc) > 240 || strings.ContainsAny(desc, "\r\n") {
+		return Block{}, invalidf("An action description is at most 240 characters, on one line.")
+	}
+	submit := strings.TrimSpace(w.Submit)
+	if submit == "" || utf8.RuneCountInString(submit) > 40 || strings.ContainsAny(submit, "\r\n") {
+		return Block{}, invalidf("An action needs a submit label, 1 to 40 characters, on one line.")
+	}
+	target := strings.TrimSpace(w.Target)
+	prompt := strings.TrimSpace(w.Prompt)
+	routineID := strings.TrimSpace(w.RoutineID)
+	switch target {
+	case "agent":
+		if prompt == "" || len(prompt) > MaxActionPrompt || strings.ContainsRune(prompt, '\x00') {
+			return Block{}, invalidf("An agent action needs a prompt between 1 and 2000 bytes.")
+		}
+		if routineID != "" {
+			return Block{}, invalidf("Do not set routine_id on an agent action.")
+		}
+	case "routine":
+		if !validRoutineRef(routineID) {
+			return Block{}, invalidf("A routine action needs a valid routine_id.")
+		}
+		if prompt != "" {
+			return Block{}, invalidf("Do not set prompt on a routine action.")
+		}
+	default:
+		return Block{}, invalidf("An action target is agent or routine.")
+	}
+	if len(w.Fields) > MaxActionFields {
+		return Block{}, invalidf("An action has at most 8 fields.")
+	}
+	fields := make([]ActionField, 0, len(w.Fields))
+	seen := map[string]bool{}
+	for _, fw := range w.Fields {
+		if !controlID(fw.ID) || seen[fw.ID] {
+			return Block{}, invalidf("Each action field needs a unique lowercase id.")
+		}
+		seen[fw.ID] = true
+		label := strings.TrimSpace(fw.Label)
+		if label == "" || utf8.RuneCountInString(label) > 60 || strings.ContainsAny(label, "\r\n") {
+			return Block{}, invalidf("Each action field needs a label, 1 to 60 characters, on one line.")
+		}
+		f := ActionField{
+			ID:       fw.ID,
+			Label:    label,
+			Kind:     strings.TrimSpace(fw.Kind),
+			Required: fw.Required,
+		}
+		switch f.Kind {
+		case "text":
+			ph := strings.TrimSpace(fw.Placeholder)
+			if utf8.RuneCountInString(ph) > 80 || strings.ContainsAny(ph, "\r\n") {
+				return Block{}, invalidf("A text field placeholder is at most 80 characters, on one line.")
+			}
+			f.Placeholder = ph
+			if fw.MaxLength < 0 || fw.MaxLength > MaxActionFieldText {
+				return Block{}, invalidf("A text field max_length must be between 1 and 500.")
+			}
+			if fw.MaxLength == 0 {
+				f.MaxLength = 200
+			} else {
+				f.MaxLength = fw.MaxLength
+			}
+			if len(fw.Options) > 0 {
+				return Block{}, invalidf("Only select fields take options.")
+			}
+		case "select":
+			if len(fw.Options) < 2 || len(fw.Options) > MaxActionOptions {
+				return Block{}, invalidf("A select field needs 2 to 12 options.")
+			}
+			opts := make([]string, len(fw.Options))
+			optSeen := map[string]bool{}
+			for j, opt := range fw.Options {
+				opt = strings.TrimSpace(opt)
+				if opt == "" || optSeen[opt] || utf8.RuneCountInString(opt) > 60 || strings.ContainsAny(opt, "\r\n") {
+					return Block{}, invalidf("Each select option is 1 to 60 characters, on one line, and used once.")
+				}
+				optSeen[opt] = true
+				opts[j] = opt
+			}
+			f.Options = opts
+		case "checkbox":
+			if len(fw.Options) > 0 {
+				return Block{}, invalidf("Only select fields take options.")
+			}
+		default:
+			return Block{}, invalidf("An action field kind is text, select, or checkbox.")
+		}
+		fields = append(fields, f)
+	}
+	return Block{
+		Type:        "action",
+		ID:          w.ID,
+		Title:       title,
+		Description: desc,
+		Submit:      submit,
+		Target:      target,
+		Prompt:      prompt,
+		RoutineID:   routineID,
+		Fields:      fields,
+		When:        cleanWhen(w.When),
+	}, nil
+}
+
+func validRoutineRef(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}
