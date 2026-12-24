@@ -5,6 +5,8 @@ package risk
 
 import (
 	"encoding/json"
+	"net/netip"
+	"net/url"
 	"path"
 	"strings"
 
@@ -45,6 +47,12 @@ func Decide(call Call) Result {
 		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
 	case "read", "glob":
 		return Result{Verdict: Low, Reason: "read only tool", Source: SourceRule}
+	case "write_file", "edit_file":
+		verdict, reason := classifyFileWrite(call.Args)
+		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
+	case "web_fetch":
+		verdict, reason := classifyWebFetch(call.Args)
+		return Result{Verdict: verdict, Reason: reason, Source: SourceRule}
 	case "git_status", "git_log", "git_diff", "git_add", "git_commit":
 		return Result{Verdict: Low, Reason: "local git", Source: SourceRule}
 	case "git_push":
@@ -356,6 +364,184 @@ func classifyPush(args string) (string, string) {
 		return High, "force push or default branch"
 	}
 	return Ambiguous, "feature branch push"
+}
+
+func classifyFileWrite(args string) (string, string) {
+	rawPath := strings.TrimSpace(jsonString(args, "file_path", "path", "file"))
+	if rawPath == "" {
+		return Ambiguous, "not classified"
+	}
+	if strings.ContainsAny(rawPath, "\x00\r\n") {
+		return High, "writes sensitive path"
+	}
+	norm := strings.ReplaceAll(rawPath, "\\", "/")
+	if strings.HasPrefix(norm, "~") {
+		return High, "writes outside workspace"
+	}
+	// Check Windows drive letters like C:/...
+	if len(norm) >= 2 && ((norm[0] >= 'a' && norm[0] <= 'z') || (norm[0] >= 'A' && norm[0] <= 'Z')) && norm[1] == ':' {
+		return High, "writes outside workspace"
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return High, "writes outside workspace"
+		}
+	}
+	rel := norm
+	if strings.HasPrefix(norm, "/") {
+		cleaned := path.Clean(norm)
+		if cleaned == "/app/agent" {
+			return High, "writes sensitive path"
+		}
+		if !strings.HasPrefix(cleaned, "/app/agent/") {
+			return High, "writes outside workspace"
+		}
+		rel = strings.TrimPrefix(cleaned, "/app/agent/")
+	}
+	rel = strings.TrimPrefix(path.Clean(rel), "./")
+	if rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, "../") {
+		return High, "writes outside workspace"
+	}
+	lowerRel := strings.ToLower(rel)
+	parts := strings.Split(lowerRel, "/")
+	for i, seg := range parts {
+		if seg == ".ssh" || seg == "authorized_keys" || seg == "id_rsa" || seg == "id_ed25519" {
+			return High, "touches SSH keys"
+		}
+		if seg == ".cast" || seg == ".castlet" {
+			return High, "writes outside workspace"
+		}
+		if seg == ".git" {
+			if i+1 < len(parts) && (parts[i+1] == "hooks" || parts[i+1] == "config") {
+				return High, "writes git hooks or config"
+			}
+			return High, "writes git internals"
+		}
+		if seg == ".env" || strings.HasPrefix(seg, ".env.") {
+			return High, "writes env file"
+		}
+	}
+	if lowerRel == "agent.yaml" || lowerRel == "agent.yml" || strings.HasPrefix(lowerRel, "mcp/") {
+		return High, "writes agent config"
+	}
+	return Low, "workspace edit"
+}
+
+var blockedFetchHosts = map[string]bool{
+	"localhost":                            true,
+	"localhost.localdomain":                true,
+	"metadata":                             true,
+	"metadata.google.internal":             true,
+	"metadata.goog":                        true,
+	"instance-data":                        true,
+	"kubernetes":                           true,
+	"kubernetes.default":                   true,
+	"kubernetes.default.svc":               true,
+	"kubernetes.default.svc.cluster.local": true,
+}
+
+var blockedFetchSuffixes = []string{
+	".localhost",
+	".local",
+	".internal",
+	".localdomain",
+	".cluster.local",
+}
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func classifyWebFetch(args string) (string, string) {
+	rawURL := strings.TrimSpace(jsonString(args, "url", "uri", "href"))
+	if rawURL == "" {
+		return Ambiguous, "not classified"
+	}
+	if strings.ContainsAny(rawURL, "\x00\r\n") {
+		return High, "fetches invalid URL"
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return High, "fetches invalid URL"
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return High, "fetches non-http URL"
+	}
+	if u.User != nil {
+		return High, "fetches URL with credentials"
+	}
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
+	if host == "" {
+		return High, "fetches invalid URL"
+	}
+	if blockedFetchHosts[host] {
+		return High, "fetches private or internal URL"
+	}
+	for _, suf := range blockedFetchSuffixes {
+		if strings.HasSuffix(host, suf) {
+			return High, "fetches private or internal URL"
+		}
+	}
+	bareHost := host
+	if idx := strings.IndexByte(bareHost, '%'); idx >= 0 {
+		bareHost = bareHost[:idx]
+	}
+	if addr, err := netip.ParseAddr(bareHost); err == nil {
+		addr = addr.Unmap()
+		if isBlockedFetchAddr(addr) {
+			return High, "fetches private or internal URL"
+		}
+		return Low, "fetches public URL"
+	}
+	// Reject non-standard numeric/hex/octal IP representations such as 0x7f000001,
+	// 2130706433, 127.1, or 0177.0.0.1.
+	if looksNumericHost(host) {
+		return High, "fetches private or internal URL"
+	}
+	return Low, "fetches public URL"
+}
+
+func isBlockedFetchAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() ||
+		!addr.IsGlobalUnicast() {
+		return true
+	}
+	if addr.Is4() && cgnatPrefix.Contains(addr) {
+		return true
+	}
+	return false
+}
+
+func looksNumericHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	// Single-label hex or decimal integer, or dotted all-numeric/octal/hex labels.
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if label == "" {
+			return false
+		}
+		if strings.HasPrefix(label, "0x") && len(label) > 2 {
+			for i := 2; i < len(label); i++ {
+				c := label[i]
+				if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+					return false
+				}
+			}
+			continue
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func defaultRef(lower string) bool {

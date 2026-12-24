@@ -30,9 +30,9 @@ The four downloaded archives are checked with SHA256 during the image build. The
 
 Node.js `26.15.1` fixes CVE-2026-143945, a critical (CVSS 9.8) use-after-free in V8 `JSON.parse`. Every Node.js 26 release before `26.15.1` is affected. An existing machine stays on its current image until Replace machine.
 
-`CAST_AGENT_DIR=/app/agent`, so the built-in git tools look at the agent directory. `GIT_PYTHON_REFRESH=quiet` stays set. Project repositories under `workspace/` are used through `bash` and the `git` binary. Write tools in the castbot catalog stay `ask`. Read tools stay `always-allow`.
+`CAST_AGENT_DIR=/app/agent`, so the built-in git and file tools look at the agent directory. `GIT_PYTHON_REFRESH=quiet` stays set. Project repositories under `workspace/` are used through `bash`, `write_file`, `edit_file`, and the `git` binary. Write and fetch tools in the castbot catalog (`bash`, `write_file`, `edit_file`, `web_fetch`, `git_add`, `git_commit`, `git_push`) default to `ask`. Read tools (`read`, `glob`, `git_status`, `git_log`, `git_diff`, `context_size`) default to `always-allow`.
 
-The castbot catalog does not include `write_file`, `edit_file`, or `web_fetch` yet. Those wait for a later Cast pin. Upstream, `web_fetch` now defaults to `ask` (castagent#427). Until that pin, fetching a page is `bash` plus `curl`, and `bash` stays `ask`.
+The castbot catalog includes Cast's native `write_file`, `edit_file`, and `web_fetch` tools under **Shell Actions**. In the runtime image, `castbot_tooliso.py` confines `cast.tools.files` (`write_file` and `edit_file`) strictly to `/app/agent` without following symlinks on parent directories or target files and writes files with `0660` (`castwork`) permissions. `cast.tools.web_fetch` blocks non-HTTP(S) schemes, credentials, loopback (`127.0.0.1:8090`, `8081`, `8091`), private, link-local, and cloud metadata addresses before connecting, after DNS resolution, and on every redirect. Older runtime images created before this Cast pin silently ignore `write_file`, `edit_file`, and `web_fetch` in `tools.builtin` until you run **Replace machine**.
 
 ## Model context
 

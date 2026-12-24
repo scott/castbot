@@ -3,6 +3,7 @@ package castcfg
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -296,6 +297,32 @@ func APIModelID(model string) (providerKey, apiModel string, ok bool) {
 		return "", "", false
 	}
 	return p.Key, api, true
+}
+
+// OmitTemperature reports whether the provider manifest marks model as
+// rejecting or ignoring the temperature parameter (for example o-series,
+// gpt-5, or newer Claude models).
+func OmitTemperature(model string) bool {
+	key, apiModel, ok := APIModelID(model)
+	if !ok {
+		return false
+	}
+	for _, p := range manifestProviders() {
+		if p.Key != key {
+			continue
+		}
+		for _, pat := range p.OmitTemperatureModels {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				continue
+			}
+			if re.MatchString(apiModel) || re.MatchString(model) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // ModelAllowed reports whether a request model is this agent's model.

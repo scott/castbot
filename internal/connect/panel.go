@@ -74,12 +74,15 @@ func shellPanel() Panel {
 	return Panel{
 		ID:    Shell,
 		Title: "Shell Actions",
-		Blurb: "Run commands, read files, and use git.",
-		Body:  "Shell Actions lets an agent run commands, read files, and use git. Write tools ask before they run. Read tools are allowed until you change them. Deny keeps a tool listed and blocks it. This applies to every agent you own. A running agent reloads. No new machine.",
+		Blurb: "Run commands, read and edit files, fetch web pages, and use git.",
+		Body:  "Shell Actions lets an agent run commands, read and edit workspace files, fetch public web pages, and use git. Write and fetch tools ask before they run. Read tools are allowed until you change them. Deny keeps a tool listed and blocks it. This applies to every agent you own. A running agent reloads. No new machine.",
 		Tools: []PanelTool{
 			{Name: "bash", Title: "Run a shell command", Write: true},
 			{Name: "read", Title: "Read a file"},
 			{Name: "glob", Title: "Find files"},
+			{Name: "write_file", Title: "Write a file", Write: true},
+			{Name: "edit_file", Title: "Edit a file", Write: true},
+			{Name: "web_fetch", Title: "Fetch a web page", Write: true},
 			{Name: "git_status", Title: "Git status"},
 			{Name: "git_commit", Title: "Commit", Write: true},
 			{Name: "git_push", Title: "Push", Write: true},

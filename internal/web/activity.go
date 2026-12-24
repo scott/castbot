@@ -45,6 +45,10 @@ func decideActivity(in activityIn) activityOut {
 		switch kind {
 		case "read", "list", "grep", "glob", "view":
 			return activityOut{Label: "Reading files"}
+		case "write_file", "edit_file":
+			return activityOut{Label: "Editing files"}
+		case "web_fetch":
+			return activityOut{Label: "Fetching page"}
 		case "bash", "shell", "exec", "git", "python":
 			return activityOut{Label: "Running command"}
 		default:

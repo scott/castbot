@@ -24,6 +24,8 @@ type modelUsageView struct {
 	AccountMonthHit bool
 	Agents          []agentModelUsageRow
 	AgentOptions    []agentOptionView
+	FallbackSlots   []fallbackSlotView
+	HasFallbacks    bool
 }
 
 type agentModelUsageRow struct {
@@ -237,6 +239,9 @@ func (s *Server) fillModelUsage(ctx context.Context, user store.User, p *page) {
 		}
 		view.Agents = append(view.Agents, row)
 	}
+	defFallbacks, _ := s.store.GetDefaultFallbackModels(ctx, user.ID)
+	view.FallbackSlots = s.buildFallbackSlots(ctx, user.ID, defFallbacks)
+	view.HasFallbacks = len(defFallbacks) > 0
 	p.ModelUsage = view
 }
 

@@ -20,7 +20,7 @@ func TestPanelsStayOutOfTheProxyCatalog(t *testing.T) {
 		t.Fatal("shell has proxy tools")
 	}
 	shell, ok := PanelLookup(Shell)
-	if !ok || shell.NeedsSecret || len(shell.Tools) != 9 {
+	if !ok || shell.NeedsSecret || len(shell.Tools) != 12 {
 		t.Fatalf("%+v", shell)
 	}
 	if DefaultOn(GitHub) || DefaultOn(DigitalOcean) || !DefaultOn(Shell) {

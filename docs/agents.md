@@ -8,7 +8,7 @@ There are four ways to create an agent:
 
 1. **Describe-to-create (`/new-agent`)**: Click the **+** button in the sidebar and describe what you want the agent to do in plain language. CastBot drafts a setup card (name, title, description, instructions, model, permissions) that you can edit, refine, or confirm.
 2. **Ask an existing agent in chat**: Tell CastBot (or any agent) to create a new agent and describe its job. The agent calls `create_agent`, saves the draft, and returns a link to it.
-3. **Manual form**: Configure every field directly: name, short title, description (shown to other agents for delegation, up to 160 characters), model, machine size, idle auto-pause timeout, color, avatar, delegation toggle, instructions, and per-tool permissions.
+3. **Manual form**: Configure every field directly: name, short title, description (shown to other agents for delegation, up to 160 characters), primary model and optional fallback models, machine size, idle auto-pause timeout, color, avatar, delegation toggle, instructions, and per-tool permissions.
 4. **Import**: Import an existing agent definition from a GitHub repository URL or an archive upload.
 
 ## Agent settings and bundles

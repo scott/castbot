@@ -20,6 +20,9 @@ func TestActivityLabels(t *testing.T) {
 	}{
 		{name: "thinking", in: activityIn{Status: "streaming"}, want: "Thinking"},
 		{name: "read", in: activityIn{Status: "streaming", ToolKind: "read"}, want: "Reading files"},
+		{name: "write_file", in: activityIn{Status: "streaming", ToolKind: "write_file"}, want: "Editing files"},
+		{name: "edit_file", in: activityIn{Status: "streaming", ToolKind: "edit_file"}, want: "Editing files"},
+		{name: "web_fetch", in: activityIn{Status: "streaming", ToolKind: "web_fetch"}, want: "Fetching page"},
 		{name: "bash", in: activityIn{Status: "streaming", ToolKind: "bash", HasText: true}, want: "Running command"},
 		{name: "approval", in: activityIn{Status: "streaming", PendingApproval: true, HasText: true}, want: "Waiting for approval", mode: "held"},
 		{name: "wake", in: activityIn{Status: "queued", Machine: "paused"}, want: "Waking up"},

@@ -48,7 +48,7 @@ Settings, Connections owns each catalog connection, including the account switch
 
 Each tool has a level: Ask, Always allow, or Deny. Deny keeps a named tool listed and blocks it. Always allow on a GitHub or DigitalOcean write tool skips the host approval card. Ask keeps that card for a write. A read tool set to Ask does not open a second host card. A raw git or HTTP call that is not one of those named tools still asks before a mutating request.
 
-Shell Actions is the builtin tool policy: bash, read, glob, and the git tools. It is not an egress provider, it has no token, and `request_secret` does not accept it. While it is on, every agent you own gets those tools at the levels you chose. While it is off, those tools are removed. A missing Shell Actions row stays on, so an existing agent keeps shell access until you disconnect it. The first save replaces a per-agent subset with the account levels.
+Shell Actions is the builtin tool policy: `bash`, `read`, `glob`, `write_file`, `edit_file`, `web_fetch`, and the git tools (`git_status`, `git_commit`, `git_push`, `git_log`, `git_diff`, `git_add`). It is not an egress provider, it has no token, and `request_secret` does not accept it. While it is on, every agent you own gets those tools at the levels you chose (`write_file`, `edit_file`, and `web_fetch` default to `ask`). While it is off, those tools are removed. A missing Shell Actions row stays on, so an existing agent keeps shell access until you disconnect it. The first save replaces a per-agent subset with the account levels. Older runtime images ignore `write_file`, `edit_file`, and `web_fetch` until Replace machine.
 
 ## OAuth
 

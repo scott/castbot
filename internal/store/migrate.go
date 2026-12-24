@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 52
+const SchemaVersion = 53
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS agents (
   avatar_color TEXT NOT NULL DEFAULT 'c0',
   avatar_path TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
+  fallback_models TEXT NOT NULL DEFAULT '[]',
   bundle_version TEXT NOT NULL DEFAULT '',
   pending_bundle TEXT NOT NULL DEFAULT '',
   kept_yaml TEXT NOT NULL DEFAULT '',
@@ -618,6 +619,11 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 52 adds FTS5 full-text search across agent messages and shared
 	// workspace knowledge notes.
 	if err := s.migrateV52(); err != nil {
+		return err
+	}
+	// Version 53 adds per-agent model fallback chains and account default
+	// fallback chains.
+	if err := s.migrateV53(); err != nil {
 		return err
 	}
 	return nil

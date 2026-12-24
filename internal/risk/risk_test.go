@@ -123,6 +123,95 @@ func TestDecideGitAndConnections(t *testing.T) {
 	}
 }
 
+func TestDecideNativeFileAndWebFetch(t *testing.T) {
+	lowWrites := []string{
+		"README.md",
+		"src/main.go",
+		"memory/notes.md",
+		"/app/agent/docs/guide.md",
+		"./notes/todo.txt",
+	}
+	for _, tool := range []string{"write_file", "edit_file"} {
+		for _, p := range lowWrites {
+			got := Decide(Call{Tool: tool, Args: `{"file_path":"` + p + `","content":"ok"}`})
+			if got.Verdict != Low || got.Source != SourceRule {
+				t.Errorf("%s %q -> %#v, want Low", tool, p, got)
+			}
+		}
+		highWrites := []string{
+			"../outside.txt",
+			"sub/../../outside.txt",
+			"/etc/passwd",
+			"/tmp/evil.sh",
+			"/app/.cast/agent.yaml",
+			"/app/.castlet/env",
+			"~/.ssh/authorized_keys",
+			".ssh/id_rsa",
+			"sub/.ssh/config",
+			".git/hooks/pre-commit",
+			".git/config",
+			".env",
+			"config/.env.production",
+			"agent.yaml",
+			"mcp/github.yaml",
+		}
+		for _, p := range highWrites {
+			got := Decide(Call{Tool: tool, Args: `{"file_path":"` + p + `","content":"x"}`})
+			if got.Verdict != High || got.Source != SourceRule {
+				t.Errorf("%s %q -> %#v, want High", tool, p, got)
+			}
+		}
+		if got := Decide(Call{Tool: tool, Args: `{}`}); got.Verdict != Ambiguous {
+			t.Errorf("%s empty -> %#v, want Ambiguous", tool, got)
+		}
+	}
+
+	lowURLs := []string{
+		"https://example.com/docs",
+		"http://docs.python.org/3/library/index.html",
+		"https://1.1.1.1/cdn-cgi/trace",
+	}
+	for _, u := range lowURLs {
+		got := Decide(Call{Tool: "web_fetch", Args: `{"url":"` + u + `"}`})
+		if got.Verdict != Low || got.Source != SourceRule {
+			t.Errorf("web_fetch %q -> %#v, want Low", u, got)
+		}
+	}
+	highURLs := []string{
+		"file:///etc/passwd",
+		"ftp://example.com/a",
+		"gopher://127.0.0.1:8090/",
+		"http://127.0.0.1:8090/",
+		"http://127.0.0.1:8081/health",
+		"http://127.0.0.1:8091/",
+		"http://localhost:8080/",
+		"http://foo.localhost/",
+		"http://[::1]:8090/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://10.0.0.1/",
+		"http://172.16.0.1/",
+		"http://192.168.1.1/",
+		"http://100.64.0.1/",
+		"http://0.0.0.0/",
+		"http://0x7f000001/",
+		"http://2130706433/",
+		"http://127.1/",
+		"http://service.internal/",
+		"https://user:pass@example.com/",
+	}
+	for _, u := range highURLs {
+		got := Decide(Call{Tool: "web_fetch", Args: `{"url":"` + u + `"}`})
+		if got.Verdict != High || got.Source != SourceRule {
+			t.Errorf("web_fetch %q -> %#v, want High", u, got)
+		}
+	}
+	if got := Decide(Call{Tool: "web_fetch", Args: `{}`}); got.Verdict != Ambiguous {
+		t.Errorf("web_fetch empty -> %#v, want Ambiguous", got)
+	}
+}
+
 func TestDecideShellBypassHardening(t *testing.T) {
 	highCases := []string{
 		"echo evil > /tmp/out",

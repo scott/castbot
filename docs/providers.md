@@ -39,6 +39,19 @@ When model requests travel through CastBot's host model proxy, CastBot records p
 
 Open **Settings -> Usage** (`/settings#usage`) to view monthly tokens, today's estimated spend, this month's estimated spend, and a per-agent breakdown. Each agent's panel also shows its own token and spend summary.
 
+## Model fallback chains
+
+To keep agents responsive during upstream outages or rate limits, you can configure ordered fallback models at two levels:
+
+- **Per-agent fallbacks**: Set up to 5 fallback models in the agent create or edit form (`/new-agent`, `/agents/{id}/edit`).
+- **Account default fallbacks**: Set an account-wide fallback chain under **Settings -> Usage** (`/settings#usage`, `POST /settings/model-fallbacks`).
+
+When a proxied model request arrives, CastBot attempts `[primary, agent fallbacks..., account default fallbacks...]` in order before streaming any bytes to the machine:
+
+- **Failover triggers**: Transport, dial, and per-candidate response-header timeouts (15 seconds by default), plus retryable upstream HTTP errors (`408`, `429`, `500`, `502`, `503`, `504`, `529`). Non-retryable client errors such as `400` or `404` are returned directly without retrying.
+- **Same-protocol and cross-protocol**: Zero-translation failover across all OpenAI-compatible providers and Anthropic-to-Anthropic, plus automatic request and response translation (non-streaming JSON and streaming SSE, including tool calls) between `anthropic-api/*` (`/messages`) and OpenAI-compatible (`/chat/completions`) providers. Parameters such as `temperature` are automatically stripped when a fallback matches `omitTemperatureModels` in the manifest.
+- **Metering, caps, and auditing**: Hard spend caps are enforced fail-closed before dialing any candidate. Token usage and estimated cost are recorded against the actual served `(provider, model)` so cost reflects the fallback model's pricing. Every failover records a `model.fallback` audit event without logging provider keys or message bodies.
+
 ## Spend budget caps
 
 To prevent runaway model bills, you can configure hard USD spend caps under **Settings -> Usage**:

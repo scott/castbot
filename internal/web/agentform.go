@@ -28,6 +28,9 @@ type agentForm struct {
 	Heading, Sub, Submit, Version string
 	Name, Title, SectionID        string
 	Model, Instructions, GitHub   string
+	FallbackModels                []string
+	FallbackSlots                 []fallbackSlotView
+	FallbackErr                   string
 	NameErr, TitleErr             string
 	SectionErr, ModelErr          string
 	InstructionsErr, ToolErr      string
@@ -135,6 +138,7 @@ func (s *Server) formFromAgent(ctx context.Context, user store.User, agent store
 	}
 	f.SectionID = agent.SectionID
 	f.Model = agent.Model
+	f.FallbackModels = append([]string(nil), agent.FallbackModels...)
 	f.HasAvatar = agent.AvatarPath != ""
 	if store.ValidAgentColor(agent.Color) {
 		f.Color = agent.Color
@@ -310,7 +314,7 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 	}
 	agent, _, err := s.store.CreateAgent(r.Context(), user.ID, store.AgentInput{
 		SectionID: f.SectionID, Name: f.Name, Title: f.Title, Description: f.Job, CanDelegate: f.CanDelegate,
-		Model: f.Model, Status: "draft", Color: f.Color,
+		Model: f.Model, FallbackModels: f.FallbackModels, Status: "draft", Color: f.Color,
 		IdleTimeout: f.Idle, Size: f.Size, PendingGreet: hosted,
 	})
 	if err != nil {
@@ -412,6 +416,12 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 			s.showForm(w, r, user, f, http.StatusBadRequest)
 			return
 		}
+		if s.missing(w, err) {
+			return
+		}
+		return
+	}
+	if err := s.store.SetAgentFallbackModels(r.Context(), user.ID, agent.ID, f.FallbackModels); err != nil {
 		if s.missing(w, err) {
 			return
 		}
@@ -681,6 +691,7 @@ func unknownTools(spec castcfg.Spec) string {
 
 func (s *Server) readForm(r *http.Request, f agentForm) (agentForm, castcfg.Spec, []byte, string, bool) {
 	previous := f.Model
+	prevFallbacks := append([]string(nil), f.FallbackModels...)
 	if id := strings.TrimSpace(r.FormValue("draft")); draftID(id) {
 		f.DraftID = id
 	}
@@ -731,6 +742,20 @@ func (s *Server) readForm(r *http.Request, f agentForm) (agentForm, castcfg.Spec
 	} else if !s.AcceptModel(r.Context(), userID, f.Model, prev) {
 		f.ModelErr = "That model is not in the provider manifest."
 		good = false
+	}
+	f.FallbackErr = ""
+	if postedFallbacks, ok := r.Form["fallback_model"]; ok {
+		var allowedPrev []string
+		if f.Editing {
+			allowedPrev = prevFallbacks
+		}
+		fallbacks, fbErr := s.parseAndValidateFallbacks(r.Context(), userID, postedFallbacks, f.Model, allowedPrev)
+		if fbErr != "" {
+			f.FallbackErr = fbErr
+			good = false
+		} else {
+			f.FallbackModels = fallbacks
+		}
 	}
 	if strings.TrimSpace(f.Instructions) == "" {
 		f.InstructionsErr = "Write the instructions."
@@ -1093,6 +1118,7 @@ func (s *Server) showForm(w http.ResponseWriter, r *http.Request, user store.Use
 	f.Colors = colorSwatches(f.Color)
 	f.Pick = s.modelPick(r.Context(), user.ID, f.Model, "form")
 	f.Models = modelIDs(f.Pick)
+	f.FallbackSlots = s.buildFallbackSlots(r.Context(), user.ID, f.FallbackModels)
 	p.AgentForm = f
 	s.render(w, status, "app", finish(p))
 }

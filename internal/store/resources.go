@@ -21,25 +21,26 @@ type Section struct {
 
 // Agent is a seeded or draft agent owned by one user.
 type Agent struct {
-	ID          string
-	WorkspaceID string
-	UserID      string
-	SectionID   string
-	Name        string
-	Title       string
-	Description string
-	CanDelegate bool
-	Color       string
-	Model       string
-	AvatarPath  string
-	Status      string
-	Activity    string
-	Unread      int
-	Approvals   int
-	IdleTimeout int
-	Size        string
-	Position    int
-	CreatedAt   string
+	ID             string
+	WorkspaceID    string
+	UserID         string
+	SectionID      string
+	Name           string
+	Title          string
+	Description    string
+	CanDelegate    bool
+	Color          string
+	Model          string
+	FallbackModels []string
+	AvatarPath     string
+	Status         string
+	Activity       string
+	Unread         int
+	Approvals      int
+	IdleTimeout    int
+	Size           string
+	Position       int
+	CreatedAt      string
 	// LastUsedAt is when this person last opened their own bot.
 	// Empty means unused, so home can rank it after a used shared chat.
 	// A shared card keeps this blank and uses SharedAgent.LastUsedAt.
@@ -75,20 +76,21 @@ type Message struct {
 
 // AgentInput is the writable set of agent fields.
 type AgentInput struct {
-	SectionID   string
-	Name        string
-	Title       string
-	Description string
-	CanDelegate bool
-	Color       string
-	Model       string
-	Status      string
-	Activity    string
-	Unread      int
-	Approvals   int
-	IdleTimeout int
-	Size        string
-	CreatedAt   time.Time
+	SectionID      string
+	Name           string
+	Title          string
+	Description    string
+	CanDelegate    bool
+	Color          string
+	Model          string
+	FallbackModels []string
+	Status         string
+	Activity       string
+	Unread         int
+	Approvals      int
+	IdleTimeout    int
+	Size           string
+	CreatedAt      time.Time
 	// PendingGreet leaves greeted_at empty so the boot path says hello once.
 	// Other creates are marked greeted so an existing agent is not greeted again.
 	PendingGreet bool
@@ -285,10 +287,28 @@ func (s *Store) GetAgent(ctx context.Context, userID, id string) (Agent, error) 
 	return a, nil
 }
 
-const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.position, a.created_at, COALESCE(a.last_used_at, '') FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
+const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, COALESCE(a.fallback_models, '[]'), a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.position, a.created_at, COALESCE(a.last_used_at, '') FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
+
+type fallbackJSON struct{ dst *[]string }
+
+func (f fallbackJSON) Scan(src any) error {
+	if src == nil {
+		*f.dst = nil
+		return nil
+	}
+	switch v := src.(type) {
+	case string:
+		*f.dst = decodeFallbackModels(v)
+	case []byte:
+		*f.dst = decodeFallbackModels(string(v))
+	default:
+		*f.dst = nil
+	}
+	return nil
+}
 
 func agentScan(a *Agent) []any {
-	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.Position, &a.CreatedAt, &a.LastUsedAt}
+	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, fallbackJSON{dst: &a.FallbackModels}, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.Position, &a.CreatedAt, &a.LastUsedAt}
 }
 
 func scanAgents(rows *sql.Rows) ([]Agent, error) {
@@ -376,8 +396,12 @@ func (s *Store) CreateAgent(ctx context.Context, userID string, in AgentInput) (
 	if in.CanDelegate {
 		delegate = 1
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agents(id, workspace_id, user_id, section_id, name, title, description, can_delegate, avatar_color, model, status, activity, unread, approvals, idle_timeout, size, position, created_at, greeted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		aid, sec.WorkspaceID, userID, sec.ID, name, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), delegate, color, strings.TrimSpace(in.Model), status, strings.TrimSpace(in.Activity), in.Unread, in.Approvals, idle, size, pos, stamp, greeted)
+	fallbacks, err := encodeFallbackModels(in.FallbackModels)
+	if err != nil {
+		return Agent{}, Thread{}, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO agents(id, workspace_id, user_id, section_id, name, title, description, can_delegate, avatar_color, model, fallback_models, status, activity, unread, approvals, idle_timeout, size, position, created_at, greeted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		aid, sec.WorkspaceID, userID, sec.ID, name, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), delegate, color, strings.TrimSpace(in.Model), fallbacks, status, strings.TrimSpace(in.Activity), in.Unread, in.Approvals, idle, size, pos, stamp, greeted)
 	if err != nil {
 		return Agent{}, Thread{}, err
 	}
