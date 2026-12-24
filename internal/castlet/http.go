@@ -46,6 +46,10 @@ func (s *Supervisor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.exportMemory(w, r)
 	case r.URL.Path == "/castlet/memory" && r.Method == http.MethodPut:
 		s.importMemory(w, r)
+	case r.URL.Path == "/castlet/memory/files" && r.Method == http.MethodGet:
+		s.listMemoryFiles(w, r)
+	case strings.HasPrefix(r.URL.Path, "/castlet/memory/files/") && (r.Method == http.MethodGet || r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		s.memoryFile(w, r)
 	case r.URL.Path == "/castlet/archive" && r.Method == http.MethodGet:
 		s.exportArchive(w, r)
 	case r.URL.Path == "/castlet/archive" && r.Method == http.MethodPut:
@@ -434,6 +438,93 @@ func randHex() string {
 	var buf [8]byte
 	_, _ = rand.Read(buf[:])
 	return hex.EncodeToString(buf[:])
+}
+
+func (s *Supervisor) listMemoryFiles(w http.ResponseWriter, r *http.Request) {
+	root := filepath.Join(s.cfg.AgentDir, "memory")
+	var out []map[string]any
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		out = append(out, map[string]any{"name": filepath.ToSlash(rel), "size": info.Size()})
+		return nil
+	})
+	if out == nil {
+		out = []map[string]any{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (s *Supervisor) memoryFile(w http.ResponseWriter, r *http.Request) {
+	rawRel := strings.TrimPrefix(r.URL.Path, "/castlet/memory/files/")
+	for _, seg := range strings.Split(rawRel, "/") {
+		if seg == ".." {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+	}
+	rel, ok := safeRel(rawRel)
+	if !ok {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	root := filepath.Join(s.cfg.AgentDir, "memory")
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if !under(root, full) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		s.putFile(w, r, root, full)
+		return
+	case http.MethodDelete:
+		memRel, ok := agentRel(s.cfg.AgentDir, full)
+		if !ok {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		info, err := os.Lstat(full)
+		if err != nil {
+			if os.IsNotExist(err) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if err := tooliso.RemoveUnder(s.cfg.AgentDir, memRel); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	rc, info, err := openReadable(root, rel, full)
+	if err != nil {
+		if errors.Is(err, errOutside) {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	defer rc.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.Copy(w, rc)
 }
 
 func (s *Supervisor) exportMemory(w http.ResponseWriter, r *http.Request) {

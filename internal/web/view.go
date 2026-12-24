@@ -313,6 +313,7 @@ type page struct {
 	Desk                string
 	LowSpace            bool
 	Files               filesPanel
+	Memory              memoryPanel
 	SearchQuery         string
 	SearchAgents        []agentView
 	FileHits            []fileHitView

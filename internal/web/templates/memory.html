@@ -1,0 +1,141 @@
+{{define "memoryPane"}}
+{{template "panelChrome" .}}
+<div class="pbody" id="memory-root">
+<section class="psec">
+<div class="psec-h"><h4>Memory</h4><span class="side">{{if eq .Memory.View "shared"}}{{.Memory.KnowledgeCount}} shared{{end}}</span></div>
+{{if .Memory.Notice}}<div class="banner ok" role="status"><span class="grow">{{.Memory.Notice}}</span></div>{{end}}
+{{if .Memory.Error}}<div class="banner err" role="alert"><span class="grow">{{.Memory.Error}}</span></div>{{end}}
+{{if .Memory.LoadError}}<div class="banner err" role="alert"><span class="grow">{{.Memory.LoadError}}</span></div>{{end}}
+<nav class="seg mseg" aria-label="Memory view">
+<a href="{{.Memory.NotesHref}}" hx-get="{{.Memory.NotesHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false"{{if eq .Memory.View "notes"}} class="on" aria-current="page"{{end}}>Notes</a>
+<a href="{{.Memory.SearchHref}}" hx-get="{{.Memory.SearchHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false"{{if eq .Memory.View "search"}} class="on" aria-current="page"{{end}}>Search</a>
+<a href="{{.Memory.SharedHref}}" hx-get="{{.Memory.SharedHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false"{{if eq .Memory.View "shared"}} class="on" aria-current="page"{{end}}>Shared <span class="c">{{.Memory.KnowledgeCount}}</span></a>
+</nav>
+</section>
+
+{{if eq .Memory.View "notes"}}
+{{if .Memory.NoMachine}}
+<section class="psec"><div class="pempty"><b>No machine yet</b><span>Start {{.Agent.Name}}'s machine to inspect and edit its durable memory/ notes.</span></div></section>
+{{else if .Memory.Paused}}
+<section class="psec"><div class="pnote2" role="status"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg><span><b>{{.Memory.NoteLead}}</b>{{.Memory.NoteRest}}</span><form method="post" action="/agents/{{.Agent.ID}}/machine/wake"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="memory"><button class="btn sm" type="submit">Wake</button></form></div></section>
+{{else}}
+{{if .Memory.Editor}}
+<section class="psec">
+<div class="psec-h"><h4>{{if .Memory.Editor.IsNew}}New memory note{{else}}Edit {{.Memory.Editor.Path}}{{end}}</h4><a class="link" href="{{.Memory.Editor.CancelURL}}" hx-get="{{.Memory.Editor.CancelURL}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Cancel</a></div>
+<form class="mem-form" method="post" action="/agents/{{.Agent.ID}}/memory/files">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="field"><span class="lab">File path under memory/</span><input class="inp" type="text" name="path" value="{{.Memory.Editor.Path}}" placeholder="notes.md or topics/deploy.md" required{{if not .Memory.Editor.IsNew}} readonly{{end}}></label>
+<label class="field"><span class="lab">Markdown content</span><textarea class="inp mem-ta" name="body" rows="12" placeholder="Facts, preferences, and instructions this agent should remember across sessions.">{{.Memory.Editor.Body}}</textarea></label>
+<div class="mem-acts">
+<button class="btn sm pri" type="submit">Save note</button>
+<a class="btn sm" href="{{.Memory.Editor.CancelURL}}" hx-get="{{.Memory.Editor.CancelURL}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Cancel</a>
+</div>
+</form>
+</section>
+{{end}}
+<section class="psec">
+<div class="psec-h"><h4>Durable notes</h4><a class="btn sm pri" href="{{.Memory.NotesHref}}&amp;new=1" hx-get="{{.Memory.NotesHref}}&amp;new=1" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">New note</a></div>
+{{if .Memory.Files}}
+<div class="mem-list">
+{{range .Memory.Files}}
+<div class="mem-row{{if .Selected}} on{{end}}">
+<a class="grow mem-main" href="{{.EditHref}}" hx-get="{{.EditHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false"><span class="t1 mono">{{.Name}}</span><span class="t2">{{.Size}}</span></a>
+<a class="btn sm" href="{{.EditHref}}" hx-get="{{.EditHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Edit</a>
+{{if $.Memory.CanDeleteFiles}}<form method="post" action="/agents/{{$.Agent.ID}}/memory/files/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="path" value="{{.Name}}"><button class="btn sm danger-ghost" type="submit">Delete</button></form>{{end}}
+</div>
+{{end}}
+</div>
+{{else}}
+<div class="pempty"><b>No durable notes yet</b><span>Create <span class="mono">notes.md</span> or ask {{.Agent.Name}} to remember something. Notes under <span class="mono">memory/</span> survive restarts and replacements.</span></div>
+{{end}}
+{{if .Memory.RuntimeFiles}}
+<details class="mem-rt">
+<summary>Runtime state ({{len .Memory.RuntimeFiles}} read-only)</summary>
+<ul class="mem-rt-list">{{range .Memory.RuntimeFiles}}<li><span class="mono">{{.Name}}</span> <span class="t2">{{.Size}}</span></li>{{end}}</ul>
+</details>
+{{end}}
+<p class="fineprint">Only {{.Agent.Name}}'s memory/ files. Runtime context snapshots and SQLite memory state stay read-only.</p>
+</section>
+{{end}}
+
+{{else if eq .Memory.View "search"}}
+<section class="psec">
+<div class="psec-h"><h4>Cross-thread search</h4></div>
+<form class="mem-search" method="get" action="/agents/{{.Agent.ID}}" hx-get="/agents/{{.Agent.ID}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">
+<input type="hidden" name="panel" value="memory">
+<input type="hidden" name="view" value="search">
+<input class="inp" type="search" name="q" value="{{.Memory.Query}}" placeholder="Search past chats and routine runs" aria-label="Search past threads">
+<button class="btn sm pri" type="submit">Search</button>
+</form>
+{{if .Memory.Query}}
+{{if .Memory.Hits}}
+<div class="mem-hits">
+{{range .Memory.Hits}}
+<a class="mem-hit" href="{{.Href}}">
+<div class="mem-hit-h"><span class="t1">{{.ThreadTitle}}</span><span class="t2">{{.Author}} · {{.When}}</span></div>
+<p class="mem-hit-b">{{.Snippet}}</p>
+</a>
+{{end}}
+</div>
+{{else}}
+<div class="pempty"><b>No matches</b><span>No messages in {{.Agent.Name}}'s threads matched "{{.Memory.Query}}".</span></div>
+{{end}}
+{{else}}
+<p class="fineprint">Full-text SQLite FTS5 search across all of {{.Agent.Name}}'s direct chats, routine runs, CLI sessions, and inbound threads. Also available to the agent via <span class="mono">search_memory</span>.</p>
+{{end}}
+</section>
+
+{{else if eq .Memory.View "shared"}}
+{{if .Memory.KnowledgeEditor}}
+<section class="psec">
+<div class="psec-h"><h4>{{if .Memory.KnowledgeEditor.IsNew}}New shared knowledge{{else}}Edit shared knowledge{{end}}</h4><a class="link" href="{{.Memory.KnowledgeEditor.CancelURL}}" hx-get="{{.Memory.KnowledgeEditor.CancelURL}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Cancel</a></div>
+<form class="mem-form" method="post" action="/agents/{{.Agent.ID}}/memory/knowledge">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="note_id" value="{{.Memory.KnowledgeEditor.ID}}">
+<label class="field"><span class="lab">Title</span><input class="inp" type="text" name="title" value="{{.Memory.KnowledgeEditor.Title}}" placeholder="On-call runbook" required maxlength="160"></label>
+<label class="field"><span class="lab">Slug (optional)</span><input class="inp" type="text" name="slug" value="{{.Memory.KnowledgeEditor.Slug}}" placeholder="oncall-runbook" maxlength="80"></label>
+<label class="field"><span class="lab">Tags (comma-separated)</span><input class="inp" type="text" name="tags" value="{{.Memory.KnowledgeEditor.Tags}}" placeholder="ops, runbook, deploy" maxlength="200"></label>
+<label class="field"><span class="lab">Markdown body</span><textarea class="inp mem-ta" name="body" rows="10" placeholder="Shared team facts, architecture notes, or procedures readable by every agent in this workspace.">{{.Memory.KnowledgeEditor.Body}}</textarea></label>
+<div class="mem-acts">
+<button class="btn sm pri" type="submit">Save knowledge</button>
+<a class="btn sm" href="{{.Memory.KnowledgeEditor.CancelURL}}" hx-get="{{.Memory.KnowledgeEditor.CancelURL}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Cancel</a>
+</div>
+</form>
+</section>
+{{end}}
+<section class="psec">
+<div class="psec-h"><h4>Workspace knowledge</h4><a class="btn sm pri" href="{{.Memory.SharedHref}}&amp;knew=1" hx-get="{{.Memory.SharedHref}}&amp;knew=1" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Add note</a></div>
+<form class="mem-search" method="get" action="/agents/{{.Agent.ID}}" hx-get="/agents/{{.Agent.ID}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">
+<input type="hidden" name="panel" value="memory">
+<input type="hidden" name="view" value="shared">
+<input class="inp" type="search" name="kq" value="{{.Memory.KnowledgeQuery}}" placeholder="Filter shared knowledge" aria-label="Search workspace knowledge">
+<button class="btn sm" type="submit">Find</button>
+</form>
+{{if .Memory.Knowledge}}
+<div class="mem-list">
+{{range .Memory.Knowledge}}
+<div class="mem-card{{if .Selected}} on{{end}}">
+<div class="mem-card-h">
+<div class="grow">
+<div class="t1">{{.Title}}</div>
+<div class="t2 mono">{{.Slug}}{{if .Tags}} · {{.Tags}}{{end}}</div>
+</div>
+{{if .CanEdit}}<a class="btn sm" href="{{.EditHref}}" hx-get="{{.EditHref}}" hx-target="#agent-panel" hx-swap="outerHTML" hx-push-url="false">Edit</a>{{end}}
+</div>
+{{if .Preview}}<p class="mem-hit-b">{{.Preview}}</p>{{end}}
+<div class="mem-card-f">
+<span class="t2">{{if .Author}}By {{.Author}} · {{end}}{{.Updated}}</span>
+{{if .CanEdit}}<form method="post" action="/agents/{{$.Agent.ID}}/memory/knowledge/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="note_id" value="{{.ID}}"><button class="btn sm danger-ghost" type="submit">Delete</button></form>{{end}}
+</div>
+</div>
+{{end}}
+</div>
+{{else}}
+<div class="pempty"><b>No shared knowledge yet</b><span>Add workspace notes that every agent on your account can query read-only via <span class="mono">list_knowledge</span>, <span class="mono">search_knowledge</span>, and <span class="mono">read_knowledge</span>.</span></div>
+{{end}}
+<p class="fineprint">Shared across all agents in this workspace. Workspace owners and each note's creator can edit or delete.</p>
+</section>
+{{end}}
+</div>
+</aside>
+{{end}}

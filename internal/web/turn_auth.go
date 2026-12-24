@@ -114,3 +114,61 @@ func (s *Server) agentAllowsOwnerTools(ctx context.Context, userID, agentID stri
 	}
 	return true
 }
+
+// runAllowsWorkspaceRead permits read-only workspace knowledge access on
+// workspace member turns and scheduled routines while blocking untrusted
+// external ingress origins (webhook, slack, telegram).
+func (s *Server) runAllowsWorkspaceRead(ctx context.Context, userID, runID, messageID string) bool {
+	if userID == "" || runID == "" {
+		return false
+	}
+	runRow, err := s.store.GetRun(ctx, userID, runID)
+	if err != nil {
+		return false
+	}
+	if runRow.RoutineRunID != "" {
+		if rr, err := s.store.GetRoutineRun(ctx, userID, runRow.RoutineRunID); err == nil {
+			if rr.Source == store.RoutineSourceWebhook {
+				return false
+			}
+		}
+	}
+	if messageID != "" {
+		if msg, err := s.store.GetMessage(ctx, userID, messageID); err == nil && isUntrustedOrigin(msg.Origin) {
+			return false
+		}
+	}
+	if msg, err := s.store.UserMessageForRun(ctx, userID, runID); err == nil && isUntrustedOrigin(msg.Origin) {
+		return false
+	}
+	if pid, err := s.store.PromptMessageID(ctx, userID, runID); err == nil && pid != "" {
+		if pmsg, err := s.store.GetMessage(ctx, userID, pid); err == nil && isUntrustedOrigin(pmsg.Origin) {
+			return false
+		}
+	}
+	return true
+}
+
+// agentAllowsWorkspaceRead reports whether the active turn on agentID may read
+// shared workspace knowledge. Untrusted external runs are rejected; owner and
+// workspace-member shared-bot turns are allowed.
+func (s *Server) agentAllowsWorkspaceRead(ctx context.Context, userID, agentID string) bool {
+	userID = strings.TrimSpace(userID)
+	agentID = strings.TrimSpace(agentID)
+	if userID == "" || agentID == "" {
+		return false
+	}
+	rows, err := s.store.ListOpenRuns(ctx, userID)
+	if err != nil {
+		return false
+	}
+	for _, row := range rows {
+		if row.AgentID != agentID {
+			continue
+		}
+		if !s.runAllowsWorkspaceRead(ctx, userID, row.ID, "") {
+			return false
+		}
+	}
+	return true
+}

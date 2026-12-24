@@ -1893,3 +1893,33 @@ body.p-main .main { contain: paint; }
   .docs-pager-card.next { text-align: left; }
   .docs-hit-cat { margin-left: 0; }
 }
+.mseg { margin-top: 8px; }
+.mem-list, .mem-hits { display: grid; gap: 8px; margin-top: 10px; }
+.mem-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); min-width: 0; }
+.mem-row.on { border-color: var(--acc); background: var(--acc-soft); }
+.mem-main { display: grid; gap: 2px; min-width: 0; color: var(--tx); text-decoration: none; }
+.mem-main .t1 { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-main .t2 { font-size: 12px; color: var(--tx3); }
+.mem-form { display: grid; gap: 10px; margin-top: 8px; }
+.mem-ta { font-family: var(--mono); font-size: 13px; line-height: 1.45; min-height: 180px; resize: vertical; width: 100%; }
+.mem-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.mem-rt { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); font-size: 12.5px; color: var(--tx2); }
+.mem-rt summary { cursor: pointer; font-weight: 600; }
+.mem-rt-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.mem-rt-list li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.mem-rt-list .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-search { display: flex; gap: 8px; margin-top: 8px; }
+.mem-search .inp { flex: 1; min-width: 0; }
+.mem-hit { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); text-decoration: none; color: var(--tx); min-width: 0; }
+.mem-hit:hover { border-color: var(--acc); background: var(--raise); }
+.mem-hit-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.mem-hit-h .t1 { font-size: 13px; font-weight: 650; }
+.mem-hit-h .t2 { font-size: 12px; color: var(--tx3); }
+.mem-hit-b { margin: 0; font-size: 13px; color: var(--tx2); line-height: 1.45; overflow-wrap: anywhere; }
+.mem-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); min-width: 0; }
+.mem-card.on { border-color: var(--acc); }
+.mem-card-h { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.mem-card-h .t1 { font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
+.mem-card-h .t2 { font-size: 12px; color: var(--tx3); overflow-wrap: anywhere; }
+.mem-card-f { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--tx3); }
+.pane .ptabs a { font-size: 10.5px; }

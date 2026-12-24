@@ -10,6 +10,7 @@ import (
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/handoff"
 	"github.com/scott/castbot/internal/machinetool"
+	"github.com/scott/castbot/internal/memorytool"
 	"github.com/scott/castbot/internal/pagetool"
 	"github.com/scott/castbot/internal/routinetool"
 	"github.com/scott/castbot/internal/run"
@@ -114,6 +115,8 @@ func (s *Server) settleReplyFences(job run.Job) {
 		s.maybePage(job)
 	case hasDocsFence(raw):
 		s.maybeDocs(job)
+	case hasMemoryFence(raw):
+		s.maybeMemory(job)
 	}
 }
 
@@ -128,3 +131,4 @@ func hasChatFence(body string) bool     { _, _, ok := chattool.Parse(body); retu
 func hasSettingsFence(body string) bool { _, _, ok := settingstool.Parse(body); return ok }
 func hasPageFence(body string) bool     { _, _, ok := pagetool.Parse(body); return ok }
 func hasDocsFence(body string) bool     { _, _, ok := docstool.Parse(body); return ok }
+func hasMemoryFence(body string) bool   { _, _, ok := memorytool.Parse(body); return ok }
