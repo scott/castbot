@@ -23,21 +23,22 @@ var manifestJSON []byte
 func ManifestJSON() []byte { return manifestJSON }
 
 type provider struct {
-	Key            string   `json:"key"`
-	Name           string   `json:"name"`
-	DisplayName    string   `json:"displayName"`
-	Default        bool     `json:"default"`
-	Prefixes       []string `json:"prefixes"`
-	DefaultModel   string   `json:"defaultModel"`
-	KnownModels    []string `json:"knownModels"`
-	FallbackModels []string `json:"fallbackModels"`
-	LLMDefault     string   `json:"llmDefaultModel"`
-	Impl           string   `json:"impl"`
-	EnvVar         string   `json:"envVar"`
-	ConfigKey      string   `json:"configKey"`
-	BaseURL        string   `json:"baseUrl"`
-	BaseURLEnv     string   `json:"baseUrlEnv"`
-	Keyless        bool     `json:"keyless"`
+	Key                   string   `json:"key"`
+	Name                  string   `json:"name"`
+	DisplayName           string   `json:"displayName"`
+	Default               bool     `json:"default"`
+	Prefixes              []string `json:"prefixes"`
+	DefaultModel          string   `json:"defaultModel"`
+	KnownModels           []string `json:"knownModels"`
+	FallbackModels        []string `json:"fallbackModels"`
+	OmitTemperatureModels []string `json:"omitTemperatureModels"`
+	LLMDefault            string   `json:"llmDefaultModel"`
+	Impl                  string   `json:"impl"`
+	EnvVar                string   `json:"envVar"`
+	ConfigKey             string   `json:"configKey"`
+	BaseURL               string   `json:"baseUrl"`
+	BaseURLEnv            string   `json:"baseUrlEnv"`
+	Keyless               bool     `json:"keyless"`
 }
 
 // Model is one brain.model value named by the manifest.
@@ -125,6 +126,9 @@ func ShellTools() []Tool {
 		{Name: "bash", Write: true},
 		{Name: "read"},
 		{Name: "glob"},
+		{Name: "write_file", Write: true},
+		{Name: "edit_file", Write: true},
+		{Name: "web_fetch", Write: true},
 		{Name: "git_status"},
 		{Name: "git_commit", Write: true},
 		{Name: "git_push", Write: true},

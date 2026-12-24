@@ -274,6 +274,36 @@ if body.strip() != "hello":
 refused = read_tool.func("/proc/self/environ")
 if not refused.startswith("Error"):
     raise SystemExit("proc " + refused[:40])
+from cast.tools.files import write_file, edit_file
+wrote = write_file.invoke({"file_path": "iso-sub/demo.txt", "content": "alpha beta\n"})
+if not wrote.startswith("Wrote "):
+    raise SystemExit("write_file " + wrote)
+edited = edit_file.invoke({"file_path": "iso-sub/demo.txt", "old_string": "beta", "new_string": "gamma"})
+if not edited.startswith("Edited "):
+    raise SystemExit("edit_file " + edited)
+if open("/app/agent/iso-sub/demo.txt").read() != "alpha gamma\n":
+    raise SystemExit("edit_file body")
+if (os.stat("/app/agent/iso-sub/demo.txt").st_mode & 0o777) != 0o660:
+    raise SystemExit("write_file mode")
+for bad in ("../out.txt", "/etc/passwd", "/app/.cast/agent.yaml", "/app/.castlet/env", "escape"):
+    res = write_file.invoke({"file_path": bad, "content": "nope"})
+    if not res.startswith("Error:"):
+        raise SystemExit("write_file allowed " + bad + ": " + res)
+from cast.tools.web_fetch import web_fetch
+for bad_url in (
+    "http://127.0.0.1:8090/",
+    "http://127.0.0.1:8081/health",
+    "http://127.0.0.1:8091/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.1/",
+    "http://192.168.1.1/",
+    "http://[::1]:8090/",
+    "http://metadata.google.internal/",
+    "file:///etc/passwd",
+):
+    res = web_fetch.invoke({"url": bad_url})
+    if not res.startswith("Error:"):
+        raise SystemExit("web_fetch allowed " + bad_url + ": " + res)
 print("read-ok")
 PY
 /opt/cast/bin/python -c 'import os,time; open("/tmp/py.pid","w").write(str(os.getpid())); time.sleep(30)' &

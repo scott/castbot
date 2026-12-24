@@ -22,6 +22,13 @@ const (
 // usage chunk when stream_options.include_usage is not already configured.
 // Uses json.RawMessage so large messages/tools payloads are not decoded or re-encoded.
 func prepareModelBody(body []byte, cleanedPath, apiModel string) []byte {
+	return prepareModelBodyForCandidate(body, cleanedPath, "", apiModel)
+}
+
+// prepareModelBodyForCandidate rewrites the model id, strips temperature when
+// the candidate model matches omitTemperatureModels in the provider manifest,
+// and injects stream_options.include_usage on streaming OpenAI calls.
+func prepareModelBodyForCandidate(body []byte, cleanedPath, candidateModel, apiModel string) []byte {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil || doc == nil {
 		return body
@@ -31,6 +38,9 @@ func prepareModelBody(body []byte, cleanedPath, apiModel string) []byte {
 		return body
 	}
 	doc["model"] = modelRaw
+	if candidateModel != "" && castcfg.OmitTemperature(candidateModel) {
+		delete(doc, "temperature")
+	}
 	if cleanedPath == "/chat/completions" {
 		if rawStream, ok := doc["stream"]; ok {
 			var stream bool

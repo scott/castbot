@@ -323,6 +323,11 @@
 <div class="two"><div class="field"><label class="lab" for="agent-daily-cap">Agent daily cap (USD)</label><div class="inp"><input id="agent-daily-cap" name="daily_cap" placeholder="No limit" inputmode="decimal" autocomplete="off"></div></div><div class="field"><label class="lab" for="agent-monthly-cap">Agent monthly cap (USD)</label><div class="inp"><input id="agent-monthly-cap" name="monthly_cap" placeholder="No limit" inputmode="decimal" autocomplete="off"></div></div></div>
 <button class="btn sm" type="submit" data-wait="Saving">Save agent cap</button>
 </form>{{end}}
+<form id="fallback-default-form" method="post" action="/settings/model-fallbacks" hx-post="/settings/model-fallbacks" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="set-row"><div class="grow"><div class="k">Default model fallback chain</div><span class="t2">Tried in order after an agent's own fallbacks if the primary model times out or returns 408, 429, 5xx, or 529.</span></div></div>
+{{range .ModelUsage.FallbackSlots}}<div class="field"><label class="lab" for="acct-fb-{{.Index}}">{{.Label}} <span class="opt">optional</span></label><div class="selwrap"><select class="sel" id="acct-fb-{{.Index}}" name="fallback_model" aria-label="Account {{.Label}}"><option value="">None</option>{{range .Options}}<option value="{{.ID}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>{{end}}
+<button class="btn sm" type="submit" data-wait="Saving">Save default fallbacks</button>
+</form>
 </section>
 <section class="card" aria-labelledby="s-app"><div class="card-h"><h3 id="s-app">Appearance</h3></div>
 <form id="theme-form" method="post" action="/settings/appearance" hx-post="/settings/appearance" hx-target="#chat-col" hx-swap="innerHTML" hx-push-url="false"><input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -471,6 +476,9 @@
 <div class="card-h"><span class="num">3</span><h3>Model</h3></div>
 {{template "modelPicker" .AgentForm.Pick}}
 {{if .AgentForm.ModelErr}}<span class="err">{{.AgentForm.ModelErr}}</span>{{end}}
+<div class="field"><span class="lab">Fallback models <span class="opt">optional</span></span><p class="help">Tried in order before account defaults if the primary model times out or returns 408, 429, 5xx, or 529.</p></div>
+{{range .AgentForm.FallbackSlots}}<div class="field"><label class="lab" for="agent-fb-{{.Index}}">{{.Label}}</label><div class="selwrap"><select class="sel" id="agent-fb-{{.Index}}" name="fallback_model" aria-label="{{.Label}}"><option value="">None</option>{{range .Options}}<option value="{{.ID}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>{{end}}
+{{if .AgentForm.FallbackErr}}<span class="err">{{.AgentForm.FallbackErr}}</span>{{end}}
 </section>
 <div class="acts"><button class="btn pri" type="submit">{{.AgentForm.Submit}}</button></div>
 {{if .AgentForm.Advanced}}<p class="fineprint">The machine starts as soon as you create. You land in {{if .AgentForm.Name}}{{.AgentForm.Name}}{{else}}the agent{{end}}'s chat.</p>{{end}}

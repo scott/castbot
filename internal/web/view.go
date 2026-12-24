@@ -224,6 +224,7 @@ type page struct {
 	Doc                 hostedView
 	ModelTitle          string
 	ModelSub            string
+	ModelFallbacks      string
 	ApprovalsWaiting    []cardView
 	ApprovalDays        []approvalDayGroup
 	ApprovalHistoryPage int

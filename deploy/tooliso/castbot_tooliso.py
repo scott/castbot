@@ -245,11 +245,261 @@ def _file_bytes(path):
     return proc.stdout
 
 
+def _workspace_root():
+    """Return the resolved agent workspace directory only (never read-only extra roots)."""
+    for key in ("CAST_AGENT_PATH", "CAST_AGENT_DIR"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            root = os.path.realpath(value)
+            if not _blocked(root) and os.path.isdir(root):
+                return root
+            raise OSError("path refused")
+    root = os.path.realpath("/app/agent")
+    if _blocked(root) or not os.path.isdir(root):
+        raise OSError("path refused")
+    return root
+
+
+def _castwork_gid():
+    try:
+        import grp
+
+        return grp.getgrnam("castwork").gr_gid
+    except Exception:
+        return None
+
+
+def _share_fd(fd, directory):
+    mode = 0o2770 if directory else 0o660
+    try:
+        os.fchmod(fd, mode)
+    except OSError:
+        pass
+    gid = _castwork_gid()
+    if gid is None:
+        return
+    try:
+        os.fchown(fd, -1, gid)
+    except OSError:
+        pass
+
+
+def _open_dir_nofollow(root, rel_parts, create=False):
+    """Walk rel_parts beneath root without following any symlink component.
+
+    Returns an open directory file descriptor. Caller must close it.
+    """
+    dirfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    cur = root
+    try:
+        for part in rel_parts:
+            if part in ("", ".", "..") or os.sep in part or "\x00" in part:
+                raise OSError("path refused")
+            cur = os.path.join(cur, part)
+            if _blocked(cur):
+                raise OSError("path refused")
+            try:
+                nxt = os.open(
+                    part,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=dirfd,
+                )
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, 0o770, dir_fd=dirfd)
+                except FileExistsError:
+                    pass
+                nxt = os.open(
+                    part,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=dirfd,
+                )
+                _share_fd(nxt, True)
+            os.close(dirfd)
+            dirfd = nxt
+        return dirfd
+    except Exception:
+        os.close(dirfd)
+        raise
+
+
+def _workspace_rel_parts(file_path):
+    """Return (root, parts) strictly inside the agent workspace or raise OSError."""
+    if not isinstance(file_path, str) or not file_path.strip():
+        raise OSError("file_path is required")
+    if "\x00" in file_path or "\n" in file_path or "\r" in file_path:
+        raise OSError("file_path contains a control character")
+    root = _workspace_root()
+    candidate = file_path if os.path.isabs(file_path) else os.path.join(root, file_path)
+    candidate = os.path.normpath(candidate)
+    if _blocked(candidate) or not _inside(root, candidate) or candidate == root:
+        raise OSError("path is outside the agent workspace")
+    rel = os.path.relpath(candidate, root)
+    parts = rel.split(os.sep)
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise OSError("path is outside the agent workspace")
+    return root, parts
+
+
+def _resolve_workspace_strict(file_path, create_parents=False, err_cls=OSError):
+    """Strictly confine workspace file writes/edits to the agent root without following symlinks."""
+    try:
+        root, parts = _workspace_rel_parts(file_path)
+    except OSError as exc:
+        raise err_cls("Error: " + str(exc) + ".") from exc
+    try:
+        parent_fd = _open_dir_nofollow(root, parts[:-1], create=create_parents)
+    except FileNotFoundError as exc:
+        raise err_cls("Error: File not found.") from exc
+    except OSError as exc:
+        raise err_cls("Error: Path is outside the agent workspace or uses a symlink.") from exc
+    name = parts[-1]
+    try:
+        try:
+            st = os.lstat(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise err_cls("Error: Refusing to follow a symlink.")
+            if stat.S_ISDIR(st.st_mode):
+                raise err_cls("Error: Path is a directory.")
+    finally:
+        os.close(parent_fd)
+    return root, os.path.join(root, *parts)
+
+
+def _read_workspace_text(destination, max_bytes=8 * 1024 * 1024, err_cls=OSError):
+    try:
+        root, parts = _workspace_rel_parts(destination)
+        parent_fd = _open_dir_nofollow(root, parts[:-1], create=False)
+    except FileNotFoundError as exc:
+        raise err_cls("Error: File not found.") from exc
+    except OSError as exc:
+        raise err_cls("Error: Path is outside the agent workspace or uses a symlink.") from exc
+    name = parts[-1]
+    fd = None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise err_cls("Error: Path is not a regular file.")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise err_cls(
+                    f"Error: File is over the {max_bytes} byte limit and was not edited."
+                )
+            chunks.append(chunk)
+    except FileNotFoundError as exc:
+        raise err_cls("Error: File not found.") from exc
+    except OSError as exc:
+        raise err_cls(f"Error: Could not read file: {exc.strerror or exc}.") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(parent_fd)
+    try:
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise err_cls("Error: File is not UTF-8 text and was not edited.") from exc
+
+
+def _write_workspace_bytes(destination, data, err_cls=OSError):
+    try:
+        root, parts = _workspace_rel_parts(destination)
+        parent_fd = _open_dir_nofollow(root, parts[:-1], create=False)
+    except OSError as exc:
+        raise err_cls("Error: Path is outside the agent workspace or uses a symlink.") from exc
+    name = parts[-1]
+    tmp = f".{name}.{os.urandom(8).hex()}.tmp"
+    created_tmp = False
+    try:
+        try:
+            st = os.lstat(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise err_cls("Error: Refusing to follow a symlink.")
+            if stat.S_ISDIR(st.st_mode):
+                raise err_cls("Error: Path is a directory.")
+        fd = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o660,
+            dir_fd=parent_fd,
+        )
+        created_tmp = True
+        try:
+            _share_fd(fd, False)
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError("short write")
+                view = view[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            st2 = os.lstat(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            st2 = None
+        if st2 is not None and stat.S_ISLNK(st2.st_mode):
+            raise err_cls("Error: Refusing to follow a symlink.")
+        os.replace(tmp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        created_tmp = False
+    finally:
+        if created_tmp:
+            try:
+                os.unlink(tmp, dir_fd=parent_fd)
+            except OSError:
+                pass
+        os.close(parent_fd)
+
+
 def _patch_paths(mod):
     def resolve(file_path):
         return allow_path(file_path, roots())
 
     mod.resolve_agent_file = resolve
+    if hasattr(mod, "resolve_workspace_file"):
+        err_cls = getattr(mod, "WorkspacePathError", OSError)
+
+        def resolve_workspace(file_path, *, create_parents=False):
+            return _resolve_workspace_strict(
+                file_path, create_parents=create_parents, err_cls=err_cls
+            )
+
+        mod.resolve_workspace_file = resolve_workspace
+
+
+def _patch_files(mod):
+    err_cls = getattr(mod, "WorkspacePathError", OSError)
+    max_bytes = getattr(mod, "MAX_WRITE_BYTES", 8 * 1024 * 1024)
+
+    def resolve_workspace(file_path, *, create_parents=False):
+        return _resolve_workspace_strict(
+            file_path, create_parents=create_parents, err_cls=err_cls
+        )
+
+    def read_text(destination):
+        return _read_workspace_text(destination, max_bytes=max_bytes, err_cls=err_cls)
+
+    def write_bytes(destination, data):
+        return _write_workspace_bytes(destination, data, err_cls=err_cls)
+
+    mod.resolve_workspace_file = resolve_workspace
+    mod._read_text = read_text
+    mod._write_bytes = write_bytes
 
 
 def _patch_read(mod):
@@ -440,6 +690,7 @@ def _patch_agent_config(mod):
 
 _PATCHERS = {
     "cast.tools.paths": _patch_paths,
+    "cast.tools.files": _patch_files,
     "cast.tools.glob": _patch_glob,
     "cast.tools.read": _patch_read,
     "cast.tools.write": _patch_file_tool,
@@ -547,6 +798,43 @@ def _selftest():
         missing = allow_path("missing.txt", [root])
         if not missing.endswith("/missing.txt"):
             raise SystemExit("missing")
+        prev_dir = os.environ.get("CAST_AGENT_DIR")
+        prev_path = os.environ.get("CAST_AGENT_PATH")
+        try:
+            os.environ["CAST_AGENT_PATH"] = root
+            os.environ["CAST_AGENT_DIR"] = root
+            os.makedirs(os.path.join(root, "real_dir"), exist_ok=True)
+            os.symlink(os.path.join(root, "real_dir"), os.path.join(root, "dir_link"))
+            wroot, dest = _resolve_workspace_strict("sub/out.txt", create_parents=True)
+            if wroot != os.path.realpath(root) or not dest.endswith("/sub/out.txt"):
+                raise SystemExit("workspace write path")
+            _write_workspace_bytes(dest, b"hello-write")
+            if _read_workspace_text(dest) != "hello-write":
+                raise SystemExit("workspace read back")
+            if (os.stat(dest).st_mode & 0o777) != 0o660:
+                raise SystemExit("workspace file mode")
+            for bad in (
+                "../outside.txt",
+                "/etc/passwd",
+                "/app/.cast/agent.yaml",
+                "/app/.castlet/env",
+                "escape",
+                "dir_link/file.txt",
+            ):
+                try:
+                    _resolve_workspace_strict(bad, create_parents=True)
+                except OSError:
+                    continue
+                raise SystemExit("workspace allowed " + bad)
+        finally:
+            if prev_dir is None:
+                os.environ.pop("CAST_AGENT_DIR", None)
+            else:
+                os.environ["CAST_AGENT_DIR"] = prev_dir
+            if prev_path is None:
+                os.environ.pop("CAST_AGENT_PATH", None)
+            else:
+                os.environ["CAST_AGENT_PATH"] = prev_path
     if not callable(getattr(os, "posix_spawn", None)) and not hasattr(os, "posix_spawn"):
         pass
     print("tooliso-ok")

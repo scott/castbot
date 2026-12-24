@@ -287,6 +287,10 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	now := s.store.Now()
 	base := "/agents/" + url.PathEscape(agent.ID)
 	p.ModelTitle, p.ModelSub = s.modelLine(r, user.ID, agent.Model)
+	chain := s.store.EffectiveModelChain(r.Context(), user.ID, agent)
+	if len(chain) > 1 {
+		p.ModelFallbacks = formatFallbackSummary(chain[1:])
+	}
 	s.fillAgentBudget(r.Context(), user, agent, p)
 	machineSub := p.Agent.ChipLabel
 	if machineSub == "" {

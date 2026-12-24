@@ -179,3 +179,29 @@ func TestProviderSecretMissing(t *testing.T) {
 		t.Fatalf("%q %q %q", env, value, missing)
 	}
 }
+
+func TestOmitTemperature(t *testing.T) {
+	yes := []string{
+		"openai-api/gpt-5",
+		"openai-api/o3-mini",
+		"anthropic-api/claude-sonnet-5-5",
+		"openrouter/openai/gpt-5",
+		"openrouter/anthropic/claude-opus-4.8",
+	}
+	for _, m := range yes {
+		if !OmitTemperature(m) {
+			t.Errorf("OmitTemperature(%q) = false, want true", m)
+		}
+	}
+	no := []string{
+		"openai-api/gpt-4o",
+		"digitalocean/deepseek-3.2",
+		"xai/grok-4.7",
+		"gemini/gemini-3.8-flash",
+	}
+	for _, m := range no {
+		if OmitTemperature(m) {
+			t.Errorf("OmitTemperature(%q) = true, want false", m)
+		}
+	}
+}

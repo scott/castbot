@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,22 +18,39 @@ import (
 	"github.com/scott/castbot/internal/store"
 )
 
-const modelBodyCap = 8 << 20
+const (
+	modelBodyCap              = 8 << 20
+	defaultModelHeaderTimeout = 15 * time.Second
+	maxFallbackErrBody        = 64 << 10
+)
 
-var modelHTTP = &http.Client{
-	Timeout: 10 * time.Minute,
-	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxIdleConns:          128,
-		MaxIdleConnsPerHost:   32,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		ForceAttemptHTTP2:     true,
-	},
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
+var modelHTTP = newModelHTTPClient(defaultModelHeaderTimeout)
+
+func newModelHTTPClient(headerTimeout time.Duration) *http.Client {
+	if headerTimeout <= 0 {
+		headerTimeout = defaultModelHeaderTimeout
+	}
+	dialTimeout := 10 * time.Second
+	if headerTimeout < dialTimeout {
+		dialTimeout = headerTimeout
+	}
+	return &http.Client{
+		Timeout: 10 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+			MaxIdleConns:          128,
+			MaxIdleConnsPerHost:   32,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: headerTimeout,
+			ExpectContinueTimeout: time.Second,
+			ForceAttemptHTTP2:     true,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func (s *Server) modelUpstream() string {
@@ -39,10 +59,137 @@ func (s *Server) modelUpstream() string {
 	return strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/")
 }
 
+func (s *Server) modelUpstreamFor(provider string) string {
+	s.modelMu.Lock()
+	defer s.modelMu.Unlock()
+	if s.modelProviderUpstreams != nil {
+		if raw := strings.TrimRight(strings.TrimSpace(s.modelProviderUpstreams[provider]), "/"); raw != "" {
+			return raw
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(s.modelProxyUpstream), "/")
+}
+
 func (s *Server) setModelUpstream(raw string) {
 	s.modelMu.Lock()
 	s.modelProxyUpstream = strings.TrimSpace(raw)
 	s.modelMu.Unlock()
+}
+
+func (s *Server) setModelProviderUpstream(provider, raw string) {
+	s.modelMu.Lock()
+	if s.modelProviderUpstreams == nil {
+		s.modelProviderUpstreams = map[string]string{}
+	}
+	if strings.TrimSpace(raw) == "" {
+		delete(s.modelProviderUpstreams, provider)
+	} else {
+		s.modelProviderUpstreams[provider] = strings.TrimSpace(raw)
+	}
+	s.modelMu.Unlock()
+}
+
+func (s *Server) setModelHeaderTimeout(d time.Duration) {
+	s.modelMu.Lock()
+	s.modelHeaderTimeout = d
+	s.modelMu.Unlock()
+}
+
+func (s *Server) modelClient() *http.Client {
+	s.modelMu.Lock()
+	custom := s.modelHeaderTimeout
+	s.modelMu.Unlock()
+	if custom > 0 {
+		return newModelHTTPClient(custom)
+	}
+	return modelHTTP
+}
+
+func isRetryableModelStatus(code int) bool {
+	switch code {
+	case http.StatusRequestTimeout, // 408
+		http.StatusTooManyRequests,     // 429
+		http.StatusInternalServerError, // 500
+		http.StatusBadGateway,          // 502
+		http.StatusServiceUnavailable,  // 503
+		http.StatusGatewayTimeout,      // 504
+		529:                            // Anthropic overloaded
+		return true
+	default:
+		return false
+	}
+}
+
+type resolvedModelCandidate struct {
+	model     string
+	apiModel  string
+	route     castcfg.ProxyProvider
+	isOllama  bool
+	secret    string
+	base      string
+	isPrimary bool
+}
+
+type bufferedFailResp struct {
+	status      int
+	contentType string
+	body        []byte
+}
+
+func (s *Server) resolveModelCandidate(ctx context.Context, userID, model string, isPrimary bool) (resolvedModelCandidate, int, string) {
+	inf, found := castcfg.InferenceFor(model)
+	if !found {
+		return resolvedModelCandidate{}, http.StatusNotFound, "Not found\n"
+	}
+	route, found := castcfg.ProxyProviderFor(inf.Key)
+	if !found {
+		return resolvedModelCandidate{}, http.StatusNotFound, "Not found\n"
+	}
+	isOllama := inf.Keyless && inf.Key == "ollama"
+	if inf.Keyless && !isOllama {
+		return resolvedModelCandidate{}, http.StatusNotFound, "Not found\n"
+	}
+	_, apiModel, ok := castcfg.APIModelID(model)
+	if !ok {
+		return resolvedModelCandidate{}, http.StatusNotFound, "Not found\n"
+	}
+	var value string
+	var base string
+	if isOllama {
+		if up := s.modelUpstreamFor(route.Key); up != "" {
+			base = up
+		} else if configured, ok := modellist.OllamaBaseURL(); ok {
+			base = configured
+		}
+		if base == "" {
+			return resolvedModelCandidate{}, http.StatusServiceUnavailable, "Ollama is not configured\n"
+		}
+		if !ollamaUpstreamOK(base) {
+			return resolvedModelCandidate{}, http.StatusBadGateway, "Model unavailable\n"
+		}
+	} else {
+		var missing string
+		_, value, missing = s.effectiveModelSecret(ctx, userID, model)
+		if missing != "" || value == "" {
+			return resolvedModelCandidate{}, http.StatusConflict, "No key for this model.\n"
+		}
+		base = strings.TrimRight(route.BaseURL, "/")
+		if up := s.modelUpstreamFor(route.Key); up != "" {
+			base = up
+		}
+		if !upstreamOK(base) {
+			return resolvedModelCandidate{}, http.StatusBadGateway, "Model unavailable\n"
+		}
+	}
+	return resolvedModelCandidate{
+		model:     model,
+		apiModel:  apiModel,
+		route:     route,
+		isOllama:  isOllama,
+		secret:    value,
+		base:      base,
+		isPrimary: isPrimary,
+	}, 0, ""
 }
 
 func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
@@ -82,10 +229,6 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusBadRequest, "Request refused\n")
 		return
 	}
-	if isOllama && s.modelUpstream() == "" && !modellist.OllamaConfigured() {
-		writeText(w, http.StatusServiceUnavailable, "Ollama is not configured\n")
-		return
-	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, modelBodyCap+1))
 	if err != nil || len(body) > modelBodyCap {
 		writeText(w, http.StatusRequestEntityTooLarge, "Request refused\n")
@@ -99,7 +242,6 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiModel = got
-		body = prepareModelBody(body, cleaned, apiModel)
 	}
 	if strings.HasPrefix(cleaned, "/models/") {
 		id := strings.TrimPrefix(cleaned, "/models/")
@@ -119,95 +261,214 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var value string
-	var base string
-	if isOllama {
-		if up := s.modelUpstream(); up != "" {
-			base = up
-		} else if configured, ok := modellist.OllamaBaseURL(); ok {
-			base = configured
-		}
-		if base == "" {
-			writeText(w, http.StatusServiceUnavailable, "Ollama is not configured\n")
+
+	if r.Method == http.MethodGet {
+		cand, errStatus, errMsg := s.resolveModelCandidate(r.Context(), userID, agent.Model, true)
+		if errStatus != 0 {
+			writeText(w, errStatus, errMsg)
 			return
 		}
-		if !ollamaUpstreamOK(base) {
-			writeText(w, http.StatusBadGateway, "Model unavailable\n")
-			return
-		}
-	} else {
-		var missing string
-		_, value, missing = s.effectiveModelSecret(r.Context(), userID, agent.Model)
-		if missing != "" || value == "" {
-			writeText(w, http.StatusConflict, "No key for this model.\n")
-			return
-		}
-		base = strings.TrimRight(route.BaseURL, "/")
-		if up := s.modelUpstream(); up != "" {
-			base = up
-		}
-		if !upstreamOK(base) {
-			writeText(w, http.StatusBadGateway, "Model unavailable\n")
-			return
-		}
+		s.proxyModelGET(w, r, cand, cleaned)
+		return
 	}
-	target := base + cleaned
-	if r.Method == http.MethodGet && r.URL.RawQuery != "" && len(r.URL.RawQuery) <= 256 && !strings.ContainsAny(r.URL.RawQuery, "\r\n") {
-		target += "?" + r.URL.RawQuery
+
+	clientIsAnthropic := cleaned == "/messages"
+	clientIsResponses := cleaned == "/responses"
+
+	chain := s.store.EffectiveModelChain(r.Context(), userID, agent)
+	var candidates []resolvedModelCandidate
+	primaryErrStatus := 0
+	primaryErrMsg := ""
+	for i, modelID := range chain {
+		cand, errStatus, errMsg := s.resolveModelCandidate(r.Context(), userID, modelID, i == 0)
+		if errStatus != 0 {
+			if i == 0 {
+				primaryErrStatus = errStatus
+				primaryErrMsg = errMsg
+			}
+			continue
+		}
+		if clientIsResponses && cand.route.Key == "anthropic-api" {
+			continue
+		}
+		candidates = append(candidates, cand)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
-	defer cancel()
-	up, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(body))
-	if err != nil {
+	if len(candidates) == 0 {
+		if primaryErrStatus != 0 {
+			writeText(w, primaryErrStatus, primaryErrMsg)
+			return
+		}
 		writeText(w, http.StatusBadGateway, "Model unavailable\n")
 		return
 	}
-	copyHeader(up.Header, r.Header, "Content-Type", 200)
-	copyHeader(up.Header, r.Header, "Accept", 200)
-	copyHeader(up.Header, r.Header, "x-opencode-session", 200)
-	if route.Key == "opencode-go" && strings.TrimSpace(up.Header.Get("User-Agent")) == "" {
-		up.Header.Set("User-Agent", "castbot/1.0")
+
+	client := s.modelClient()
+	var lastFail *bufferedFailResp
+	lastReason := ""
+	if !candidates[0].isPrimary && primaryErrStatus != 0 {
+		lastReason = fmt.Sprintf("primary_unavailable_%d", primaryErrStatus)
 	}
-	if route.Key == "anthropic-api" {
-		version := r.Header.Get("anthropic-version")
-		if version == "" || strings.ContainsAny(version, "\r\n") {
-			version = "2023-06-01"
+
+	for idx, cand := range candidates {
+		candIsAnthropic := cand.route.Key == "anthropic-api"
+		crossProtocol := (clientIsAnthropic != candIsAnthropic) && !clientIsResponses
+		var candPath string
+		var candBody []byte
+		var wantStream bool
+		if !crossProtocol {
+			candPath = cleaned
+			candBody = prepareModelBodyForCandidate(body, candPath, cand.model, cand.apiModel)
+		} else if clientIsAnthropic && !candIsAnthropic {
+			candPath = "/chat/completions"
+			var terr error
+			candBody, wantStream, terr = anthropicToOpenAIRequest(body, cand.model, cand.apiModel)
+			if terr != nil {
+				lastReason = "translate_error"
+				continue
+			}
+		} else {
+			candPath = "/messages"
+			var terr error
+			candBody, wantStream, terr = openAIToAnthropicRequest(body, cand.model, cand.apiModel)
+			if terr != nil {
+				lastReason = "translate_error"
+				continue
+			}
 		}
-		up.Header.Set("x-api-key", value)
-		up.Header.Set("anthropic-version", version)
-		copyHeader(up.Header, r.Header, "anthropic-beta", 200)
-	} else if !isOllama {
-		up.Header.Set("Authorization", "Bearer "+value)
-	}
-	res, err := modelHTTP.Do(up)
-	if err != nil {
-		s.logger().Info("model_proxy", "provider", route.Key, "path", cleaned, "status", 0, "req_bytes", len(body))
-		writeText(w, http.StatusBadGateway, "Model unavailable\n")
-		return
-	}
-	defer res.Body.Close()
-	if ct := res.Header.Get("Content-Type"); ct != "" && !strings.ContainsAny(ct, "\r\n") && (value == "" || !strings.Contains(ct, value)) {
-		w.Header().Set("Content-Type", ct)
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(res.StatusCode)
-	var tracker *modelUsageTracker
-	var observe func([]byte)
-	if r.Method == http.MethodPost {
-		tracker = newModelUsageTracker(route.Key, cleaned, res.Header)
-		observe = tracker.Observe
-	}
-	n := redactCopy(w, res.Body, value, observe)
-	if tracker != nil {
-		usage, costMicro := tracker.Finish(agent.Model)
+
+		target := cand.base + candPath
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		up, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(candBody))
+		if reqErr != nil {
+			cancel()
+			lastReason = "request_error"
+			continue
+		}
+		up.Header.Set("Content-Type", "application/json")
+		if !crossProtocol {
+			copyHeader(up.Header, r.Header, "Content-Type", 200)
+			copyHeader(up.Header, r.Header, "Accept", 200)
+			copyHeader(up.Header, r.Header, "x-opencode-session", 200)
+		} else if wantStream {
+			up.Header.Set("Accept", "text/event-stream")
+		} else {
+			up.Header.Set("Accept", "application/json")
+		}
+		if cand.route.Key == "opencode-go" && strings.TrimSpace(up.Header.Get("User-Agent")) == "" {
+			up.Header.Set("User-Agent", "castbot/1.0")
+		}
+		if candIsAnthropic {
+			version := r.Header.Get("anthropic-version")
+			if version == "" || strings.ContainsAny(version, "\r\n") {
+				version = "2023-06-01"
+			}
+			up.Header.Set("x-api-key", cand.secret)
+			up.Header.Set("anthropic-version", version)
+			if !crossProtocol {
+				copyHeader(up.Header, r.Header, "anthropic-beta", 200)
+			}
+		} else if !cand.isOllama {
+			up.Header.Set("Authorization", "Bearer "+cand.secret)
+		}
+
+		res, doErr := client.Do(up)
+		if doErr != nil {
+			cancel()
+			reason := "transport_error"
+			var netErr net.Error
+			if errors.As(doErr, &netErr) && netErr.Timeout() {
+				reason = "header_timeout"
+			}
+			s.logger().Info("model_proxy",
+				"provider", cand.route.Key, "model", cand.model,
+				"path", candPath, "status", 0, "reason", reason, "req_bytes", len(candBody),
+			)
+			if r.Context().Err() != nil {
+				writeText(w, http.StatusBadGateway, "Model unavailable\n")
+				return
+			}
+			lastReason = reason
+			continue
+		}
+
+		if isRetryableModelStatus(res.StatusCode) && idx < len(candidates)-1 {
+			errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxFallbackErrBody))
+			_ = res.Body.Close()
+			cancel()
+			errBody = redactSecretBytes(errBody, cand.secret)
+			ct := safeHeaderValue(res.Header.Get("Content-Type"), cand.secret)
+			lastFail = &bufferedFailResp{status: res.StatusCode, contentType: ct, body: errBody}
+			lastReason = fmt.Sprintf("http_%d", res.StatusCode)
+			s.logger().Info("model_proxy",
+				"provider", cand.route.Key, "model", cand.model,
+				"path", candPath, "status", res.StatusCode, "failover", true,
+				"req_bytes", len(candBody),
+			)
+			continue
+		}
+
+		// Selected candidate will serve the response.
+		defer res.Body.Close()
+		defer cancel()
+
+		didFallback := !cand.isPrimary
+		if didFallback {
+			s.recordModelFallback(userID, agent, route.Key, cand.route.Key, cand.model, idx+1, lastReason)
+		}
+
+		tracker := newModelUsageTracker(cand.route.Key, candPath, res.Header)
+		var n int64
+
+		if !crossProtocol || res.StatusCode < 200 || res.StatusCode >= 300 {
+			if ct := safeHeaderValue(res.Header.Get("Content-Type"), cand.secret); ct != "" {
+				w.Header().Set("Content-Type", ct)
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(res.StatusCode)
+			n = redactCopy(w, res.Body, cand.secret, tracker.Observe)
+		} else {
+			resCT := strings.ToLower(res.Header.Get("Content-Type"))
+			isSSE := strings.Contains(resCT, "text/event-stream") || wantStream
+			w.Header().Set("Cache-Control", "no-store")
+			if isSSE {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(res.StatusCode)
+				if clientIsAnthropic {
+					n = streamOpenAISSEAsAnthropic(w, res.Body, cand.secret, agent.Model, tracker.Observe)
+				} else {
+					n = streamAnthropicSSEAsOpenAI(w, res.Body, cand.secret, agent.Model, tracker.Observe)
+				}
+			} else {
+				rawResp, _ := io.ReadAll(io.LimitReader(res.Body, modelBodyCap))
+				rawResp = redactSecretBytes(rawResp, cand.secret)
+				tracker.Observe(rawResp)
+				var translated []byte
+				var terr error
+				if clientIsAnthropic {
+					translated, terr = openAIToAnthropicResponse(rawResp, agent.Model)
+				} else {
+					translated, terr = anthropicToOpenAIResponse(rawResp, agent.Model)
+				}
+				if terr != nil {
+					writeText(w, http.StatusBadGateway, "Model unavailable\n")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(res.StatusCode)
+				nw, _ := w.Write(translated)
+				n = int64(nw)
+			}
+		}
+
+		usage, costMicro := tracker.Finish(cand.model)
 		if (res.StatusCode >= 200 && res.StatusCode < 300) || usage.HasAny() {
 			recCtx, recCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			runID, _, _ := s.store.OpenRun(recCtx, userID, agent.ID)
 			_ = s.store.RecordModelUsage(recCtx, userID, store.ModelUsageInput{
 				AgentID:          agent.ID,
 				RunID:            runID,
-				Provider:         route.Key,
-				Model:            agent.Model,
+				Provider:         cand.route.Key,
+				Model:            cand.model,
 				InputTokens:      usage.InputTokens,
 				OutputTokens:     usage.OutputTokens,
 				CacheReadTokens:  usage.CacheReadTokens,
@@ -218,15 +479,103 @@ func (s *Server) machineModel(w http.ResponseWriter, r *http.Request) {
 			recCancel()
 		}
 		s.logger().Info("model_proxy",
-			"provider", route.Key, "path", cleaned, "status", res.StatusCode,
-			"req_bytes", len(body), "res_bytes", n,
+			"provider", cand.route.Key, "model", cand.model, "fallback", didFallback,
+			"path", candPath, "status", res.StatusCode,
+			"req_bytes", len(candBody), "res_bytes", n,
 			"in_tok", usage.InputTokens, "out_tok", usage.OutputTokens,
 			"cache_read_tok", usage.CacheReadTokens, "cache_write_tok", usage.CacheWriteTokens,
 			"cost_micro", costMicro,
 		)
 		return
 	}
-	s.logger().Info("model_proxy", "provider", route.Key, "path", cleaned, "status", res.StatusCode, "req_bytes", len(body), "res_bytes", n)
+
+	if lastFail != nil {
+		if lastFail.contentType != "" {
+			w.Header().Set("Content-Type", lastFail.contentType)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(lastFail.status)
+		_, _ = w.Write(lastFail.body)
+		return
+	}
+	writeText(w, http.StatusBadGateway, "Model unavailable\n")
+}
+
+func (s *Server) proxyModelGET(w http.ResponseWriter, r *http.Request, cand resolvedModelCandidate, cleaned string) {
+	target := cand.base + cleaned
+	if r.URL.RawQuery != "" && len(r.URL.RawQuery) <= 256 && !strings.ContainsAny(r.URL.RawQuery, "\r\n") {
+		target += "?" + r.URL.RawQuery
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	up, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		writeText(w, http.StatusBadGateway, "Model unavailable\n")
+		return
+	}
+	copyHeader(up.Header, r.Header, "Content-Type", 200)
+	copyHeader(up.Header, r.Header, "Accept", 200)
+	copyHeader(up.Header, r.Header, "x-opencode-session", 200)
+	if cand.route.Key == "opencode-go" && strings.TrimSpace(up.Header.Get("User-Agent")) == "" {
+		up.Header.Set("User-Agent", "castbot/1.0")
+	}
+	if cand.route.Key == "anthropic-api" {
+		version := r.Header.Get("anthropic-version")
+		if version == "" || strings.ContainsAny(version, "\r\n") {
+			version = "2023-06-01"
+		}
+		up.Header.Set("x-api-key", cand.secret)
+		up.Header.Set("anthropic-version", version)
+		copyHeader(up.Header, r.Header, "anthropic-beta", 200)
+	} else if !cand.isOllama {
+		up.Header.Set("Authorization", "Bearer "+cand.secret)
+	}
+	res, err := s.modelClient().Do(up)
+	if err != nil {
+		s.logger().Info("model_proxy", "provider", cand.route.Key, "path", cleaned, "status", 0, "req_bytes", 0)
+		writeText(w, http.StatusBadGateway, "Model unavailable\n")
+		return
+	}
+	defer res.Body.Close()
+	if ct := safeHeaderValue(res.Header.Get("Content-Type"), cand.secret); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(res.StatusCode)
+	n := redactCopy(w, res.Body, cand.secret, nil)
+	s.logger().Info("model_proxy", "provider", cand.route.Key, "path", cleaned, "status", res.StatusCode, "req_bytes", 0, "res_bytes", n)
+}
+
+func safeHeaderValue(v, secret string) string {
+	if v == "" || strings.ContainsAny(v, "\r\n") {
+		return ""
+	}
+	if secret != "" && strings.Contains(v, secret) {
+		return ""
+	}
+	return v
+}
+
+func (s *Server) recordModelFallback(userID string, agent store.Agent, primaryProvider, fallbackProvider, fallbackModel string, attempts int, reason string) {
+	s.logger().Info("model_proxy_fallback",
+		"agent_id", agent.ID,
+		"primary_provider", primaryProvider,
+		"primary_model", agent.Model,
+		"fallback_provider", fallbackProvider,
+		"fallback_model", fallbackModel,
+		"attempts", attempts,
+		"reason", reason,
+	)
+	recCtx, recCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer recCancel()
+	_ = s.store.RecordConnectAudit(recCtx, userID, "model.fallback", agent.ID, map[string]any{
+		"primary_provider":  primaryProvider,
+		"primary_model":     agent.Model,
+		"fallback_provider": fallbackProvider,
+		"fallback_model":    fallbackModel,
+		"attempts":          attempts,
+		"reason":            reason,
+	})
 }
 
 const defaultModelRate = 60

@@ -18,7 +18,7 @@ Every built-in tool and connection tool has one of four permission levels:
 | --- | --- |
 | **Always allow** | Runs immediately without pausing (default for read-only tools) |
 | **Ask** | Pauses and shows an approval card in the chat and Approvals panel (default for write tools, `bash`, and `desktop_goto`) |
-| **Auto** | Runs the control-plane risk evaluator: low-risk calls approve automatically without a card; high-risk or ambiguous calls fall back to an approval card. `Auto` never silently denies a call |
+| **Auto** | Runs the control-plane risk evaluator: low-risk calls approve automatically without a card; high-risk or ambiguous calls fall back to an approval card. `Auto` never silently denies a call. For `write_file` and `edit_file`, normal workspace paths classify as low risk while paths with `..`, paths outside `/app/agent`, `.ssh`, `.git/hooks`, `.git/config`, `.env*`, `agent.yaml`, and `mcp/` classify as high risk. For `web_fetch`, non-HTTP(S), credentialed, loopback, private, link-local, and metadata URLs classify as high risk |
 | **Deny** | Keeps the tool listed so the agent sees it is disabled, and blocks every call |
 
 When an approval card appears:

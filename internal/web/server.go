@@ -85,8 +85,10 @@ type Server struct {
 	log             *slog.Logger
 	// modelProxyUpstream replaces the provider base URL. Tests set it.
 	// An empty value uses the manifest URL.
-	modelProxyUpstream string
-	modelMu            sync.Mutex
+	modelProxyUpstream     string
+	modelProviderUpstreams map[string]string
+	modelHeaderTimeout     time.Duration
+	modelMu                sync.Mutex
 	// autoFinished counts completed autoPermission calls. Tests wait on it.
 	autoFinished  atomic.Uint32
 	modelHits     map[string][]time.Time
@@ -576,6 +578,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/appearance", s.saveTheme)
 	mux.HandleFunc("POST /settings/budget", s.saveAccountBudget)
 	mux.HandleFunc("POST /settings/budget/agent", s.saveAgentBudget)
+	mux.HandleFunc("POST /settings/model-fallbacks", s.saveAccountFallbacks)
 	mux.HandleFunc("GET /settings/password", s.passwordForm)
 	mux.HandleFunc("POST /settings/password", s.savePassword)
 	mux.HandleFunc("GET /settings/email", s.stubEmail)
