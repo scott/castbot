@@ -17,7 +17,7 @@
 {{end}}
 
 {{define "routineEmpty"}}
-<section class="psec empty-r"><h3>{{.Routines.EmptyLead}}</h3><p>{{.Routines.EmptyBody}}</p><a class="btn pri" href="/agents/{{.Agent.ID}}?panel=routines&amp;routine=new">New routine</a><p class="fineprint">{{.Routines.Fine}}</p><h4>Ideas</h4>{{range .Routines.Ideas}}<a class="sug" href="{{.Href}}"><b>{{.Name}}</b>{{.Sub}}</a>{{end}}</section>
+<section class="psec empty-r"><h3>{{.Routines.EmptyLead}}</h3><p>{{.Routines.EmptyBody}}</p><a class="btn pri" href="/agents/{{.Agent.ID}}?panel=routines&amp;routine=new">New routine</a><p class="fineprint">{{.Routines.Fine}}</p><h4>Starter routine templates</h4>{{range .Routines.Ideas}}<a class="sug" href="{{.Href}}"><span class="sug-top"><b>{{.Name}}</b>{{if .Badge}}<span class="rst">{{.Badge}}</span>{{end}}</span>{{.Sub}}</a>{{end}}</section>
 {{end}}
 
 {{define "routineEditor"}}
@@ -26,6 +26,12 @@
 {{if .Routines.Editor.ID}}<input type="hidden" name="id" value="{{.Routines.Editor.ID}}">{{end}}
 <a class="link back" href="{{.Routines.Editor.Back}}">&lt; Routines</a>
 <h3>{{.Routines.Editor.Title}}</h3>
+{{if .Routines.Editor.Ideas}}
+<div class="rtpl-strip" aria-label="Starter routine templates">
+<span class="lab">Start from a template</span>
+<div class="rtpl-chips">{{range .Routines.Editor.Ideas}}<a class="pchip" href="{{.Href}}">{{.Name}}</a>{{end}}</div>
+</div>
+{{end}}
 {{if .Routines.Editor.Err}}<div class="ferr" role="alert">{{.Routines.Editor.Err}}</div>{{end}}
 <label class="fld">Name<input name="name" maxlength="80" value="{{.Routines.Editor.Name}}" required></label>
 <fieldset class="fld"><legend>Trigger</legend><div class="presets"><label class="pchip"><input type="radio" name="trigger_kind" value="schedule"{{if .Routines.Editor.TriggerSchedule}} checked{{end}}>Schedule</label><label class="pchip"><input type="radio" name="trigger_kind" value="webhook"{{if .Routines.Editor.TriggerWebhook}} checked{{end}}>Webhook</label><label class="pchip"><input type="radio" name="trigger_kind" value="both"{{if .Routines.Editor.TriggerBoth}} checked{{end}}>Schedule and webhook</label></div></fieldset>

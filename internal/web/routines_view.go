@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/scott/castbot/internal/cron"
+	"github.com/scott/castbot/internal/starter"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -35,7 +36,7 @@ type routineListRow struct {
 }
 
 type routineIdea struct {
-	Name, Sub, Href string
+	Name, Sub, Badge, Href string
 }
 
 type routineEditor struct {
@@ -44,6 +45,7 @@ type routineEditor struct {
 	PreviewURL                                                     string
 	Presets                                                        []presetChoice
 	Zones                                                          []cron.Zone
+	Ideas                                                          []routineIdea
 	TriggerSchedule, TriggerWebhook, TriggerBoth, HideSchedule     bool
 	MissedOnce, MissedSkip, ApprovalWait, ApprovalDeny             bool
 	Preview                                                        routinePreview
@@ -217,23 +219,42 @@ func pendingTool(msgs []msgView, lives []liveView) string {
 
 func routineIdeas(agentID string) []routineIdea {
 	base := "/agents/" + url.PathEscape(agentID) + "?panel=routines&routine=new&idea="
-	return []routineIdea{
-		{Name: "Morning docs check", Sub: "Every weekday at 8:00 AM", Href: base + "morning"},
-		{Name: "Weekly link sweep", Sub: "Every Monday at 7:30 AM", Href: base + "weekly"},
-		{Name: "Month-end report", Sub: "On the 1st of every month", Href: base + "month"},
+	all := starter.AllRoutines()
+	out := make([]routineIdea, 0, len(all))
+	for _, rt := range all {
+		badge := "Schedule"
+		if rt.TriggerKind == store.TriggerWebhook {
+			badge = "Webhook"
+		} else if rt.TriggerKind == store.TriggerBoth {
+			badge = "Schedule + Webhook"
+		}
+		out = append(out, routineIdea{
+			Name:  rt.Name,
+			Sub:   rt.Summary + " · " + rt.TemplateName,
+			Badge: badge,
+			Href:  base + url.QueryEscape(rt.ID),
+		})
 	}
+	return out
 }
 
-func ideaDraft(idea string) (name, cronExpr, prompt string) {
+func ideaDraft(idea string) (name, cronExpr, prompt, triggerKind, approval string) {
+	if rt, ok := starter.RoutineByID(idea); ok {
+		cronVal := rt.Cron
+		if cronVal == "" {
+			cronVal = "0 8 * * 1-5"
+		}
+		return rt.Name, cronVal, rt.Prompt, rt.TriggerKind, rt.ApprovalPolicy
+	}
 	switch idea {
 	case "morning":
-		return "Morning docs check", "0 8 * * 1-5", "Check docs/ for broken links and pages that disagree with docs/pricing.md. Fix what you can on a branch and tell me what you changed."
+		return "Morning docs check", "0 8 * * 1-5", "Check docs/ for broken links and pages that disagree with docs/pricing.md. Fix what you can on a branch and tell me what you changed.", store.TriggerSchedule, store.ApprovalWait
 	case "weekly":
-		return "Weekly link sweep", "30 7 * * 1", "Find broken external links across docs/, fix them on a branch, and push it for review."
+		return "Weekly link sweep", "30 7 * * 1", "Find broken external links across docs/, fix them on a branch, and push it for review.", store.TriggerSchedule, store.ApprovalWait
 	case "month":
-		return "Month-end report", "0 9 1 * *", "Write the month-end docs report and leave it in the thread."
+		return "Month-end report", "0 9 1 * *", "Write the month-end docs report and leave it in the thread.", store.TriggerSchedule, store.ApprovalWait
 	default:
-		return "", "0 8 * * 1-5", ""
+		return "", "0 8 * * 1-5", "", store.TriggerSchedule, store.ApprovalWait
 	}
 }
 
@@ -249,9 +270,15 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 		ApprovalWait: true,
 		Zones:        cron.Zones(user.Timezone),
 	}
-	name, cronExpr, prompt := ideaDraft(r.URL.Query().Get("idea"))
+	name, cronExpr, prompt, triggerKind, approval := ideaDraft(r.URL.Query().Get("idea"))
 	ed.Name, ed.Cron, ed.Prompt = name, cronExpr, prompt
-	triggerKind := store.TriggerSchedule
+	if approval == store.ApprovalDeny {
+		ed.ApprovalWait = false
+		ed.ApprovalDeny = true
+	}
+	if id == "" || id == "new" {
+		ed.Ideas = routineIdeas(agent.ID)
+	}
 	if id != "" && id != "new" {
 		if cur, err := s.store.GetLiveRoutine(r.Context(), user.ID, id); err == nil {
 			ed.ID = cur.ID

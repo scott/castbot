@@ -157,14 +157,22 @@ func agentTools() []any {
 	tools := []any{
 		map[string]any{
 			"name":        agentskill.ToolCreate,
-			"description": "Create a new agent in this account from a description the person in this chat asked for.",
+			"description": "Create a new agent in this account from a description or a starter template slug the person in this chat asked for.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"description": map[string]any{"type": "string", "description": "What the new agent should do, in the person's words."},
+					"description": map[string]any{"type": "string", "description": "What the new agent should do, in the person's words. Optional when template is provided."},
+					"template":    map[string]any{"type": "string", "description": "Optional starter template slug from list_agent_templates."},
 					"name":        map[string]any{"type": "string", "description": "Optional name the person asked for."},
 				},
-				"required": []string{"description"},
+			},
+		},
+		map[string]any{
+			"name":        agentskill.ToolTemplates,
+			"description": "List curated starter agent templates available in CastBot.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
 			},
 		},
 		map[string]any{

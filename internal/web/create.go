@@ -10,6 +10,7 @@ import (
 
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/host"
+	"github.com/scott/castbot/internal/starter"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -19,17 +20,37 @@ const (
 )
 
 type createView struct {
-	Placeholder  string
-	ShowAdvanced bool
-	ShowPricing  bool
-	HostKind     string
-	Examples     []chipFill
-	Turns        []createTurn
-	Card         setupView
-	HasCard      bool
-	Editing      bool
-	Error        string
-	DraftID      string
+	Placeholder        string
+	ShowAdvanced       bool
+	ShowPricing        bool
+	HostKind           string
+	Examples           []chipFill
+	Templates          []templateCardView
+	TemplateCategories []templateCategoryView
+	ActiveCategory     string
+	Turns              []createTurn
+	Card               setupView
+	HasCard            bool
+	Editing            bool
+	Error              string
+	DraftID            string
+}
+
+type templateCategoryView struct {
+	Name, Href string
+	Active     bool
+}
+
+type templateCardView struct {
+	Slug, Category, Name, Title, Description string
+	ConnectionNote                           string
+	TierLabel                                string
+	RoutineCount                             int
+	RoutineLabel                             string
+}
+
+type starterRoutineHint struct {
+	Name, Summary, TriggerKind string
 }
 
 type chipFill struct {
@@ -65,6 +86,8 @@ type setupView struct {
 	KeyFine                                                         keyFine
 	Sizes                                                           []sizeChoice
 	Idles                                                           []idleChoice
+	TemplateSlug, ConnectionNote                                    string
+	StarterRoutines                                                 []starterRoutineHint
 }
 
 type modelChoice struct {
@@ -103,6 +126,7 @@ type setupState struct {
 	Idle                                                    int
 	Auto, Stripped, Conflict, HasKey                        bool
 	Alt, Lead                                               string
+	TemplateSlug, ConnectionNote                            string
 }
 
 func exampleChips() []chipFill {
@@ -132,18 +156,144 @@ func (s *Server) createPage(w http.ResponseWriter, r *http.Request, user store.U
 	p.Page = "create"
 	p.Title = "New agent"
 	meta := s.hostMeta()
+	cat := strings.TrimSpace(r.URL.Query().Get("category"))
 	view := createView{
-		Placeholder:  "Describe your agent. For example: a helper named Scout that checks our docs for broken links.",
-		ShowAdvanced: true,
-		ShowPricing:  meta.ShowPricing,
-		HostKind:     meta.Kind,
-		Examples:     exampleChips(),
+		Placeholder:        "Describe your agent. For example: a helper named Scout that checks our docs for broken links.",
+		ShowAdvanced:       true,
+		ShowPricing:        meta.ShowPricing,
+		HostKind:           meta.Kind,
+		Examples:           exampleChips(),
+		Templates:          templateCards(cat, meta),
+		TemplateCategories: templateCategories(cat),
+		ActiveCategory:     cat,
 	}
 	if doc, id, err := s.loadDraft(r.Context(), user.ID); err == nil {
 		view = s.presentDraft(r.Context(), user, doc, id)
+		view.Templates = templateCards(cat, meta)
+		view.TemplateCategories = templateCategories(cat)
+		view.ActiveCategory = cat
 	}
 	p.Create = view
 	return p, true
+}
+
+func templateCategories(active string) []templateCategoryView {
+	out := []templateCategoryView{
+		{Name: "All", Href: "/new-agent", Active: active == ""},
+	}
+	for _, cat := range starter.Categories() {
+		out = append(out, templateCategoryView{
+			Name:   cat,
+			Href:   "/new-agent?category=" + url.QueryEscape(cat),
+			Active: strings.EqualFold(active, cat),
+		})
+	}
+	return out
+}
+
+func templateCards(category string, meta host.HostInfo) []templateCardView {
+	items := starter.ByCategory(category)
+	if len(items) == 0 && category != "" {
+		items = starter.All()
+	}
+	out := make([]templateCardView, 0, len(items))
+	for _, tmpl := range items {
+		tier := "Small"
+		switch tmpl.DefaultTier {
+		case "2:4096":
+			tier = "Medium"
+		case "8:16384":
+			tier = "Large"
+		}
+		if meta.FlexibleSizing {
+			tier = "Shared host"
+		}
+		rLabel := ""
+		if len(tmpl.Routines) == 1 {
+			rLabel = "1 starter routine"
+		} else if len(tmpl.Routines) > 1 {
+			rLabel = strconvItoa(len(tmpl.Routines)) + " starter routines"
+		}
+		out = append(out, templateCardView{
+			Slug:           tmpl.Slug,
+			Category:       tmpl.Category,
+			Name:           tmpl.Name,
+			Title:          tmpl.Title,
+			Description:    tmpl.Description,
+			ConnectionNote: tmpl.ConnectionNote,
+			TierLabel:      tier,
+			RoutineCount:   len(tmpl.Routines),
+			RoutineLabel:   rLabel,
+		})
+	}
+	return out
+}
+
+func strconvItoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var digits [20]byte
+	i := len(digits)
+	for n > 0 {
+		i--
+		digits[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(digits[i:])
+}
+
+func (s *Server) templateSize(tier string) string {
+	if s.hostMeta().FlexibleSizing {
+		return host.UnlimitedSize
+	}
+	switch tier {
+	case "2:4096", "8:16384":
+		return tier
+	default:
+		return createSize
+	}
+}
+
+func (s *Server) applyTemplate(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	tmpl, found := starter.BySlug(r.FormValue("slug"))
+	if !found {
+		http.Error(w, "Unknown starter template.\n", http.StatusBadRequest)
+		return
+	}
+	model := s.defaultConfiguredModel(r.Context(), user.ID)
+	if model == "" {
+		model = defaultModelID()
+	}
+	card := setupState{
+		Name:           tmpl.Name,
+		Title:          tmpl.Title,
+		Instructions:   tmpl.Instructions,
+		Job:            tmpl.Description,
+		Model:          model,
+		Size:           s.templateSize(tmpl.DefaultTier),
+		Idle:           createIdle,
+		TemplateSlug:   tmpl.Slug,
+		ConnectionNote: tmpl.ConnectionNote,
+	}
+	s.refreshCard(r.Context(), user.ID, &card)
+	doc := draftDoc{
+		Turns: []draftTurn{
+			{Role: "user", Kind: "user", Body: "Use starter template: " + tmpl.Name},
+			{Role: "castbot", Kind: "card", Lead: card.Lead, Body: card.Name},
+		},
+		Card:    &card,
+		Editing: false,
+	}
+	if err := s.saveDraft(r.Context(), user.ID, doc); err != nil {
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+	s.showCreate(w, r, user)
 }
 
 func (s *Server) loadDraft(ctx context.Context, userID string) (draftDoc, string, error) {
@@ -336,6 +486,21 @@ func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
 		HostCapacity: hostCapacityText(meta), HostCPU: meta.HostCPU, MaxMemoryGiB: maxMemoryGiBInput(meta.HostMemoryMiB),
 		CPUInput: cpuIn, MemoryGiBInput: memIn, SizeErr: card.SizeErr,
 		Alt: card.Alt, Editing: editing, Letter: letter(card.Name), Color: card.Color,
+		TemplateSlug: card.TemplateSlug, ConnectionNote: card.ConnectionNote,
+	}
+	if card.TemplateSlug != "" {
+		if tmpl, ok := starter.BySlug(card.TemplateSlug); ok {
+			if v.ConnectionNote == "" {
+				v.ConnectionNote = tmpl.ConnectionNote
+			}
+			for _, rt := range tmpl.Routines {
+				v.StarterRoutines = append(v.StarterRoutines, starterRoutineHint{
+					Name:        rt.Name,
+					Summary:     rt.Summary,
+					TriggerKind: rt.TriggerKind,
+				})
+			}
+		}
 	}
 	if v.Job == "" {
 		v.Job = ""

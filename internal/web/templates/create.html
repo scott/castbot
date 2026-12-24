@@ -34,10 +34,35 @@
 <div class="nhero empty-chat">
 <span class="av cb lg" aria-hidden="true">{{template "mark" .}}</span>
 <h2>What should your new agent do?</h2>
-<p>Tell castbot in a sentence or two. Give it a name if you like, or castbot picks one. One message is enough.</p>
+<p>Describe it in a sentence or two, pick a starter template below, or use the <a class="link" href="/new-agent?advanced=1">manual form and import</a>.</p>
 <div class="sugs">
 {{range .Create.Examples}}<button class="pchip" type="button" data-fill="{{.Body}}">{{.Title}}</button>{{end}}
 </div>
+{{if .Create.Templates}}
+<section class="tpl-gallery" aria-label="Starter templates">
+<div class="tpl-head">
+<h3>Starter templates</h3>
+<div class="tpl-cats" role="navigation" aria-label="Template categories">
+{{range .Create.TemplateCategories}}<a class="pchip{{if .Active}} on{{end}}" href="{{.Href}}">{{.Name}}</a>{{end}}
+</div>
+</div>
+<div class="tpl-grid">
+{{range .Create.Templates}}
+<article class="tpl-card">
+<div class="tpl-top"><span class="tpl-cat">{{.Category}}</span><span class="tpl-meta">{{.TierLabel}}{{if .RoutineLabel}} · {{.RoutineLabel}}{{end}}</span></div>
+<h4>{{.Name}}</h4>
+<p class="tpl-desc">{{.Description}}</p>
+{{if .ConnectionNote}}<p class="tpl-note">{{.ConnectionNote}}</p>{{end}}
+<form method="post" action="/new-agent/template" hx-post="/new-agent/template" hx-target="#nmain" hx-select="#nmain" hx-swap="outerHTML" hx-push-url="false">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="slug" value="{{.Slug}}">
+<button class="btn sm" type="submit">Use template</button>
+</form>
+</article>
+{{end}}
+</div>
+</section>
+{{end}}
 </div>
 {{else}}
 {{range .Create.Turns}}
@@ -131,6 +156,8 @@
 {{if .Create.Card.KeyLine}}<div><dt>Model key</dt><dd>{{.Create.Card.KeyLine}}</dd></div>{{end}}
 </dl>
 {{if .Create.Card.Schedule}}<p class="rhint2"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>You said {{.Create.Card.Schedule}}. Once {{.Create.Card.Name}} is running, it can set that up as a routine for you.</span></p>{{end}}
+{{if .Create.Card.ConnectionNote}}<p class="rhint2"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/></svg><span>{{.Create.Card.ConnectionNote}}</span></p>{{end}}
+{{if .Create.Card.StarterRoutines}}<div class="tpl-rlist"><span class="lab">Starter routines available after creation</span><ul>{{range .Create.Card.StarterRoutines}}<li><b>{{.Name}}</b> <span class="t2">({{.Summary}})</span></li>{{end}}</ul></div>{{end}}
 <div class="setup-f">
 <form method="post" action="/new-agent/create">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

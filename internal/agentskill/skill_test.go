@@ -71,6 +71,11 @@ func TestParseFence(t *testing.T) {
 	if !ok || visible != "On it." || req.Name != "Quill" || !strings.Contains(req.Description, "inbox") {
 		t.Fatalf("%v %q %+v", ok, visible, req)
 	}
+	tmplBody := "Using template.\n\n```castbot-create\n{\"template\":\"PR-Reviewer\",\"name\":\"Scout\"}\n```\n"
+	visible, req, ok = Parse(tmplBody)
+	if !ok || visible != "Using template." || req.Template != "pr-reviewer" || req.Name != "Scout" {
+		t.Fatalf("template fence: %v %q %+v", ok, visible, req)
+	}
 	for _, raw := range []string{
 		"```castbot-create\n{\"description\":\"DESCRIPTION\"}\n```",
 		"```castbot-create\n{\"description\":\"hello\"}\n```",

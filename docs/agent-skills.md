@@ -33,10 +33,10 @@ Lets an agent search its own earlier threads and consult shared workspace knowle
 
 ## Create agents (`create-agent`)
 
-Lets an agent create another agent on your account when you explicitly ask and describe its job.
+Lets an agent create another agent on your account when you explicitly ask and describe its job or pick a starter template.
 
 - **Skill path**: `skills/create-agent/SKILL.md`
-- **Tools**: `create_agent(description, name?)`, `list_agents()`
+- **Tools**: `create_agent(description?, template?, name?)`, `list_agent_templates()`, `list_agents()`
 - **Fallback fence**: `castbot-create`
 
 ## Routines (`routines`)
