@@ -641,7 +641,7 @@
 
 {{define "paneCol"}}
 {{if .Pane}}<a class="peek ph-only" href="{{if eq .Page "group"}}/groups/{{.Group.ID}}{{else}}/agents/{{.Agent.ID}}{{end}}" data-close-panel aria-label="Close panel and return to chat"></a>{{end}}
-{{if eq .Panel "group"}}{{template "groupPane" .}}{{else if eq .Panel "share"}}{{template "sharePane" .}}{{else if eq .Panel "files"}}{{template "filesPane" .}}{{else if eq .Panel "routines"}}{{template "routinesPane" .}}{{else if or (eq .Panel "secrets") .Vault.Panel}}{{template "secretPanel" .}}{{else if eq .Panel "machine"}}{{template "machinePane" .}}{{else if eq .Panel "computer"}}{{template "computerPane" .}}{{else if eq .Panel "approvals"}}{{template "approvalsPane" .}}{{else if eq .Panel "agent"}}{{template "agentPane" .}}{{else if or .HasAgent (eq .Page "group")}}<aside id="agent-panel" hidden></aside>{{end}}
+{{if eq .Panel "group"}}{{template "groupPane" .}}{{else if eq .Panel "share"}}{{template "sharePane" .}}{{else if eq .Panel "files"}}{{template "filesPane" .}}{{else if eq .Panel "memory"}}{{template "memoryPane" .}}{{else if eq .Panel "routines"}}{{template "routinesPane" .}}{{else if or (eq .Panel "secrets") .Vault.Panel}}{{template "secretPanel" .}}{{else if eq .Panel "machine"}}{{template "machinePane" .}}{{else if eq .Panel "computer"}}{{template "computerPane" .}}{{else if eq .Panel "approvals"}}{{template "approvalsPane" .}}{{else if eq .Panel "agent"}}{{template "agentPane" .}}{{else if or .HasAgent (eq .Page "group")}}<aside id="agent-panel" hidden></aside>{{end}}
 {{end}}
 
 {{define "stage"}}

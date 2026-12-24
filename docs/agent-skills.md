@@ -17,6 +17,20 @@ Allows any agent to quickly and efficiently browse, search, and read CastBot's b
 - **Fallback fence**: `castbot-docs`
 - **Scope**: Read-only static product documentation; accesses zero user data and works on every agent turn.
 
+## Memory and shared workspace knowledge (`memory`)
+
+Lets an agent search its own earlier threads and consult shared workspace knowledge notes maintained by the team.
+
+- **MCP server**: `agents` (`castbot-mcp agents`)
+- **Skill path**: `skills/memory/SKILL.md`
+- **Tools**:
+  - `search_memory(query, limit?)`: SQLite FTS5 full-text search across this agent's past threads and routine runs. Restricted to owner-authored turns (blocked on shared-bot grantee turns, multi-human groups, and external webhook/Slack/Telegram runs).
+  - `list_knowledge()`: Lists active shared workspace knowledge notes (slug, title, tags, update time).
+  - `search_knowledge(query, limit?)`: SQLite FTS5 search across shared workspace knowledge notes.
+  - `read_knowledge(slug)`: Reads one shared workspace knowledge note (up to 40 KiB).
+- **Fallback fence**: `castbot-memory`
+- **Scope**: Shared workspace knowledge tools are read-only, scoped to the agent's workspace, and blocked on untrusted external webhook, Slack, and Telegram turns.
+
 ## Create agents (`create-agent`)
 
 Lets an agent create another agent on your account when you explicitly ask and describe its job.

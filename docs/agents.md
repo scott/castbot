@@ -15,7 +15,7 @@ There are four ways to create an agent:
 
 When you edit an agent (`/agents/{id}/edit`), CastBot stores its configuration as a versioned bundle (`agent.yaml` and `instructions.md`). When the machine pulls its bundle, CastBot automatically merges:
 
-- Built-in skills (`docs`, `create-agent`, `routines`, `api-keys`, `account`, `groups`, `machine`, `chat`, `settings`, `pages`, and `computer`).
+- Built-in skills (`docs`, `memory`, `create-agent`, `routines`, `api-keys`, `account`, `groups`, `machine`, `chat`, `settings`, `pages`, and `computer`).
 - MCP command shims (`mcp/agents.yaml`, `mcp/request_secret.yaml`, `mcp/desktop.yaml`, and shims for any enabled catalog or custom remote MCP connections).
 - Account-level tool permissions from **Settings -> Connections** (including Shell Actions).
 
@@ -38,4 +38,10 @@ Changing an agent's instructions, model, or settings reloads a running machine i
 
 ## Model context and memory
 
-Each agent's machine maintains persistent memory under `memory/` and live model context in `memory/context/` (mode 0600). When the context passes half of the model's context window, the guest automatically summarizes older turns while keeping the latest 8 messages verbatim, and truncates oversized tool outputs at 32,000 characters. The full transcript in CastBot's database is never compacted or rewritten. Agents can inspect their context budget with the built-in `context_size` tool.
+Each agent's machine maintains persistent memory under `memory/` (including durable notes such as `memory/notes.md`) and live model context in `memory/context/` (mode 0600). When the context passes half of the model's context window, the guest automatically summarizes older turns while keeping the latest 8 messages verbatim, and truncates oversized tool outputs at 32,000 characters. The full transcript in CastBot's database is never compacted or rewritten. Agents can inspect their context budget with the built-in `context_size` tool.
+
+Open the **Memory** tab in the agent panel to:
+
+- **Inspect and edit durable notes (`Notes`)**: View, create, edit, or delete markdown and text notes under `memory/` (such as `notes.md` or topic notes) while the machine is running. Internal runtime files (`memory/context/*`, `memory/memory.db`) remain read-only so they cannot be corrupted accidentally. Opening the tab never wakes a paused machine automatically.
+- **Search across threads (`Search`)**: Run full-text SQLite FTS5 search across all of the agent's direct chats, routine runs, Cast CLI sessions, and inbound threads, and jump directly to matching threads.
+- **Manage shared workspace knowledge (`Shared`)**: Create, search, and maintain shared markdown notes accessible read-only to every agent in the workspace via the built-in `memory` skill (`list_knowledge`, `search_knowledge`, `read_knowledge`).

@@ -470,8 +470,11 @@ func (s *Server) machineAction(w http.ResponseWriter, r *http.Request, kind stri
 
 func (s *Server) redirectMachine(w http.ResponseWriter, r *http.Request, agentID string) {
 	target := "/agents/" + url.PathEscape(agentID) + "/machine"
-	if r.FormValue("next") == "files" {
+	switch r.FormValue("next") {
+	case "files":
 		target = "/agents/" + url.PathEscape(agentID) + "?panel=files"
+	case "memory":
+		target = "/agents/" + url.PathEscape(agentID) + "?panel=memory"
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

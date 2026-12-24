@@ -168,6 +168,19 @@ type StateCopier interface {
 	ImportState(ctx context.Context, endpoint, agentToken string, body io.Reader, limit int64) (StateReceipt, error)
 }
 
+// ErrNoMemoryFiles means this guest image predates the per-file memory API.
+var ErrNoMemoryFiles = errors.New("memory file endpoint unavailable")
+
+// MemoryFileHost reads, writes, and deletes individual files under memory/.
+// Callers fall back to ExportMemory and ImportMemory when a host does not
+// implement it or a guest returns ErrNoMemoryFiles.
+type MemoryFileHost interface {
+	ListMemoryFiles(ctx context.Context, endpoint, agentToken string) ([]WorkspaceFile, error)
+	ReadMemoryFile(ctx context.Context, endpoint, agentToken, name string) (io.ReadCloser, error)
+	WriteMemoryFile(ctx context.Context, endpoint, agentToken, name string, body io.Reader) error
+	DeleteMemoryFile(ctx context.Context, endpoint, agentToken, name string) error
+}
+
 // PartialCopier is a guest that can import an archive in more than one
 // request. ExportArchive reports whether directory modes can wait for the
 // last piece. PutArchive sends one piece. final is false while a later

@@ -14,6 +14,7 @@ import (
 	"github.com/scott/castbot/internal/docstool"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
+	"github.com/scott/castbot/internal/memorytool"
 	"github.com/scott/castbot/internal/pagetool"
 	"github.com/scott/castbot/internal/routinetool"
 	"github.com/scott/castbot/internal/run"
@@ -42,6 +43,10 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 	// authenticated agent turn (including shared bots and inbound chat).
 	if docstool.Known(call.Name) {
 		s.machineDocs(w, call.Name, call.Arguments)
+		return
+	}
+	if memorytool.Known(call.Name) {
+		s.machineMemory(w, r, userID, call.Name, call.Arguments)
 		return
 	}
 	if !s.agentAllowsOwnerTools(r.Context(), userID, r.PathValue("id")) {

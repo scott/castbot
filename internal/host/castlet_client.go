@@ -490,6 +490,118 @@ func (c *castletClient) WriteWorkspace(ctx context.Context, endpoint, agentToken
 	return err
 }
 
+// ListMemoryFiles reads GET /castlet/memory/files.
+// Older guest images without this route return ErrNoMemoryFiles.
+func (c *castletClient) ListMemoryFiles(ctx context.Context, endpoint, agentToken string) ([]WorkspaceFile, error) {
+	if err := c.checkEdge(endpoint, agentToken); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/memory/files", nil)
+	if err != nil {
+		return nil, err
+	}
+	c.applyAuth(req.Header, agentToken)
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return nil, ErrGuest
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrNoMemoryFiles
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrGuest
+	}
+	return parseWorkspaceList(resp.Body, maxWorkspaceList)
+}
+
+// ReadMemoryFile streams GET /castlet/memory/files/<name>.
+func (c *castletClient) ReadMemoryFile(ctx context.Context, endpoint, agentToken, name string) (io.ReadCloser, error) {
+	if err := c.checkEdge(endpoint, agentToken); err != nil {
+		return nil, err
+	}
+	path, ok := workspacePath(name)
+	if !ok {
+		return nil, ErrGuest
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/castlet/memory/files/"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.applyAuth(req.Header, agentToken)
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return nil, ErrGuest
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		resp.Body.Close()
+		return nil, ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, ErrGuest
+	}
+	return resp.Body, nil
+}
+
+// WriteMemoryFile streams PUT /castlet/memory/files/<name>.
+func (c *castletClient) WriteMemoryFile(ctx context.Context, endpoint, agentToken, name string, body io.Reader) error {
+	if err := c.checkEdge(endpoint, agentToken); err != nil {
+		return err
+	}
+	path, ok := workspacePath(name)
+	if !ok {
+		return ErrGuest
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(endpoint, "/")+"/castlet/memory/files/"+path, body)
+	if err != nil {
+		return err
+	}
+	c.applyAuth(req.Header, agentToken)
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return ErrGuest
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNoMemoryFiles
+	}
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return ErrGuest
+	}
+	return nil
+}
+
+// DeleteMemoryFile calls DELETE /castlet/memory/files/<name>.
+func (c *castletClient) DeleteMemoryFile(ctx context.Context, endpoint, agentToken, name string) error {
+	if err := c.checkEdge(endpoint, agentToken); err != nil {
+		return err
+	}
+	path, ok := workspacePath(name)
+	if !ok {
+		return ErrGuest
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, strings.TrimRight(endpoint, "/")+"/castlet/memory/files/"+path, nil)
+	if err != nil {
+		return err
+	}
+	c.applyAuth(req.Header, agentToken)
+	resp, err := c.streamClient().Do(req)
+	if err != nil {
+		return ErrGuest
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNoMemoryFiles
+	}
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return ErrGuest
+	}
+	return nil
+}
+
 // ExportState streams GET /castlet/archive. The caller closes the body.
 // A guest without the endpoint returns ErrNoArchive.
 func (c *castletClient) ExportState(ctx context.Context, endpoint, agentToken string) (io.ReadCloser, error) {

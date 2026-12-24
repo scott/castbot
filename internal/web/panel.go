@@ -30,7 +30,7 @@ type toastView struct {
 
 func requestedPanel(r *http.Request) string {
 	switch r.URL.Query().Get("panel") {
-	case "agent", "machine", "secrets", "approvals", "routines", "files", "computer":
+	case "agent", "machine", "secrets", "approvals", "routines", "files", "memory", "computer":
 		return r.URL.Query().Get("panel")
 	}
 	if r.URL.Query().Get("pane") == "1" {
@@ -86,6 +86,8 @@ func panelTemplate(p page) string {
 	switch p.Panel {
 	case "files":
 		return "filesPane"
+	case "memory":
+		return "memoryPane"
 	case "routines":
 		return "routinesPane"
 	case "secrets":
@@ -146,6 +148,8 @@ func (s *Server) redirectAgentPanel(w http.ResponseWriter, r *http.Request) {
 		panel = "routines"
 	case strings.HasSuffix(r.URL.Path, "/files"):
 		panel = "files"
+	case strings.HasSuffix(r.URL.Path, "/memory"):
+		panel = "memory"
 	}
 	http.Redirect(w, r, "/agents/"+url.PathEscape(agent.ID)+"?panel="+panel, http.StatusFound)
 }
@@ -206,6 +210,8 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 		s.fillSharePeople(r, user, agent, p)
 	case "approvals":
 		s.fillApprovals(r, user, agent, p)
+	case "memory":
+		s.fillMemory(r, user, agent, p)
 	case "secrets":
 		if !p.Vault.Panel {
 			p.Vault.Panel = true
@@ -329,6 +335,15 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	rows = append(rows, glanceRow{Title: routineTitle, Sub: routineSub, Href: base + "?panel=routines"})
 	fileTitle, fileSub := s.fileGlance(r, user, agent, loc)
 	rows = append(rows, glanceRow{Title: fileTitle, Sub: fileSub, Href: base + "?panel=files"})
+	memSub := "Notes, search, shared knowledge"
+	if knotes, err := s.store.ListWorkspaceKnowledge(r.Context(), user.ID); err == nil && len(knotes) > 0 {
+		if len(knotes) == 1 {
+			memSub = "1 shared knowledge note"
+		} else {
+			memSub = fmt.Sprintf("%d shared knowledge notes", len(knotes))
+		}
+	}
+	rows = append(rows, glanceRow{Title: "Memory", Sub: memSub, Href: base + "?panel=memory"})
 	if p.Computer {
 		if p.BrowserOnly {
 			rows = append(rows, glanceRow{Title: "Browser", Sub: "Open the live browser", Href: base + "?panel=computer"})

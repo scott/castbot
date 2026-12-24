@@ -18,6 +18,7 @@ import (
 	"github.com/scott/castbot/internal/egresscontract"
 	"github.com/scott/castbot/internal/grouptool"
 	"github.com/scott/castbot/internal/machinetool"
+	"github.com/scott/castbot/internal/memorytool"
 	pagedoc "github.com/scott/castbot/internal/page"
 	"github.com/scott/castbot/internal/pagetool"
 	"github.com/scott/castbot/internal/routinetool"
@@ -260,6 +261,9 @@ func agentTools() []any {
 	for _, spec := range docstool.Specs() {
 		tools = append(tools, docsSchema(spec))
 	}
+	for _, spec := range memorytool.Specs() {
+		tools = append(tools, memorySchema(spec))
+	}
 	return tools
 }
 
@@ -435,6 +439,14 @@ func callAgents(base string, params json.RawMessage) (string, bool) {
 			payload = map[string]any{"name": call.Name, "arguments": forwarded}
 			break
 		}
+		if memorytool.Known(call.Name) {
+			forwarded, ok := memoryForwardArgs(call.Arguments)
+			if !ok {
+				return egresscontract.Rejected, true
+			}
+			payload = map[string]any{"name": call.Name, "arguments": forwarded}
+			break
+		}
 		if !grouptool.Known(call.Name) {
 			return egresscontract.Rejected, true
 		}
@@ -523,6 +535,55 @@ func docsForwardArgs(raw json.RawMessage) (map[string]any, bool) {
 	}
 	out := map[string]any{}
 	for _, key := range []string{"category", "query", "slug", "section"} {
+		if v, ok := args[key].(string); ok {
+			out[key] = v
+		}
+	}
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		out["limit"] = int(v)
+	}
+	return out, true
+}
+
+func memorySchema(spec memorytool.Spec) map[string]any {
+	props := map[string]any{}
+	var required []string
+	switch spec.Name {
+	case memorytool.ToolSearchMemory:
+		props["query"] = map[string]any{"type": "string", "description": "Keywords to search across this agent's past chat threads and routine runs."}
+		props["limit"] = map[string]any{"type": "integer", "description": "Maximum number of results to return (default 10, max 25)."}
+		required = []string{"query"}
+	case memorytool.ToolListKnowledge:
+		// No required arguments.
+	case memorytool.ToolSearchKnowledge:
+		props["query"] = map[string]any{"type": "string", "description": "Keywords to search across shared workspace knowledge notes."}
+		props["limit"] = map[string]any{"type": "integer", "description": "Maximum number of results to return (default 10, max 25)."}
+		required = []string{"query"}
+	case memorytool.ToolReadKnowledge:
+		props["slug"] = map[string]any{"type": "string", "description": "Shared workspace knowledge note slug from list_knowledge or search_knowledge."}
+		required = []string{"slug"}
+	}
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return map[string]any{
+		"name":        spec.Name,
+		"description": spec.Description,
+		"inputSchema": schema,
+	}
+}
+
+func memoryForwardArgs(raw json.RawMessage) (map[string]any, bool) {
+	if strings.TrimSpace(string(raw)) == "" || string(raw) == "null" {
+		return map[string]any{}, true
+	}
+	var args map[string]any
+	if err := json.Unmarshal(raw, &args); err != nil || args == nil {
+		return nil, false
+	}
+	out := map[string]any{}
+	for _, key := range []string{"query", "slug"} {
 		if v, ok := args[key].(string); ok {
 			out[key] = v
 		}
