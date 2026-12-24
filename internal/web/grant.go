@@ -261,10 +261,10 @@ func (s *Server) postGrantCard(ctx context.Context, user store.User, runRow stor
 	if err := s.store.WriteGrantAudit(ctx, user.ID, row.ID, "user", user.ID); err != nil {
 		return row, false
 	}
+	_ = s.store.ResumeAfterApproval(ctx, user.ID, runRow.ID)
 	if err := s.store.MarkSent(ctx, user.ID, row.ID); err != nil {
 		return row, false
 	}
-	_ = s.store.ResumeAfterApproval(ctx, user.ID, runRow.ID)
 	next, err := s.store.GetApproval(ctx, user.ID, row.ID)
 	if err != nil {
 		return row, true

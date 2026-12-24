@@ -96,10 +96,10 @@ func (s *Server) postAutoCard(ctx context.Context, user store.User, runRow store
 	if err := s.store.WriteAutoAudit(ctx, user.ID, row.ID, autoNote(reason)); err != nil {
 		return row, false
 	}
+	_ = s.store.ResumeAfterApproval(ctx, user.ID, runRow.ID)
 	if err := s.store.MarkSent(ctx, user.ID, row.ID); err != nil {
 		return row, false
 	}
-	_ = s.store.ResumeAfterApproval(ctx, user.ID, runRow.ID)
 	next, err := s.store.GetApproval(ctx, user.ID, row.ID)
 	if err != nil {
 		return row, true

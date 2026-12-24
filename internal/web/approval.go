@@ -201,11 +201,11 @@ func (s *Server) deliverDenial(ctx context.Context, row store.Approval, resume b
 	if postErr != nil && !lostPermission(postErr) {
 		return postErr
 	}
-	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
-		return err
-	}
 	if resume && !runTerminal(runRow.Status) {
 		_ = s.store.ResumeAfterApproval(ctx, row.UserID, row.RunID)
+	}
+	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
+		return err
 	}
 	s.bumpApprovals()
 	s.runs.Hub.Notify(row.RunID)
@@ -357,11 +357,11 @@ func (s *Server) confirmClaim(ctx context.Context, row store.Approval) error {
 	if err := s.store.WriteDecisionAudit(ctx, row.UserID, row.ID, action, "user", row.DecidedBy); err != nil {
 		return err
 	}
-	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
-		return err
-	}
 	if !runTerminal(runRow.Status) {
 		_ = s.store.ResumeAfterApproval(ctx, row.UserID, row.RunID)
+	}
+	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
+		return err
 	}
 	s.runs.Hub.Notify(row.RunID)
 	return nil
@@ -458,11 +458,11 @@ func (s *Server) confirmJournaled(ctx context.Context, runRow store.Run, row sto
 	if err := s.store.WriteDecisionAudit(ctx, row.UserID, row.ID, action, "user", row.DecidedBy); err != nil {
 		return err
 	}
-	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
-		return err
-	}
 	if !runTerminal(runRow.Status) {
 		_ = s.store.ResumeAfterApproval(ctx, row.UserID, runRow.ID)
+	}
+	if err := s.store.MarkSent(ctx, row.UserID, row.ID); err != nil {
+		return err
 	}
 	s.runs.Hub.Notify(row.RunID)
 	return nil
@@ -587,12 +587,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, allow bool) {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
+	// Resume the run before marking the approval sent so any observer that
+	// sees sent=1 also sees the run out of waiting_approval.
+	_ = s.store.ResumeAfterApproval(ctx, account.ID, runRow.ID)
 	if err := s.store.MarkSent(ctx, account.ID, row.ID); err != nil {
 		writeText(w, http.StatusInternalServerError, "Error\n")
 		return
 	}
 	s.cancelNotify(ctx, account.ID, notify.KindApproval, row.ID)
-	_ = s.store.ResumeAfterApproval(ctx, account.ID, runRow.ID)
 	s.bumpApprovals()
 	if s.base.Err() == nil {
 		s.loopWG.Add(1)
