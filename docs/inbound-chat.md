@@ -20,7 +20,7 @@ Configure inbound chat routes under **Settings -> Connections -> Inbound chat ro
    - **Reply mode**: `Thread` (reply inside the message's thread) or `Channel` (reply in the channel).
    - **Approval policy**: `Wait (10 min)` (pause and alert you in CastBot for write approvals) or `Deny immediately`.
    - **Signing Secret**: Stored encrypted; verified with `X-Slack-Signature` (`v0` HMAC-SHA256) and `X-Slack-Request-Timestamp` (5-minute replay window).
-4. Copy the generated webhook URL (`/hooks/slack/<routeKey>`) and paste it into your Slack app under **Event Subscriptions -> Request URL**. CastBot verifies the signature before answering Slack's `url_verification` challenge.
+4. Copy the generated webhook URL (`/hooks/slack/<routeKey>`) and paste it into your Slack app under **Event Subscriptions -> Request URL** and (to enable one-click **Approve** / **Deny** buttons on approval alerts) **Interactivity & Shortcuts -> Request URL**. CastBot verifies `X-Slack-Signature` and the 5-minute timestamp window for both Event Subscriptions JSON and Interactive Components form payloads (`block_actions`) before answering Slack's `url_verification` challenge or resolving an approval.
 5. Subscribe to `app_mention` bot events (and optionally `message.im` with `im:read` and `im:history` scopes for direct messages).
 
 ## Telegram inbound routes
@@ -28,11 +28,11 @@ Configure inbound chat routes under **Settings -> Connections -> Inbound chat ro
 1. Connect **Telegram** in **Settings -> Connections -> Telegram** with your bot token from `@BotFather`.
 2. Under **Inbound chat routing**, create a Telegram route choosing the target agent, optional chat scope ID, allowed Telegram user IDs, reply mode, and approval policy.
 3. CastBot generates a unique webhook URL (`/hooks/telegram/<routeKey>`) and secret token (`X-Telegram-Bot-Api-Secret-Token`).
-4. Click **Register webhook** on the route to call Telegram's `setWebhook` API automatically through the control plane (requires HTTPS `CASTBOT_PUBLIC_URL`), or register the URL and secret header manually.
+4. Click **Register webhook** on the route to call Telegram's `setWebhook` API automatically through the control plane (subscribing to `["message", "callback_query"]` so both chat messages and inline approval button callbacks arrive at `/hooks/telegram/<routeKey>`, requiring HTTPS `CASTBOT_PUBLIC_URL`), or register the URL and secret header manually.
 
 ## Managing routes and security
 
 - **Pause or update**: Toggle any route between **Enabled** and **Paused**, edit allowed senders/reply mode/approval policy, or delete the route at any time from **Settings -> Connections**.
-- **Sender allowlisting**: Only messages from allowlisted sender IDs matching the route's scope are dispatched to the agent.
+- **Sender allowlisting and interactive approval authorization**: Only non-bot messages and interactive **Approve** / **Deny** button callbacks from explicitly allowlisted sender IDs matching the route's scope are accepted. Channel membership alone is never sufficient, every callback is strictly scoped to the route owner's `user_id` and exact-call hash, and settled Slack/Telegram alert messages are updated to remove the buttons.
 - **Untrusted origin isolation**: Inbound Slack and Telegram runs are treated as untrusted external ingress. They **cannot** invoke owner-scoped control-plane tools (creating agents, modifying settings, reading account secrets, or delegating to other agents).
 - **Ordered delivery**: Outbound replies are queued per conversation so rapid messages deliver in order without colliding.

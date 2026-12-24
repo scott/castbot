@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/scott/castbot/internal/connect"
@@ -140,15 +141,24 @@ func (t *TelegramSender) Send(ctx context.Context, userID, targetID string, payl
 	if err != nil {
 		return &DeliveryError{Code: "invalid_chat_id", Permanent: true}
 	}
-	body, err := json.Marshal(struct {
-		ChatID                string `json:"chat_id"`
-		Text                  string `json:"text"`
-		DisableWebPagePreview bool   `json:"disable_web_page_preview"`
-	}{
-		ChatID:                chatID,
-		Text:                  formatAlertText(payload),
-		DisableWebPagePreview: true,
-	})
+	reqBody := map[string]any{
+		"chat_id":                  chatID,
+		"text":                     formatAlertText(payload),
+		"disable_web_page_preview": true,
+	}
+	if (payload.Kind == KindApproval || payload.Kind == KindConnectApproval) &&
+		payload.ApproveToken != "" && payload.DenyToken != "" &&
+		len(payload.ApproveToken) <= 64 && len(payload.DenyToken) <= 64 {
+		reqBody["reply_markup"] = map[string]any{
+			"inline_keyboard": [][]map[string]string{
+				{
+					{"text": "Approve", "callback_data": payload.ApproveToken},
+					{"text": "Deny", "callback_data": payload.DenyToken},
+				},
+			},
+		}
+	}
+	body, err := json.Marshal(reqBody)
 	if err != nil {
 		return &DeliveryError{Code: "invalid_payload", Permanent: true}
 	}
@@ -178,11 +188,17 @@ func (t *TelegramSender) Send(ctx context.Context, userID, targetID string, payl
 	var parsed struct {
 		OK        bool `json:"ok"`
 		ErrorCode int  `json:"error_code"`
+		Result    struct {
+			MessageID int64 `json:"message_id"`
+		} `json:"result"`
 	}
 	if err := json.Unmarshal(rawBody, &parsed); err != nil {
 		return &DeliveryError{Code: "telegram_bad_response", Permanent: false}
 	}
 	if parsed.OK {
+		if (payload.Kind == KindApproval || payload.Kind == KindConnectApproval) && payload.EventID != "" && parsed.Result.MessageID > 0 {
+			_ = t.store.RecordApprovalAlertMessage(ctx, userID, store.ChatProviderTelegram, string(payload.Kind), payload.EventID, chatID, strconv.FormatInt(parsed.Result.MessageID, 10))
+		}
 		return nil
 	}
 	if parsed.ErrorCode >= 400 && parsed.ErrorCode < 600 {

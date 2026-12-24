@@ -285,6 +285,9 @@ body.pane-drag { cursor: col-resize; user-select: none; }
 .check .box .i { width: 13px; height: 13px; stroke-width: 3; opacity: 0; }
 .check input:checked + .box .i { opacity: 1; }
 .appr.done { border-color: var(--line); background: var(--surf); }
+.appr.spoof { border-color: var(--err); }
+.appr-warn { border: 1px solid var(--err); background: var(--err-soft); color: var(--tx); border-radius: var(--r1); padding: 10px 12px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.appr-warn strong { color: var(--err); }
 
 /* banners */
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surf); font-size: 14px; }

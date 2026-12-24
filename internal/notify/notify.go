@@ -48,28 +48,34 @@ const (
 
 // Event is an internal notification request emitted by web handlers or hooks.
 type Event struct {
-	UserID    string
-	Kind      EventKind
-	EventID   string
-	AgentID   string
-	AgentName string
-	Title     string
-	Body      string
-	DeepLink  string
-	CreatedAt string
+	UserID       string
+	Kind         EventKind
+	EventID      string
+	AgentID      string
+	AgentName    string
+	Title        string
+	Body         string
+	DeepLink     string
+	CreatedAt    string
+	SpoofWarning string
+	ApproveToken string
+	DenyToken    string
 }
 
 // Payload is the scrubbed, secret-free notification payload persisted in the
 // delivery queue and handed to registered channel senders.
 type Payload struct {
-	Kind      EventKind `json:"kind"`
-	EventID   string    `json:"event_id"`
-	AgentID   string    `json:"agent_id,omitempty"`
-	AgentName string    `json:"agent_name,omitempty"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	URL       string    `json:"url"`
-	CreatedAt string    `json:"created_at,omitempty"`
+	Kind         EventKind `json:"kind"`
+	EventID      string    `json:"event_id"`
+	AgentID      string    `json:"agent_id,omitempty"`
+	AgentName    string    `json:"agent_name,omitempty"`
+	Title        string    `json:"title"`
+	Body         string    `json:"body"`
+	URL          string    `json:"url"`
+	CreatedAt    string    `json:"created_at,omitempty"`
+	SpoofWarning string    `json:"spoof_warning,omitempty"`
+	ApproveToken string    `json:"approve_token,omitempty"`
+	DenyToken    string    `json:"deny_token,omitempty"`
 }
 
 // DeliveryError lets a Sender classify permanent failures and dead push
@@ -544,14 +550,17 @@ func (d *Dispatcher) buildPayload(ev Event) Payload {
 		link = link[:512]
 	}
 	return Payload{
-		Kind:      ev.Kind,
-		EventID:   ev.EventID,
-		AgentID:   ev.AgentID,
-		AgentName: scrubText(ev.AgentName, 80),
-		Title:     scrubText(ev.Title, 160),
-		Body:      scrubText(ev.Body, 400),
-		URL:       link,
-		CreatedAt: ev.CreatedAt,
+		Kind:         ev.Kind,
+		EventID:      ev.EventID,
+		AgentID:      ev.AgentID,
+		AgentName:    scrubText(ev.AgentName, 80),
+		Title:        scrubText(ev.Title, 160),
+		Body:         scrubText(ev.Body, 400),
+		URL:          link,
+		CreatedAt:    ev.CreatedAt,
+		SpoofWarning: scrubText(ev.SpoofWarning, 240),
+		ApproveToken: strings.TrimSpace(ev.ApproveToken),
+		DenyToken:    strings.TrimSpace(ev.DenyToken),
 	}
 }
 

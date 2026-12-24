@@ -153,7 +153,7 @@ type liveView struct {
 
 type cardView struct {
 	ID, RunID, Tool, Line, CSRF, When, At                         string
-	Extra, From, Reason, SettingsURL                              string
+	Extra, From, Reason, SettingsURL, SpoofWarning                string
 	SubmitURL, DeclineURL, ApproveURL, DenyURL, AlwaysURL         string
 	FieldLabel, SubmitLabel, Fold, Find                           string
 	Args                                                          []argView

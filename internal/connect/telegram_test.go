@@ -318,7 +318,7 @@ func TestTelegramWebhookHelpersAndConflict409(t *testing.T) {
 	mu.Lock()
 	gotBody := lastBody
 	mu.Unlock()
-	if !strings.Contains(gotBody, `"url":"https://castbot.example/hooks/telegram/k"`) || !strings.Contains(gotBody, `"secret_token":"`+secret+`"`) {
+	if !strings.Contains(gotBody, `"url":"https://castbot.example/hooks/telegram/k"`) || !strings.Contains(gotBody, `"secret_token":"`+secret+`"`) || !strings.Contains(gotBody, `"callback_query"`) {
 		t.Fatalf("unexpected setWebhook body: %s", gotBody)
 	}
 

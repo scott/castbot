@@ -8,7 +8,7 @@ Open **Settings -> Notifications** (`/settings/notifications`) to configure even
 
 Choose which events send alerts across your enabled channels and push devices:
 
-- **Approvals**: Tool and connection requests waiting on your approval decision.
+- **Approvals**: Tool and connection requests waiting on your approval decision. Alerts include a clear warning prefix if suspicious hidden, bidirectional, control, or mixed-script characters are detected in the call.
 - **Secret requests**: Masked card requests from an agent asking to add or delete a secret.
 - **Routine failures**: Scheduled or webhook routines that fail or expire before finishing.
 - **Routine completions**: Scheduled routines that finish normally.
@@ -32,12 +32,12 @@ CastBot automatically generates and stores VAPID keys locally; no external push 
 
 Deliver alerts to a Slack channel using either:
 
-- **Slack connection**: Uses your existing bot connected in **Settings -> Connections -> Slack**. Provide the target public (`C...`) or private (`G...`) channel ID that the bot has joined.
-- **Incoming webhook**: Paste a Slack incoming webhook URL (`https://hooks.slack.com/services/...`). The URL is stored encrypted in your vault and never displayed again.
+- **Slack connection**: Uses your existing bot connected in **Settings -> Connections -> Slack**. Provide the target public (`C...`) or private (`G...`) channel ID that the bot has joined. For runtime and connection approvals, CastBot includes interactive Block Kit **Approve** and **Deny** buttons; clicking a button updates the message to show the settled status and removes the buttons.
+- **Incoming webhook**: Paste a Slack incoming webhook URL (`https://hooks.slack.com/services/...`). The URL is stored encrypted in your vault and never displayed again. Incoming webhooks deliver text alerts only (no interactive buttons).
 
 ### 3. Telegram
 
-Uses your Telegram bot connected in **Settings -> Connections -> Telegram**. Leave **Chat ID override** blank to deliver to your connection's default chat ID, or specify a custom chat or group ID (such as `-1001234567890`).
+Uses your Telegram bot connected in **Settings -> Connections -> Telegram**. Leave **Chat ID override** blank to deliver to your connection's default chat ID, or specify a custom chat or group ID (such as `-1001234567890`). For runtime and connection approvals, CastBot attaches inline keyboard **Approve** and **Deny** buttons using compact opaque callback tokens (under Telegram's 64-byte `callback_data` limit). Clicking a button answers the callback and edits the message to remove the buttons and show the settled status.
 
 ### 4. Email (instance SMTP)
 

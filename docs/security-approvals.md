@@ -28,6 +28,11 @@ When an approval card appears:
 - **Deny**: Blocks the call and returns a refusal to the agent.
 - **Expiration**: Unanswered approval cards expire automatically after **10 minutes** (secret request cards expire after **60 minutes**).
 - **Hash-bound connection approvals**: For mutating connection calls (HTTP, Git, MCP, custom remote MCP), the approval is bound to the exact SHA-256 hash of the method, path, query, body, or canonical tool arguments, and consumed once.
+- **Unicode, bidi, invisible, and control-character spoofing defense**: Every runtime tool approval card and connection approval card scans tool names, shell commands, paths, URLs, and arguments for bidirectional override/isolate/mark characters (`U+202A..U+202E`, `U+2066..U+2069`, `U+200E..U+200F`, `U+061C`), zero-width/invisible characters (`U+200B..U+200D`, `U+FEFF`, `U+00AD`, and related format characters), non-printable control characters (`\r`, ANSI ESC `\x1b`, and other C0/C1 controls), and mixed-script or non-ASCII confusable characters. When detected:
+  - A high-visibility warning banner appears on the approval card and suspicious characters are rendered as explicit markers (such as `<U+202E>` or `<U+001B>`).
+  - The risk evaluator automatically escalates the call to `High`, so `Auto` mode never silently auto-approves spoofed calls.
+  - Outbound approval notifications include a spoofing warning prefix.
+- **Slack and Telegram interactive approvals**: When you enable Slack (Bot connection mode) or Telegram notifications and configure an inbound route with explicit `allowed_senders`, approval alerts include interactive **Approve** and **Deny** buttons bound to compact opaque server-stored tokens (`<= 64` bytes). Callback handlers enforce webhook signature verification, route owner `user_id` scoping (one user's route can never resolve another user's approval), non-bot allowlisted sender checks (channel membership alone is never sufficient), matching scope/channel when configured, exact-call hash binding, machine-replace lockout, run-terminal and expiration checks, atomic decision claiming, and audit logging recording the Slack or Telegram origin without leaking secrets.
 
 ## Secret and command isolation
 

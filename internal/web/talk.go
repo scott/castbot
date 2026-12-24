@@ -279,6 +279,11 @@ func (s *Server) dispatchAsks(ctx context.Context, userID, chiefID, ownerMessage
 	if err != nil {
 		return nil, err
 	}
+	type preparedAsk struct {
+		ask    talkAsk
+		thread store.Thread
+	}
+	var prepared []preparedAsk
 	var ids []string
 	var links []string
 	for _, ask := range asks {
@@ -288,14 +293,28 @@ func (s *Server) dispatchAsks(ctx context.Context, userID, chiefID, ownerMessage
 		}
 		ids = append(ids, thread.ID)
 		links = append(links, threadLink(chief.ID, thread.ID, thread.Title))
-		for _, ag := range ask.agents {
-			if err := s.startSpecialist(ctx, userID, batch, chief, ag, thread, ask.task); err != nil {
+		prepared = append(prepared, preparedAsk{ask: ask, thread: thread})
+	}
+	// Persist batch links and every dispatch row before starting any specialist
+	// goroutine so a fast specialist cannot complete and trigger deliverBatch
+	// before links_md or sibling dispatches are recorded.
+	if err := s.store.SetBatchLinks(ctx, userID, batch.ID, strings.Join(links, "\n")); err != nil {
+		return nil, err
+	}
+	var toStart []run.Job
+	for _, p := range prepared {
+		for _, ag := range p.ask.agents {
+			rjob, ok, err := s.prepareSpecialist(ctx, userID, batch, chief, ag, p.thread, p.ask.task)
+			if err != nil {
 				return nil, err
+			}
+			if ok {
+				toStart = append(toStart, rjob)
 			}
 		}
 	}
-	if err := s.store.SetBatchLinks(ctx, userID, batch.ID, strings.Join(links, "\n")); err != nil {
-		return nil, err
+	for _, rjob := range toStart {
+		s.runs.Start(rjob)
 	}
 	running, err := s.store.CountRunning(ctx, userID, batch.ID)
 	if err != nil {
@@ -326,16 +345,16 @@ func (s *Server) talkThread(ctx context.Context, userID, jobID string, chief sto
 	return s.store.CreateAgentThread(ctx, userID, "agent_chat", chief.ID, "Chat", jobID, ids)
 }
 
-func (s *Server) startSpecialist(ctx context.Context, userID string, batch store.AgentBatch, chief, spec store.Agent, thread store.Thread, task string) error {
+func (s *Server) prepareSpecialist(ctx context.Context, userID string, batch store.AgentBatch, chief, spec store.Agent, thread store.Thread, task string) (run.Job, bool, error) {
 	msg, err := s.store.CreateOriginMessage(ctx, userID, thread.ID, "agent", chief.ID, task, "handoff")
 	if err != nil {
-		return err
+		return run.Job{}, false, err
 	}
 	if why, block := s.blockSpecialist(ctx, userID, spec.ID); block {
 		note := didNotRun(spec.Name, why)
 		_, _ = s.store.CreateOriginMessage(ctx, userID, batch.OwnerThreadID, "system", spec.ID, note, "notice")
 		_, err = s.store.AddDispatch(ctx, userID, batch.ID, thread.ID, spec.ID, "", "blocked", task, note)
-		return err
+		return run.Job{}, false, err
 	}
 	var created store.Run
 	start := false
@@ -351,17 +370,16 @@ func (s *Server) startSpecialist(ctx context.Context, userID string, batch store
 		start = !busy
 	})
 	if err != nil {
-		return err
+		return run.Job{}, false, err
 	}
 	if _, err = s.store.AddDispatch(ctx, userID, batch.ID, thread.ID, spec.ID, created.ID, "running", task, ""); err != nil {
-		return err
+		return run.Job{}, false, err
 	}
 	if !start {
-		return nil
+		return run.Job{}, false, nil
 	}
 	text := handoff.SpecialistPrompt(chief.Name, task)
-	s.runs.Start(runJob(userID, thread.ID, spec.ID, created.ID, msg.ID, text, "", nil))
-	return nil
+	return runJob(userID, thread.ID, spec.ID, created.ID, msg.ID, text, "", nil), true, nil
 }
 
 // blockSpecialist reports why a specialist with no machine cannot start

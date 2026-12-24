@@ -251,13 +251,14 @@ func (s *SlackSender) sendConnection(ctx context.Context, userID, rawChannelID s
 	if token == "" || hasControlChar(token) {
 		return &DeliveryError{Code: "slack_not_connected", Permanent: true}
 	}
-	body, err := json.Marshal(struct {
-		Channel string `json:"channel"`
-		Text    string `json:"text"`
-	}{
-		Channel: channelID,
-		Text:    formatAlertText(payload),
-	})
+	reqBody := map[string]any{
+		"channel": channelID,
+		"text":    formatAlertText(payload),
+	}
+	if blocks := buildSlackApprovalBlocks(payload); len(blocks) > 0 {
+		reqBody["blocks"] = blocks
+	}
+	body, err := json.Marshal(reqBody)
 	if err != nil {
 		return &DeliveryError{Code: "invalid_payload", Permanent: true}
 	}
@@ -282,13 +283,22 @@ func (s *SlackSender) sendConnection(ctx context.Context, userID, rawChannelID s
 		return statusErr
 	}
 	var parsed struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
+		OK      bool   `json:"ok"`
+		Error   string `json:"error"`
+		Channel string `json:"channel"`
+		TS      string `json:"ts"`
 	}
 	if err := json.Unmarshal(rawBody, &parsed); err != nil {
 		return &DeliveryError{Code: "slack_bad_response", Permanent: false}
 	}
 	if parsed.OK {
+		if (payload.Kind == KindApproval || payload.Kind == KindConnectApproval) && payload.EventID != "" && parsed.TS != "" {
+			chID := strings.TrimSpace(parsed.Channel)
+			if chID == "" {
+				chID = channelID
+			}
+			_ = s.store.RecordApprovalAlertMessage(ctx, userID, store.ChatProviderSlack, string(payload.Kind), payload.EventID, chID, parsed.TS)
+		}
 		return nil
 	}
 	return classifySlackAPIError(parsed.Error)
@@ -357,6 +367,61 @@ func sanitizeErrorToken(raw string) string {
 	return b.String()
 }
 
+func buildSlackApprovalBlocks(p Payload) []any {
+	if p.Kind != KindApproval && p.Kind != KindConnectApproval {
+		return nil
+	}
+	approveTok := strings.TrimSpace(p.ApproveToken)
+	denyTok := strings.TrimSpace(p.DenyToken)
+	if approveTok == "" || denyTok == "" {
+		return nil
+	}
+	var blocks []any
+	if warn := scrubText(p.SpoofWarning, 240); warn != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]any{
+				"type": "mrkdwn",
+				"text": "*WARNING: Suspicious hidden or spoofed characters detected.*\n" + warn,
+			},
+		})
+	}
+	blocks = append(blocks, map[string]any{
+		"type": "section",
+		"text": map[string]any{
+			"type": "mrkdwn",
+			"text": formatAlertText(p),
+		},
+	})
+	blocks = append(blocks, map[string]any{
+		"type":     "actions",
+		"block_id": "castbot_approval",
+		"elements": []any{
+			map[string]any{
+				"type":      "button",
+				"action_id": "castbot_approve",
+				"style":     "primary",
+				"text": map[string]any{
+					"type": "plain_text",
+					"text": "Approve",
+				},
+				"value": approveTok,
+			},
+			map[string]any{
+				"type":      "button",
+				"action_id": "castbot_deny",
+				"style":     "danger",
+				"text": map[string]any{
+					"type": "plain_text",
+					"text": "Deny",
+				},
+				"value": denyTok,
+			},
+		},
+	})
+	return blocks
+}
+
 func formatAlertText(p Payload) string {
 	title := scrubText(p.Title, 160)
 	if title == "" {
@@ -368,6 +433,9 @@ func formatAlertText(p Payload) string {
 		link = ""
 	}
 	var parts []string
+	if warn := scrubText(p.SpoofWarning, 240); warn != "" {
+		parts = append(parts, "[WARNING: Suspicious characters detected] "+warn)
+	}
 	parts = append(parts, title)
 	if body != "" {
 		parts = append(parts, body)
