@@ -46,7 +46,7 @@
 <div class="comp-wrap"><form class="comp" id="composer" method="post" action="/groups/{{.Group.ID}}/messages" hx-post="/groups/{{.Group.ID}}/messages" hx-target="#group-feed" hx-swap="outerHTML">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <textarea class="ph" name="body" maxlength="8000" rows="1" placeholder="Message the group" aria-label="Message the group"></textarea>
-<div class="row"><span class="hint" id="send-hint">Enter to send · Shift+Enter for a new line</span><button class="btn pri sm" id="send-btn" type="submit">Send</button></div>
+<div class="row">{{template "voiceBtn" .}}<span class="hint" id="send-hint">Enter to send · Shift+Enter for a new line</span><button class="btn pri sm" id="send-btn" type="submit">Send</button></div>
 </form></div>
 {{end}}
 

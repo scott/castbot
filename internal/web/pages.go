@@ -186,6 +186,9 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	}
 	p.HasAgent = true
 	p.Machine = machine
+	if !isPanelOnly && !isMachineCard && s.canTranscribe(r.Context(), user.ID) {
+		p.VoiceTranscribeURL = "/agents/" + url.PathEscape(agent.ID) + "/transcribe"
+	}
 	if agent.CanDelegate && !isPanelOnly && !isMachineCard {
 		var names []string
 		if needShell {

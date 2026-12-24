@@ -276,6 +276,7 @@ type page struct {
 	ThreadID            string
 	CanSaveThread       bool
 	SaveThread          saveThreadView
+	VoiceTranscribeURL  string
 	RosterNote          string
 	Cards               []cardView
 	SecretCards         []cardView

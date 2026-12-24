@@ -2091,3 +2091,242 @@ function onUpdateTransportError(ev) {
 
 document.addEventListener("htmx:sendError", onUpdateTransportError);
 document.addEventListener("htmx:responseError", onUpdateTransportError);
+
+(function () {
+  var activeStop = null;
+
+  function speechCtor() {
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function mediaRecorderSupported() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  }
+
+  function appendTranscript(form, text) {
+    var ta = form && form.querySelector('textarea[name="body"]');
+    if (!ta) return;
+    var clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    var cur = ta.value || "";
+    var sep = cur.length > 0 && !/\s$/.test(cur) ? " " : "";
+    var next = cur + sep + clean;
+    if (next.length > 8000) {
+      next = next.slice(0, 8000);
+    }
+    ta.value = next;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+  }
+
+  function setVoiceUI(btn, statusEl, recording, label) {
+    if (btn) {
+      btn.classList.toggle("recording", !!recording);
+      btn.setAttribute("aria-pressed", recording ? "true" : "false");
+      btn.setAttribute("aria-label", recording ? "Stop dictation" : "Dictate message");
+      btn.setAttribute("title", recording ? "Stop dictation" : "Dictate message");
+    }
+    if (statusEl) {
+      if (label) {
+        statusEl.textContent = label;
+        statusEl.hidden = false;
+      } else {
+        statusEl.textContent = "";
+        statusEl.hidden = true;
+      }
+    }
+  }
+
+  function initVoiceButtons(root) {
+    var scope = root || document;
+    var buttons = scope.querySelectorAll ? scope.querySelectorAll("[data-voice-btn]") : [];
+    var hasNative = !!speechCtor();
+    var hasMedia = mediaRecorderSupported();
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var fallbackURL = btn.getAttribute("data-transcribe-url") || "";
+      if (hasNative || (fallbackURL && hasMedia)) {
+        btn.hidden = false;
+        btn.disabled = false;
+      } else {
+        btn.hidden = true;
+      }
+    }
+  }
+
+  function startNativeSpeech(btn, statusEl, form) {
+    var Ctor = speechCtor();
+    if (!Ctor) return;
+    var rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = document.documentElement.lang || navigator.language || "en-US";
+    var stopped = false;
+    function finish() {
+      if (stopped) return;
+      stopped = true;
+      activeStop = null;
+      setVoiceUI(btn, statusEl, false, "");
+    }
+    activeStop = function () {
+      try { rec.stop(); } catch (_) {}
+      finish();
+    };
+    setVoiceUI(btn, statusEl, true, "Listening...");
+    rec.onresult = function (ev) {
+      var finals = [];
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        var r = ev.results[i];
+        if (r && r.isFinal && r[0] && r[0].transcript) {
+          finals.push(r[0].transcript);
+        }
+      }
+      if (finals.length > 0) {
+        appendTranscript(form, finals.join(" "));
+      }
+    };
+    rec.onerror = function (ev) {
+      var msg = (ev && ev.error === "not-allowed") ? "Microphone permission denied." : "Dictation stopped.";
+      finish();
+      setVoiceUI(btn, statusEl, false, msg);
+      setTimeout(function () { setVoiceUI(btn, statusEl, false, ""); }, 3500);
+    };
+    rec.onend = finish;
+    try {
+      rec.start();
+    } catch (_) {
+      finish();
+    }
+  }
+
+  function startClipFallback(btn, statusEl, form, url) {
+    if (!mediaRecorderSupported()) return;
+    setVoiceUI(btn, statusEl, true, "Listening...");
+    var stopped = false;
+    var startedAt = Date.now();
+    var chunks = [];
+    var streamRef = null;
+    var recorder = null;
+    var timer = null;
+
+    function cleanupStream() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (streamRef) {
+        var tracks = streamRef.getTracks();
+        for (var i = 0; i < tracks.length; i++) { tracks[i].stop(); }
+        streamRef = null;
+      }
+    }
+
+    activeStop = function () {
+      if (stopped) return;
+      stopped = true;
+      activeStop = null;
+      if (recorder && recorder.state === "recording") {
+        try { recorder.stop(); } catch (_) {}
+      } else {
+        cleanupStream();
+        setVoiceUI(btn, statusEl, false, "");
+      }
+    };
+
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (stopped) {
+        var tr = stream.getTracks();
+        for (var i = 0; i < tr.length; i++) { tr[i].stop(); }
+        return;
+      }
+      streamRef = stream;
+      var mimeType = "";
+      var candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+      for (var c = 0; c < candidates.length; c++) {
+        if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(candidates[c])) {
+          mimeType = candidates[c];
+          break;
+        }
+      }
+      recorder = mimeType ? new window.MediaRecorder(stream, { mimeType: mimeType }) : new window.MediaRecorder(stream);
+      recorder.ondataavailable = function (ev) {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = function () {
+        cleanupStream();
+        if (chunks.length === 0) {
+          setVoiceUI(btn, statusEl, false, "");
+          return;
+        }
+        var blobType = recorder.mimeType || mimeType || "audio/webm";
+        var blob = new Blob(chunks, { type: blobType });
+        if (blob.size > 3 * 1024 * 1024) {
+          setVoiceUI(btn, statusEl, false, "Clip too large (max 3 MiB).");
+          setTimeout(function () { setVoiceUI(btn, statusEl, false, ""); }, 3500);
+          return;
+        }
+        var csrfInput = form && form.querySelector('input[name="csrf"]');
+        var fd = new FormData();
+        if (csrfInput) fd.append("csrf", csrfInput.value);
+        fd.append("duration_sec", String(Math.min(60, Math.max(1, Math.round((Date.now() - startedAt) / 1000)))));
+        fd.append("audio", blob, "clip.webm");
+        setVoiceUI(btn, statusEl, false, "Transcribing...");
+        fetch(url, { method: "POST", body: fd, credentials: "same-origin" })
+          .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+          .then(function (out) {
+            if (out.ok && out.data && out.data.text) {
+              appendTranscript(form, out.data.text);
+              setVoiceUI(btn, statusEl, false, "");
+            } else {
+              var errMsg = (out.data && out.data.error) || "Could not transcribe audio.";
+              setVoiceUI(btn, statusEl, false, errMsg);
+              setTimeout(function () { setVoiceUI(btn, statusEl, false, ""); }, 3500);
+            }
+          })
+          .catch(function () {
+            setVoiceUI(btn, statusEl, false, "Transcription failed.");
+            setTimeout(function () { setVoiceUI(btn, statusEl, false, ""); }, 3500);
+          });
+      };
+      recorder.start();
+      timer = setTimeout(function () {
+        if (activeStop) activeStop();
+      }, 60000);
+    }).catch(function () {
+      stopped = true;
+      activeStop = null;
+      cleanupStream();
+      setVoiceUI(btn, statusEl, false, "Microphone permission denied.");
+      setTimeout(function () { setVoiceUI(btn, statusEl, false, ""); }, 3500);
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest("[data-voice-btn]") : null;
+    if (!btn) return;
+    ev.preventDefault();
+    if (activeStop) {
+      activeStop();
+      return;
+    }
+    var form = btn.closest("form");
+    var statusEl = form ? form.querySelector(".voice-status") : null;
+    if (speechCtor()) {
+      startNativeSpeech(btn, statusEl, form);
+      return;
+    }
+    var fallbackURL = btn.getAttribute("data-transcribe-url") || "";
+    if (fallbackURL && mediaRecorderSupported()) {
+      startClipFallback(btn, statusEl, form, fallbackURL);
+    }
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && activeStop) {
+      activeStop();
+    }
+  });
+
+  initVoiceButtons(document);
+  document.addEventListener("DOMContentLoaded", function () { initVoiceButtons(document); });
+  document.addEventListener("htmx:afterSwap", function (ev) {
+    initVoiceButtons((ev.detail && ev.detail.target) || document);
+  });
+})();

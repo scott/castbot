@@ -115,6 +115,9 @@ func serve(args []string) {
 	app.RunReconciler(ctx, time.Minute)
 	app.RunStatusRefresh(ctx, 2*time.Second)
 	app.SetPublicURL(cfg.PublicURL)
+	if cfg.WhisperURL != "" {
+		app.SetWhisperURL(cfg.WhisperURL)
+	}
 	if cfg.SMTPHost != "" {
 		app.SetSMTP(notify.SMTPConfig{
 			Host:    cfg.SMTPHost,

@@ -140,4 +140,5 @@ go run ./cmd/castbot serve
 | `CASTBOT_ALLOW_WIDE_PROXIES` | Set to `1` to permit proxy prefixes wider than `/8` (IPv4) or `/32` (IPv6) |
 | `CASTBOT_OAUTH_<ID>_CLIENT_ID` / `_CLIENT_SECRET` | Optional OAuth client pair for catalog connections (`GITHUB`, `DIGITALOCEAN`, `GOOGLE`, `SLACK`, `NOTION`, `LINEAR`, `TODOIST`, `SENTRY`, `CLOUDFLARE`) |
 | `CASTBOT_SMTP_HOST`, `_PORT`, `_USER`, `_PASS`, `_FROM`, `_TLS` | Optional instance SMTP settings for email notifications (`starttls`, `implicit`, or `none`) |
+| `CASTBOT_WHISPER_URL` | Optional local OpenAI-compatible Whisper endpoint URL (for example `http://127.0.0.1:8085`) used as a server-proxied fallback for composer voice dictation |
 | `OLLAMA_BASE_URL` | Optional local Ollama server URL (for example `http://127.0.0.1:11434`) |

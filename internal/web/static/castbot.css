@@ -1956,3 +1956,6 @@ body.p-main .main { contain: paint; }
 .save-thread-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .save-thread-saved { display: grid; gap: 8px; }
 .save-thread-saved code { overflow-wrap: anywhere; }
+.voice-btn.recording { color: var(--err); border-color: var(--err); background: var(--err-soft, rgba(220, 38, 38, 0.12)); }
+.voice-status { font-size: 12px; color: var(--tx2); white-space: nowrap; }
+.voice-btn.recording + .voice-status { color: var(--err); font-weight: 600; }

@@ -64,6 +64,9 @@ type Config struct {
 	DockerControlPort int
 	DockerPauseMode   string
 	DockerHostAddr    string
+
+	// Optional local OpenAI-compatible Whisper transcription endpoint.
+	WhisperURL string
 }
 
 // Load reads CASTBOT_ENV_FILE (or castbot.env). The file must be mode 0600.
@@ -204,6 +207,10 @@ func LoadFile(path string) (Config, error) {
 	cfg.SMTPFrom = strings.TrimSpace(vals["CASTBOT_SMTP_FROM"])
 	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_FROM")); v != "" {
 		cfg.SMTPFrom = v
+	}
+	cfg.WhisperURL = strings.TrimSpace(vals["CASTBOT_WHISPER_URL"])
+	if v := strings.TrimSpace(os.Getenv("CASTBOT_WHISPER_URL")); v != "" {
+		cfg.WhisperURL = v
 	}
 	smtpPortRaw := strings.TrimSpace(vals["CASTBOT_SMTP_PORT"])
 	if v := strings.TrimSpace(os.Getenv("CASTBOT_SMTP_PORT")); v != "" {
