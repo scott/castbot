@@ -38,3 +38,16 @@ CastBot enforces strict verification on every inbound webhook request:
 - **Body caps**: Raw request bodies are capped at 256 KiB; payloads injected into the routine prompt are capped at 16 KiB (with truncation clearly marked).
 - **Untrusted origin isolation**: Webhook-triggered runs are marked as untrusted external ingress. They **cannot** invoke owner-scoped control-plane tools (creating agents, editing settings, reading secrets/account overview, delegating to other agents, or opening secret request cards).
 - **Notifications**: Enable **Routine failures** or **Routine completions** in **Settings -> Notifications** to get alerted whenever a scheduled or webhook routine finishes or fails.
+
+## Inbound email triggers
+
+Routines can also be triggered by incoming emails without exposing credentials to the agent machine or running external glue services. Choose **Email** as the trigger mode when creating or editing a routine, then configure one of two delivery modes in the routine's **Inbound email trigger** card:
+
+1. **Signed inbound webhook (`/hooks/email/<token>`)**: Point an email forwarding gateway (Postmark, SendGrid, Mailgun, or Cloudflare Email Workers) at the one-time trigger URL. Supports the same HMAC-SHA256 / timestamped signature verification, sliding-window rate limits, and delivery-key deduplication as routine webhooks.
+2. **Opt-in Google inbox watcher**: For accounts with `GOOGLE_CONNECTION` enabled, CastBot periodically checks recent messages on the control plane (filtering by sender allowlist, subject prefix, or Gmail label) and tracks the last seen message ID in SQLite so each matching email triggers strictly once.
+
+### Email trigger safety
+
+- **Fail-closed filters**: An email trigger refuses to fire unless you configure at least one explicit filter rule (sender allowlist of exact emails or `@domain.com` rules, subject prefix, or Gmail label in Google watcher mode).
+- **Safe email framing**: Headers and bodies are stripped of control characters, bodies are capped at 16 KiB (with truncation clearly marked), and attachments are included as metadata only (filename, content type, size).
+- **Untrusted origin fence**: Email-triggered runs carry the `email` untrusted origin and cannot invoke owner-scoped control-plane MCP tools, post-run tool fences, secret requests, workspace knowledge reads, or delegation handoffs. They honor the routine's approval policy (`wait` or `deny`) and emit routine notifications.

@@ -40,16 +40,16 @@ type routineIdea struct {
 }
 
 type routineEditor struct {
-	ID                                                             string
-	Title, Back, Name, Cron, Prompt, Zone, Help, Save, Action, Err string
-	PreviewURL                                                     string
-	Presets                                                        []presetChoice
-	Zones                                                          []cron.Zone
-	Ideas                                                          []routineIdea
-	TriggerSchedule, TriggerWebhook, TriggerBoth, HideSchedule     bool
-	MissedOnce, MissedSkip, ApprovalWait, ApprovalDeny             bool
-	Preview                                                        routinePreview
-	SaveOff                                                        bool
+	ID                                                                       string
+	Title, Back, Name, Cron, Prompt, Zone, Help, Save, Action, Err           string
+	PreviewURL                                                               string
+	Presets                                                                  []presetChoice
+	Zones                                                                    []cron.Zone
+	Ideas                                                                    []routineIdea
+	TriggerSchedule, TriggerWebhook, TriggerBoth, TriggerEmail, HideSchedule bool
+	MissedOnce, MissedSkip, ApprovalWait, ApprovalDeny                       bool
+	Preview                                                                  routinePreview
+	SaveOff                                                                  bool
 }
 
 type presetChoice struct {
@@ -68,6 +68,7 @@ type routineDetail struct {
 	RunNowOff                                        bool
 	RunNowWhy, RunHref, EditHref, DeleteHref, Toggle string
 	Webhook                                          webhookDetailView
+	Email                                            emailTriggerDetailView
 	History                                          []historyRow
 	SeeAll                                           bool
 	AllHref                                          string
@@ -98,6 +99,33 @@ type webhookDetailView struct {
 type sigFormatChoice struct {
 	Value, Label string
 	On           bool
+}
+
+type emailTriggerDetailView struct {
+	Show             bool
+	Active           bool
+	Configured       bool
+	Mode             string
+	ModeWebhook      bool
+	ModeGoogle       bool
+	ModeLabel        string
+	CreatedURL       string
+	Note             string
+	Err              string
+	SigFormat        string
+	SigFormatLabel   string
+	SigHeader        string
+	HasSecret        bool
+	SenderAllowlist  string
+	SubjectPrefix    string
+	GmailLabel       string
+	RateLimitPerMin  int
+	LastTriggered    string
+	TriggerCountText string
+	RotateAction     string
+	ConfigAction     string
+	RevokeAction     string
+	Formats          []sigFormatChoice
 }
 
 type historyRow struct {
@@ -140,7 +168,7 @@ func (s *Server) attachRoutines(r *http.Request, user store.User, agent store.Ag
 	loc := userLocation(user.Timezone)
 	now := s.store.Now()
 	for i := range p.Messages {
-		if (p.Messages[i].Origin == "routine" || p.Messages[i].Origin == "webhook") && p.Messages[i].Author == "user" {
+		if (p.Messages[i].Origin == "routine" || p.Messages[i].Origin == "webhook" || p.Messages[i].Origin == "email") && p.Messages[i].Author == "user" {
 			p.Messages[i].Prompt = true
 		}
 	}
@@ -323,8 +351,9 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 	ed.TriggerSchedule = triggerKind == store.TriggerSchedule || triggerKind == ""
 	ed.TriggerWebhook = triggerKind == store.TriggerWebhook
 	ed.TriggerBoth = triggerKind == store.TriggerBoth
-	ed.HideSchedule = ed.TriggerWebhook
-	if ed.Cron == "" && !ed.TriggerWebhook {
+	ed.TriggerEmail = triggerKind == store.TriggerEmail
+	ed.HideSchedule = ed.TriggerWebhook || ed.TriggerEmail
+	if ed.Cron == "" && !ed.HideSchedule {
 		ed.Cron = "0 8 * * 1-5"
 	}
 	ed.Presets = append([]presetChoice(nil), routinePresets...)
@@ -345,7 +374,7 @@ func (s *Server) editorView(r *http.Request, user store.User, agent store.Agent,
 	if ed.Zone == user.Timezone {
 		ed.Help = "Your zone. 8:00 AM stays 8:00 AM when daylight saving time changes."
 	}
-	if ed.TriggerWebhook {
+	if ed.HideSchedule {
 		ed.Preview = previewSchedule("0 8 * * 1-5", ed.Zone, s.store.Now())
 		ed.SaveOff = false
 	} else {
@@ -394,6 +423,8 @@ func (s *Server) listRows(r *http.Request, user store.User, agent store.Agent, n
 		schedDesc := ""
 		if routine.TriggerKind == store.TriggerWebhook {
 			schedDesc = "Webhook trigger"
+		} else if routine.TriggerKind == store.TriggerEmail {
+			schedDesc = "Email trigger"
 		} else {
 			sched, _ := cron.Parse(routine.Cron)
 			schedDesc = cron.Describe(sched)
@@ -421,6 +452,18 @@ func (s *Server) listRows(r *http.Request, user store.User, agent store.Agent, n
 				}
 			} else {
 				row.Next = "Webhook revoked"
+			}
+		} else if routine.TriggerKind == store.TriggerEmail {
+			if tr, eerr := s.store.GetRoutineEmailTrigger(r.Context(), user.ID, routine.ID); eerr == nil {
+				if !emailTriggerConfigured(tr) {
+					row.Next = "Email trigger · add sender or subject filter"
+				} else if tr.TriggerCount > 0 {
+					row.Next = "Email trigger active · " + formatTriggerCount(tr.TriggerCount)
+				} else {
+					row.Next = "Email trigger active"
+				}
+			} else {
+				row.Next = "Email trigger revoked"
 			}
 		} else if t, err := time.Parse(time.RFC3339, routine.NextRunAt); err == nil {
 			row.Next = "Next: " + routineWhen(t, now, rloc)
@@ -529,7 +572,9 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 	runs, _ := s.store.ListRoutineRuns(r.Context(), user.ID, routine.ID, routineHistory)
 	count, _ := s.store.CountRoutineRuns(r.Context(), user.ID, routine.ID)
 	whenText := "Webhook trigger"
-	if routine.TriggerKind != store.TriggerWebhook {
+	if routine.TriggerKind == store.TriggerEmail {
+		whenText = "Email trigger"
+	} else if routine.TriggerKind != store.TriggerWebhook {
 		sched, _ := cron.Parse(routine.Cron)
 		whenText = cron.Describe(sched) + " · " + cron.Friendly(routine.Timezone)
 		if routine.TriggerKind == store.TriggerBoth {
@@ -554,6 +599,13 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 		} else {
 			d.Next = "Paused"
 		}
+	} else if routine.TriggerKind == store.TriggerEmail {
+		d.Missed = "Not used"
+		if routine.Enabled {
+			d.Next = "On matching email"
+		} else {
+			d.Next = "Paused"
+		}
 	} else if routine.MissedPolicy == store.MissedSkip {
 		d.Missed = "Skip it"
 	} else {
@@ -564,7 +616,7 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 	} else {
 		d.Approval = "Wait 10 min, then deny"
 	}
-	if routine.TriggerKind != store.TriggerWebhook {
+	if routine.TriggerKind != store.TriggerWebhook && routine.TriggerKind != store.TriggerEmail {
 		if t, err := time.Parse(time.RFC3339, routine.NextRunAt); err == nil && routine.Enabled {
 			d.Next = routineWhen(t, now, loc)
 			d.History = append(d.History, historyRow{Pill: "Scheduled", Class: "sched", When: d.Next, Detail: "Next run"})
@@ -572,6 +624,9 @@ func (s *Server) detailView(r *http.Request, user store.User, agent store.Agent,
 	}
 	if routine.TriggerKind == store.TriggerWebhook || routine.TriggerKind == store.TriggerBoth {
 		d.Webhook = s.webhookDetail(r, user.ID, agent.ID, routine.ID, now, loc)
+	}
+	if routine.TriggerKind == store.TriggerEmail {
+		d.Email = s.emailTriggerDetail(r, user.ID, agent.ID, routine.ID, now, loc)
 	}
 	for _, row := range runs {
 		d.History = append(d.History, s.historyItem(r, user, agent, routine, row, linked, now, loc))
@@ -627,6 +682,9 @@ func (s *Server) historyItem(r *http.Request, user store.User, agent store.Agent
 	if row.Source == store.RoutineSourceWebhook {
 		item.SourceBadge = "Webhook"
 		item.Meta = webhookMetaSummary(row.TriggerMetaJSON)
+	} else if row.Source == store.RoutineSourceEmail {
+		item.SourceBadge = "Email"
+		item.Meta = emailMetaSummary(row.TriggerMetaJSON)
 	}
 	if row.ThreadID != "" {
 		item.Href = "/agents/" + url.PathEscape(agent.ID) + "?thread=" + url.QueryEscape(row.ThreadID)
@@ -1181,4 +1239,58 @@ func formatTriggerCount(n int) string {
 		return "1 trigger"
 	}
 	return strconv.Itoa(n) + " triggers"
+}
+
+func (s *Server) emailTriggerDetail(r *http.Request, userID, agentID, routineID string, now time.Time, loc *time.Location) emailTriggerDetailView {
+	base := "/agents/" + url.PathEscape(agentID) + "/routines/" + url.PathEscape(routineID) + "/email"
+	v := emailTriggerDetailView{
+		Show:             true,
+		Mode:             store.EmailModeWebhook,
+		ModeWebhook:      true,
+		ModeLabel:        "Signed inbound webhook",
+		SigFormat:        store.WebhookSigNone,
+		SigFormatLabel:   webhookSigFormatLabel(store.WebhookSigNone),
+		RateLimitPerMin:  store.DefaultWebhookRateLimit,
+		LastTriggered:    "Never",
+		TriggerCountText: "0 triggers",
+		RotateAction:     base + "/rotate",
+		ConfigAction:     base + "/config",
+		RevokeAction:     base + "/revoke",
+	}
+	if flash, ok := r.Context().Value(emailTriggerFlashKey{}).(emailTriggerFlash); ok {
+		v.CreatedURL = flash.URL
+		v.Note = flash.Note
+		v.Err = flash.Err
+	}
+	if tr, err := s.store.GetRoutineEmailTrigger(r.Context(), userID, routineID); err == nil {
+		v.Active = true
+		v.Configured = emailTriggerConfigured(tr)
+		v.Mode = tr.Mode
+		v.ModeWebhook = tr.Mode != store.EmailModeGoogle
+		v.ModeGoogle = tr.Mode == store.EmailModeGoogle
+		if v.ModeGoogle {
+			v.ModeLabel = "Google inbox watcher"
+		}
+		v.SigFormat = tr.SigFormat
+		v.SigFormatLabel = webhookSigFormatLabel(tr.SigFormat)
+		v.SigHeader = tr.SigHeader
+		v.HasSecret = tr.HasSecret
+		v.SenderAllowlist = strings.Join(tr.SenderAllowlist, ", ")
+		v.SubjectPrefix = tr.SubjectPrefix
+		v.GmailLabel = tr.GmailLabel
+		v.RateLimitPerMin = tr.RateLimitPerMin
+		v.TriggerCountText = formatTriggerCount(tr.TriggerCount)
+		if tr.LastTriggeredAt != "" {
+			if t, terr := time.Parse(time.RFC3339, tr.LastTriggeredAt); terr == nil {
+				v.LastTriggered = routineWhen(t, now, loc)
+			}
+		}
+	}
+	v.Formats = []sigFormatChoice{
+		{Value: store.WebhookSigNone, Label: webhookSigFormatLabel(store.WebhookSigNone), On: v.SigFormat == store.WebhookSigNone},
+		{Value: store.WebhookSigHMACSHA256, Label: webhookSigFormatLabel(store.WebhookSigHMACSHA256), On: v.SigFormat == store.WebhookSigHMACSHA256},
+		{Value: store.WebhookSigSHA256Pref, Label: webhookSigFormatLabel(store.WebhookSigSHA256Pref), On: v.SigFormat == store.WebhookSigSHA256Pref},
+		{Value: store.WebhookSigTimestampV1, Label: webhookSigFormatLabel(store.WebhookSigTimestampV1), On: v.SigFormat == store.WebhookSigTimestampV1},
+	}
+	return v
 }

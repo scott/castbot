@@ -29,10 +29,15 @@ const (
 	RoutineSourceSchedule = "schedule"
 	RoutineSourceManual   = "manual"
 	RoutineSourceWebhook  = "webhook"
+	RoutineSourceEmail    = "email"
 
 	TriggerSchedule = "schedule"
 	TriggerWebhook  = "webhook"
 	TriggerBoth     = "both"
+	TriggerEmail    = "email"
+
+	EmailModeWebhook = "webhook"
+	EmailModeGoogle  = "google"
 
 	WebhookSigNone        = "none"
 	WebhookSigHMACSHA256  = "hmac-sha256"
@@ -215,7 +220,7 @@ func (s *Store) CreateRoutine(ctx context.Context, userID, agentID string, in Ro
 	}
 	var nextAny any
 	cronRaw := ""
-	if triggerKind != TriggerWebhook {
+	if triggerKind != TriggerWebhook && triggerKind != TriggerEmail {
 		next, ok := sched.Next(s.Now(), loc)
 		if !ok {
 			return Routine{}, ErrInvalid
@@ -257,7 +262,7 @@ func (s *Store) UpdateRoutine(ctx context.Context, userID, id string, in Routine
 	if in.Enabled {
 		enabled = 1
 	}
-	if triggerKind != TriggerWebhook {
+	if triggerKind != TriggerWebhook && triggerKind != TriggerEmail {
 		next, ok := sched.Next(s.Now(), loc)
 		if !ok {
 			return Routine{}, ErrInvalid
@@ -296,7 +301,7 @@ func (s *Store) SetRoutineEnabled(ctx context.Context, userID, id string, on boo
 		}
 		return s.GetRoutine(ctx, userID, id)
 	}
-	if cur.TriggerKind == TriggerWebhook {
+	if cur.TriggerKind == TriggerWebhook || cur.TriggerKind == TriggerEmail {
 		res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 1, next_run_at = NULL WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID)
 		if err != nil {
 			return Routine{}, err
@@ -549,7 +554,7 @@ ON CONFLICT(id) DO UPDATE SET last_tick_at = excluded.last_tick_at`, nowStamp); 
 }
 
 func (s *Store) claimOne(ctx context.Context, conn *sql.Conn, routine Routine, now time.Time, lastTick string, busy map[string]bool) ([]RoutineRun, error) {
-	if routine.TriggerKind == TriggerWebhook || strings.TrimSpace(routine.Cron) == "" {
+	if routine.TriggerKind == TriggerWebhook || routine.TriggerKind == TriggerEmail || strings.TrimSpace(routine.Cron) == "" {
 		return nil, nil
 	}
 	sched, err := cron.Parse(routine.Cron)
@@ -999,7 +1004,7 @@ func normalizeTriggerKind(v string) (string, bool) {
 		return TriggerSchedule, true
 	}
 	switch v {
-	case TriggerSchedule, TriggerWebhook, TriggerBoth:
+	case TriggerSchedule, TriggerWebhook, TriggerBoth, TriggerEmail:
 		return v, true
 	default:
 		return "", false
@@ -1021,7 +1026,7 @@ func (s *Store) prepRoutine(ctx context.Context, userID, agentID string, in Rout
 		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
 	tz := strings.TrimSpace(in.Timezone)
-	if tz == "" && triggerKind == TriggerWebhook {
+	if tz == "" && (triggerKind == TriggerWebhook || triggerKind == TriggerEmail) {
 		tz = "UTC"
 	}
 	loc, err := time.LoadLocation(tz)
@@ -1029,7 +1034,7 @@ func (s *Store) prepRoutine(ctx context.Context, userID, agentID string, in Rout
 		return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
 	}
 	var sched cron.Schedule
-	if triggerKind != TriggerWebhook {
+	if triggerKind != TriggerWebhook && triggerKind != TriggerEmail {
 		sched, err = cron.Parse(in.Cron)
 		if err != nil {
 			return Agent{}, cron.Schedule{}, nil, "", ErrInvalid
