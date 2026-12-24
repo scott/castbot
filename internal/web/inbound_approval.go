@@ -206,10 +206,10 @@ func (s *Server) resolveExternalRuntimeApproval(ctx context.Context, route store
 		"kind":        "approval",
 		"outcome":     status,
 	})
+	_ = s.store.ResumeAfterApproval(postCtx, owner.ID, runRow.ID)
 	_ = s.store.MarkSent(postCtx, owner.ID, row.ID)
 	_ = s.store.MarkApprovalActionTokenUsed(postCtx, owner.ID, tok.Kind, row.ID)
 	s.cancelNotify(postCtx, owner.ID, notify.KindApproval, row.ID)
-	_ = s.store.ResumeAfterApproval(postCtx, owner.ID, runRow.ID)
 	s.bumpApprovals()
 	if s.base.Err() == nil {
 		s.loopWG.Add(1)

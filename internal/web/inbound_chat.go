@@ -382,8 +382,8 @@ func (s *Server) denyInboundChatPermission(job run.Job, appr store.Approval) {
 			_ = s.postPermission(ctx, user, runRow, decided.RequestID, false, false)
 		}
 	}
-	_ = s.store.MarkSent(ctx, job.UserID, appr.ID)
 	_ = s.store.ResumeAfterApproval(ctx, job.UserID, job.RunID)
+	_ = s.store.MarkSent(ctx, job.UserID, appr.ID)
 	s.runs.Hub.Notify(job.RunID)
 }
 

@@ -235,8 +235,8 @@ func (s *Server) denyRoutinePermission(job run.Job, appr store.Approval) {
 	if user, err := s.store.GetUser(ctx, job.UserID); err == nil {
 		_ = s.postPermission(ctx, user, runRow, decided.RequestID, false, false)
 	}
-	_ = s.store.MarkSent(ctx, job.UserID, appr.ID)
 	_ = s.store.ResumeAfterApproval(ctx, job.UserID, job.RunID)
+	_ = s.store.MarkSent(ctx, job.UserID, appr.ID)
 	s.runs.Hub.Notify(job.RunID)
 }
 
