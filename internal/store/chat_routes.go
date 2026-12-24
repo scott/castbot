@@ -47,6 +47,7 @@ type ChatRoute struct {
 	ApprovalPolicy   string
 	Transport        string
 	Enabled          bool
+	AllowApprovals   bool
 	HasSigningSecret bool
 	HasWebhookSecret bool
 	PollOffset       int64
@@ -66,6 +67,7 @@ type ChatRouteInput struct {
 	ApprovalPolicy     string
 	Transport          string
 	Enabled            bool
+	AllowApprovals     *bool
 	SigningSecret      string
 	ClearSigningSecret bool
 	WebhookSecret      string
@@ -319,18 +321,18 @@ func decodeAllowedSenders(raw string) []string {
 	return out
 }
 
-const chatRouteSelect = `SELECT id, workspace_id, user_id, provider, route_key, agent_id, external_scope_id, allowed_senders_json, reply_mode, approval_policy, transport, enabled, signing_secret_ct, signing_secret_nonce, webhook_secret_hash, poll_offset, created_at, updated_at, deleted_at FROM chat_routes`
+const chatRouteSelect = `SELECT id, workspace_id, user_id, provider, route_key, agent_id, external_scope_id, allowed_senders_json, reply_mode, approval_policy, transport, enabled, COALESCE(allow_approvals, 1), signing_secret_ct, signing_secret_nonce, webhook_secret_hash, poll_offset, created_at, updated_at, deleted_at FROM chat_routes`
 
 func scanChatRoute(row interface{ Scan(...any) error }) (ChatRoute, []byte, []byte, string, error) {
 	var r ChatRoute
 	var allowedJSON string
-	var enabled int
+	var enabled, allowApprovals int
 	var ct, nonce []byte
 	var webhookHash string
 	err := row.Scan(
 		&r.ID, &r.WorkspaceID, &r.UserID, &r.Provider, &r.RouteKey, &r.AgentID,
 		&r.ExternalScopeID, &allowedJSON, &r.ReplyMode, &r.ApprovalPolicy, &r.Transport,
-		&enabled, &ct, &nonce, &webhookHash, &r.PollOffset,
+		&enabled, &allowApprovals, &ct, &nonce, &webhookHash, &r.PollOffset,
 		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt,
 	)
 	if err != nil {
@@ -338,6 +340,7 @@ func scanChatRoute(row interface{ Scan(...any) error }) (ChatRoute, []byte, []by
 	}
 	r.AllowedSenders = decodeAllowedSenders(allowedJSON)
 	r.Enabled = enabled != 0
+	r.AllowApprovals = allowApprovals != 0
 	r.HasSigningSecret = len(ct) > 0 && len(nonce) > 0
 	r.HasWebhookSecret = webhookHash != ""
 	return r, ct, nonce, webhookHash, nil
@@ -422,15 +425,19 @@ func (s *Store) CreateChatRoute(ctx context.Context, userID string, in ChatRoute
 	if in.Enabled {
 		enabled = 1
 	}
+	allowApprovals := 1
+	if in.AllowApprovals != nil && !*in.AllowApprovals {
+		allowApprovals = 0
+	}
 	now := s.stamp(s.Now())
 	_, err = s.db.ExecContext(ctx, `INSERT INTO chat_routes(
   id, workspace_id, user_id, provider, route_key, agent_id, external_scope_id,
-  allowed_senders_json, reply_mode, approval_policy, transport, enabled,
+  allowed_senders_json, reply_mode, approval_policy, transport, enabled, allow_approvals,
   signing_secret_ct, signing_secret_nonce, webhook_secret_hash, poll_offset,
   created_at, updated_at, deleted_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
 		id, agent.WorkspaceID, userID, provider, routeKey, agent.ID, scopeID,
-		allowedJSON, replyMode, approvalPolicy, transport, enabled,
+		allowedJSON, replyMode, approvalPolicy, transport, enabled, allowApprovals,
 		ct, nonce, webhookHash, in.PollOffset, now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -551,6 +558,17 @@ func (s *Store) UpdateChatRoute(ctx context.Context, userID, id string, in ChatR
 	if in.Enabled {
 		enabled = 1
 	}
+	allowApprovals := 0
+	if cur.AllowApprovals {
+		allowApprovals = 1
+	}
+	if in.AllowApprovals != nil {
+		if *in.AllowApprovals {
+			allowApprovals = 1
+		} else {
+			allowApprovals = 0
+		}
+	}
 	pollOffset := cur.PollOffset
 	if in.PollOffset > 0 {
 		pollOffset = in.PollOffset
@@ -558,12 +576,12 @@ func (s *Store) UpdateChatRoute(ctx context.Context, userID, id string, in ChatR
 	now := s.stamp(s.Now())
 	res, err := s.db.ExecContext(ctx, `UPDATE chat_routes
 SET provider = ?, agent_id = ?, external_scope_id = ?, allowed_senders_json = ?,
-    reply_mode = ?, approval_policy = ?, transport = ?, enabled = ?,
+    reply_mode = ?, approval_policy = ?, transport = ?, enabled = ?, allow_approvals = ?,
     signing_secret_ct = ?, signing_secret_nonce = ?, webhook_secret_hash = ?,
     poll_offset = ?, updated_at = ?
 WHERE id = ? AND user_id = ? AND deleted_at = ''`,
 		provider, agentID, scopeID, allowedJSON,
-		replyMode, approvalPolicy, transport, enabled,
+		replyMode, approvalPolicy, transport, enabled, allowApprovals,
 		nextCT, nextNonce, nextWebhookHash,
 		pollOffset, now, id, userID)
 	if err != nil {

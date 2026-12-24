@@ -25,8 +25,21 @@ const (
 )
 
 type telegramWebhookUpdate struct {
-	UpdateID int64               `json:"update_id"`
-	Message  *telegramWebhookMsg `json:"message"`
+	UpdateID      int64                  `json:"update_id"`
+	Message       *telegramWebhookMsg    `json:"message"`
+	CallbackQuery *telegramCallbackQuery `json:"callback_query"`
+}
+
+type telegramCallbackQuery struct {
+	ID   string `json:"id"`
+	From *struct {
+		ID        int64  `json:"id"`
+		IsBot     bool   `json:"is_bot"`
+		Username  string `json:"username"`
+		FirstName string `json:"first_name"`
+	} `json:"from"`
+	Message *telegramWebhookMsg `json:"message"`
+	Data    string              `json:"data"`
 }
 
 type telegramWebhookMsg struct {
@@ -114,6 +127,10 @@ func (s *Server) postTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
 		return
 	}
+	if upd.CallbackQuery != nil {
+		s.handleTelegramCallbackQuery(w, r, route, upd.CallbackQuery)
+		return
+	}
 	if upd.Message == nil {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
@@ -154,6 +171,45 @@ func (s *Server) postTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleTelegramCallbackQuery(w http.ResponseWriter, r *http.Request, route store.ChatRoute, cb *telegramCallbackQuery) {
+	if cb == nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	senderID := ""
+	isBot := false
+	if cb.From != nil {
+		senderID = strconv.FormatInt(cb.From.ID, 10)
+		isBot = cb.From.IsBot
+	}
+	chatID := ""
+	var msgID int64
+	origText := ""
+	if cb.Message != nil {
+		chatID = strconv.FormatInt(cb.Message.Chat.ID, 10)
+		msgID = cb.Message.MessageID
+		origText = cb.Message.Text
+	}
+	res := s.handleExternalApprovalAction(r.Context(), route, externalApprovalRequest{
+		Provider:        store.ChatProviderTelegram,
+		ExternalScopeID: chatID,
+		SenderID:        senderID,
+		IsBot:           isBot,
+		Token:           strings.TrimSpace(cb.Data),
+	})
+	apiCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), chatOutboundTimeout)
+	defer cancel()
+	s.answerTelegramCallback(apiCtx, route.UserID, cb.ID, res.StatusText)
+	if res.UpdateMessage && chatID != "" && msgID > 0 {
+		s.editTelegramApprovalMessage(apiCtx, route.UserID, chatID, msgID, origText, res.StatusText)
+	}
+	writeJSON(w, res.HTTPStatus, map[string]any{
+		"ok":     res.HTTPStatus == http.StatusOK,
+		"status": res.Outcome,
+		"text":   res.StatusText,
+	})
 }
 
 func verifyTelegramSecretHeader(r *http.Request, expectedHash string) bool {

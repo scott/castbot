@@ -40,6 +40,9 @@ type Result struct {
 
 // Decide classifies a call from its tool name and redacted arguments.
 func Decide(call Call) Result {
+	if spoof := DetectSpoofing(call.Tool, call.Args); spoof.Detected {
+		return Result{Verdict: High, Reason: "contains hidden or spoofed characters", Source: SourceRule}
+	}
 	tool := strings.TrimSpace(call.Tool)
 	switch tool {
 	case "bash":

@@ -418,7 +418,7 @@ func telegramSetWebhook(ctx context.Context, baseURL, token, webhookURL, secretT
 	payload := map[string]any{
 		"url":             webhookURL,
 		"secret_token":    secretToken,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": []string{"message", "callback_query"},
 	}
 	return telegramManageWebhook(ctx, baseURL, token, "setWebhook", payload, secretToken, dial)
 }

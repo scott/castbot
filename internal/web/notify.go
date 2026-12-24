@@ -12,6 +12,7 @@ import (
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/notify"
+	"github.com/scott/castbot/internal/risk"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/store"
 )
@@ -157,19 +158,36 @@ func (s *Server) notifyPermission(job run.Job, appr store.Approval) {
 	}
 	agentName := s.agentDisplayName(ctx, job.UserID, fresh.AgentID)
 	summary := approvalNotifySummary(fresh.Tool, fresh.Arguments)
+	spoof := risk.DetectSpoofing(fresh.Tool, fresh.Arguments)
+	if spoof.Detected {
+		summary = risk.RevealSpoofing(summary)
+	}
+	var approveTok, denyTok string
+	exp, _ := time.Parse(time.RFC3339, fresh.ExpiresAt)
+	callHash := store.RuntimeApprovalCallHash(fresh.Tool, fresh.Arguments)
+	if aTok, dTok, merr := s.store.MintApprovalActionTokens(ctx, job.UserID, string(notify.KindApproval), fresh.ID, callHash, exp); merr == nil {
+		approveTok, denyTok = aTok, dTok
+	}
 	deepLink := "/approvals/" + url.PathEscape(fresh.ID)
 	s.emitNotify(ctx, notify.Event{
-		UserID:    job.UserID,
-		Kind:      notify.KindApproval,
-		EventID:   fresh.ID,
-		AgentID:   fresh.AgentID,
-		AgentName: agentName,
-		Title:     agentName + " needs approval",
-		Body:      summary,
-		DeepLink:  deepLink,
-		CreatedAt: fresh.CreatedAt,
+		UserID:       job.UserID,
+		Kind:         notify.KindApproval,
+		EventID:      fresh.ID,
+		AgentID:      fresh.AgentID,
+		AgentName:    agentName,
+		Title:        agentName + " needs approval",
+		Body:         summary,
+		DeepLink:     deepLink,
+		CreatedAt:    fresh.CreatedAt,
+		SpoofWarning: spoof.Summary,
+		ApproveToken: approveTok,
+		DenyToken:    denyTok,
 	})
-	s.notifyInboundChatApprovalWait(ctx, job.UserID, job.RunID, summary, deepLink)
+	chatSummary := summary
+	if spoof.Detected {
+		chatSummary = "[WARNING: Suspicious characters detected] " + chatSummary
+	}
+	s.notifyInboundChatApprovalWait(ctx, job.UserID, job.RunID, chatSummary, deepLink)
 }
 
 func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row store.ConnectApproval) {
@@ -185,7 +203,11 @@ func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row s
 	if action == "" {
 		action = strings.TrimSpace(row.Method + " " + row.Path)
 	}
+	spoof := risk.DetectSpoofing(row.Action, row.Method, row.Path)
 	body := connect.ScrubReason(action)
+	if spoof.Detected {
+		body = risk.RevealSpoofing(body)
+	}
 	if connLabel != "" {
 		if body != "" {
 			body = connLabel + ": " + body
@@ -193,20 +215,32 @@ func (s *Server) notifyConnectApproval(ctx context.Context, userID string, row s
 			body = connLabel
 		}
 	}
+	var approveTok, denyTok string
+	exp, _ := time.Parse(time.RFC3339, row.ExpiresAt)
+	if aTok, dTok, merr := s.store.MintApprovalActionTokens(ctx, userID, string(notify.KindConnectApproval), row.ID, row.RequestHash, exp); merr == nil {
+		approveTok, denyTok = aTok, dTok
+	}
 	deepLink := "/connect-approvals/" + url.PathEscape(row.ID)
 	s.emitNotify(ctx, notify.Event{
-		UserID:    userID,
-		Kind:      notify.KindConnectApproval,
-		EventID:   row.ID,
-		AgentID:   row.AgentID,
-		AgentName: agentName,
-		Title:     agentName + " needs connection approval",
-		Body:      body,
-		DeepLink:  deepLink,
-		CreatedAt: row.CreatedAt,
+		UserID:       userID,
+		Kind:         notify.KindConnectApproval,
+		EventID:      row.ID,
+		AgentID:      row.AgentID,
+		AgentName:    agentName,
+		Title:        agentName + " needs connection approval",
+		Body:         body,
+		DeepLink:     deepLink,
+		CreatedAt:    row.CreatedAt,
+		SpoofWarning: spoof.Summary,
+		ApproveToken: approveTok,
+		DenyToken:    denyTok,
 	})
 	if row.RunID != "" {
-		s.notifyInboundChatApprovalWait(ctx, userID, row.RunID, body, deepLink)
+		chatBody := body
+		if spoof.Detected {
+			chatBody = "[WARNING: Suspicious characters detected] " + chatBody
+		}
+		s.notifyInboundChatApprovalWait(ctx, userID, row.RunID, chatBody, deepLink)
 	}
 }
 

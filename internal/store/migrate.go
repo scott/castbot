@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 53
+const SchemaVersion = 54
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -624,6 +624,11 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	// Version 53 adds per-agent model fallback chains and account default
 	// fallback chains.
 	if err := s.migrateV53(); err != nil {
+		return err
+	}
+	// Version 54 adds opaque approval action tokens, outbound approval alert
+	// message tracking, and per-route remote approval toggle.
+	if err := s.migrateV54(); err != nil {
 		return err
 	}
 	return nil

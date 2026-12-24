@@ -15,6 +15,7 @@ import (
 	"github.com/scott/castbot/internal/castcfg"
 	"github.com/scott/castbot/internal/connect"
 	"github.com/scott/castbot/internal/notify"
+	"github.com/scott/castbot/internal/risk"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -1121,6 +1122,15 @@ func (s *Server) presentConnect(user store.User, row store.ConnectApproval, csrf
 	}
 	if entry, ok := connect.Lookup(row.Connection); ok {
 		view.From = entry.Title
+	}
+	if spoof := risk.DetectSpoofing(row.Action, row.Method, row.Path); spoof.Detected {
+		view.SpoofWarning = spoof.Summary
+		view.Tool = risk.RevealSpoofing(view.Tool)
+		for i := range view.Args {
+			if !view.Args[i].Hidden {
+				view.Args[i] = argText(risk.RevealSpoofing(view.Args[i].Key), risk.RevealSpoofing(view.Args[i].Value))
+			}
+		}
 	}
 	switch row.Status {
 	case "pending":

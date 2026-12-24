@@ -134,6 +134,13 @@ func (s *Server) postSlackWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Slack Interactive Components (block_actions) arrive as application/x-www-form-urlencoded
+	// with a JSON document inside the `payload` form field.
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "application/x-www-form-urlencoded") {
+		s.handleSlackInteractivePayload(w, r, route, rawBody)
+		return
+	}
+
 	var env slackEventsEnvelope
 	if err := json.Unmarshal(rawBody, &env); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
@@ -203,6 +210,74 @@ func (s *Server) postSlackWebhook(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type slackInteractivePayload struct {
+	Type string `json:"type"`
+	Team struct {
+		ID string `json:"id"`
+	} `json:"team"`
+	User struct {
+		ID    string `json:"id"`
+		IsBot bool   `json:"is_bot"`
+	} `json:"user"`
+	Channel struct {
+		ID string `json:"id"`
+	} `json:"channel"`
+	Message struct {
+		TS   string `json:"ts"`
+		Text string `json:"text"`
+	} `json:"message"`
+	ResponseURL string `json:"response_url"`
+	Actions     []struct {
+		ActionID string `json:"action_id"`
+		Value    string `json:"value"`
+	} `json:"actions"`
+}
+
+func (s *Server) handleSlackInteractivePayload(w http.ResponseWriter, r *http.Request, route store.ChatRoute, rawBody []byte) {
+	vals, err := url.ParseQuery(string(rawBody))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
+		return
+	}
+	payloadStr := strings.TrimSpace(vals.Get("payload"))
+	if payloadStr == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
+		return
+	}
+	var p slackInteractivePayload
+	if err := json.Unmarshal([]byte(payloadStr), &p); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request"})
+		return
+	}
+	if p.Type != "block_actions" || len(p.Actions) == 0 {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	act := p.Actions[0]
+	if act.ActionID != "castbot_approve" && act.ActionID != "castbot_deny" {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	scopeID := resolveSlackScopeID(route.ExternalScopeID, strings.TrimSpace(p.Team.ID), strings.TrimSpace(p.Channel.ID))
+	res := s.handleExternalApprovalAction(r.Context(), route, externalApprovalRequest{
+		Provider:        store.ChatProviderSlack,
+		ExternalScopeID: scopeID,
+		SenderID:        strings.TrimSpace(p.User.ID),
+		IsBot:           p.User.IsBot,
+		Token:           strings.TrimSpace(act.Value),
+	})
+	if res.UpdateMessage {
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), chatOutboundTimeout)
+		defer cancel()
+		s.updateSlackApprovalMessage(updateCtx, route.UserID, strings.TrimSpace(p.Channel.ID), strings.TrimSpace(p.Message.TS), p.Message.Text, res.StatusText, p.ResponseURL)
+	}
+	writeJSON(w, res.HTTPStatus, map[string]any{
+		"ok":     res.HTTPStatus == http.StatusOK,
+		"status": res.Outcome,
+		"text":   res.StatusText,
+	})
 }
 
 func (s *Server) dispatchInboundChatAsync(msg InboundChatMessage) {

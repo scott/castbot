@@ -14,6 +14,7 @@ import (
 
 	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/notify"
+	"github.com/scott/castbot/internal/risk"
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
@@ -789,6 +790,15 @@ func (p *approvalPresenter) present(row store.Approval) cardView {
 	}
 	if view.Tool == "" {
 		view.Tool = "Approval"
+	}
+	if spoof := risk.DetectSpoofing(row.Tool, row.Arguments); spoof.Detected {
+		view.SpoofWarning = spoof.Summary
+		view.Tool = risk.RevealSpoofing(view.Tool)
+		for i := range view.Args {
+			if !view.Args[i].Hidden {
+				view.Args[i] = argText(risk.RevealSpoofing(view.Args[i].Key), risk.RevealSpoofing(view.Args[i].Value))
+			}
+		}
 	}
 	switch row.Status {
 	case "pending":
