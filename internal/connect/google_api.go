@@ -378,11 +378,15 @@ func itoa(n int) string {
 }
 
 func googleAPI(ctx context.Context, method, rawURL, contentType string, body []byte) ([]byte, error) {
+	return googleAPIWithAccept(ctx, method, rawURL, contentType, "application/json", body)
+}
+
+func googleAPIWithAccept(ctx context.Context, method, rawURL, contentType, accept string, body []byte) ([]byte, error) {
 	if !OAuthGrant(ctx) {
 		return nil, ErrBad
 	}
 	switch method {
-	case http.MethodGet, http.MethodPost:
+	case http.MethodGet, http.MethodPost, http.MethodPut:
 	default:
 		return nil, ErrBad
 	}
@@ -396,7 +400,7 @@ func googleAPI(ctx context.Context, method, rawURL, contentType string, body []b
 		return nil, ErrAllow
 	}
 	switch page.Hostname() {
-	case googleGmailAPI, googleCalendarAPI:
+	case googleGmailAPI, googleCalendarAPI, googleSheetsAPI, googleDocsAPI:
 	default:
 		return nil, ErrAllow
 	}
@@ -409,7 +413,9 @@ func googleAPI(ctx context.Context, method, rawURL, contentType string, body []b
 		return nil, ErrBad
 	}
 	req.Header.Set("Authorization", "Bearer "+secret)
-	req.Header.Set("Accept", "application/json")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -444,6 +450,9 @@ func googleAPI(ctx context.Context, method, rawURL, contentType string, body []b
 		if errors.Is(err, ErrRedirect) {
 			return nil, ErrRedirect
 		}
+		if errors.Is(err, ErrAllow) {
+			return nil, ErrAllow
+		}
 		return nil, ErrUpstream
 	}
 	defer res.Body.Close()
@@ -452,18 +461,43 @@ func googleAPI(ctx context.Context, method, rawURL, contentType string, body []b
 		return nil, ErrUpstream
 	}
 	raw = []byte(Redact(secret, string(raw)))
+	if res.StatusCode == http.StatusUnauthorized {
+		return nil, ErrReconnect
+	}
+	if res.StatusCode == http.StatusForbidden && googleMissingScope(res.Header, raw) {
+		return nil, ErrReconnect
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, ErrUpstream
 	}
 	return raw, nil
 }
 
-// ServeGoogleAPIForTest points Gmail and Calendar API dials at h.
+func googleMissingScope(hdr http.Header, body []byte) bool {
+	if auth := strings.ToLower(hdr.Get("WWW-Authenticate")); strings.Contains(auth, "insufficient_scope") || strings.Contains(auth, "invalid_token") {
+		return true
+	}
+	lower := strings.ToLower(string(body))
+	for _, marker := range []string{
+		"insufficientpermissions",
+		"access_token_scope_insufficient",
+		"insufficient permission",
+		"insufficient_scope",
+		"insufficient authentication scopes",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServeGoogleAPIForTest points Gmail, Calendar, Drive, Docs, and Sheets API dials at h.
 // The returned function lists host:port values the dial saw, including a
 // refused IMAP or SMTP attempt. Production dials stay in place after the test.
 func ServeGoogleAPIForTest(t *testing.T, h http.Handler) func() []string {
 	t.Helper()
-	cert, pool := testCert(t, googleGmailAPI, googleCalendarAPI)
+	cert, pool := testCert(t, googleGmailAPI, googleCalendarAPI, googleSheetsAPI, googleDocsAPI)
 	ts := httptest.NewUnstartedServer(h)
 	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	ts.StartTLS()
@@ -475,7 +509,7 @@ func ServeGoogleAPIForTest(t *testing.T, h http.Handler) func() []string {
 		mu.Lock()
 		hosts = append(hosts, host+":"+port)
 		mu.Unlock()
-		if port != "443" || (host != googleGmailAPI && host != googleCalendarAPI) {
+		if port != "443" || (host != googleGmailAPI && host != googleCalendarAPI && host != googleSheetsAPI && host != googleDocsAPI) {
 			return nil, ErrAllow
 		}
 		var d net.Dialer

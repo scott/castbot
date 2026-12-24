@@ -21,6 +21,9 @@ const (
 	googleCal         = "apidata.googleusercontent.com"
 	googleGmailAPI    = "gmail.googleapis.com"
 	googleCalendarAPI = "www.googleapis.com"
+	googleDriveAPI    = "www.googleapis.com"
+	googleSheetsAPI   = "sheets.googleapis.com"
+	googleDocsAPI     = "docs.googleapis.com"
 
 	googleTextCap = 64 << 10
 )
@@ -39,10 +42,10 @@ func init() {
 func googleEntry() Entry {
 	return Entry{
 		ID: Google, Title: "Google", SecretName: SecretNameGoogle,
-		Detail:     "Connect Google for mail and calendar on that account. Stored in your vault.",
+		Detail:     "Connect Google for mail, calendar, Drive, Docs, and Sheets on that account. Stored in your vault.",
 		TokenLabel: "App password",
 		ExtraLabel: "Gmail address",
-		Hosts:      []string{googleIMAP, googleSMTP, googleCal, googleGmailAPI, googleCalendarAPI},
+		Hosts:      []string{googleIMAP, googleSMTP, googleCal, googleGmailAPI, googleCalendarAPI, googleSheetsAPI, googleDocsAPI},
 		APIHost:    googleCal,
 		Auth:       AuthBasicPair,
 		Aliases:    []string{"GMAIL_APP_PASSWORD", "GOOGLE_APP_PASSWORD"},
@@ -55,6 +58,9 @@ func googleEntry() Entry {
 				"https://www.googleapis.com/auth/gmail.compose",
 				"https://www.googleapis.com/auth/gmail.send",
 				"https://www.googleapis.com/auth/calendar.events",
+				"https://www.googleapis.com/auth/drive.readonly",
+				"https://www.googleapis.com/auth/drive.file",
+				"https://www.googleapis.com/auth/spreadsheets",
 			},
 			Auth: "body",
 			PKCE: true,
@@ -113,6 +119,56 @@ var googleTools = []Tool{
 		},
 		Run: googleCreateEvent,
 	},
+	{
+		Name: "google_drive_list", Title: "Google Drive: list files", Method: "GET",
+		Args: []Arg{
+			{Name: "query", Description: "Optional file name filter."},
+			{Name: "mime_type", Description: "Optional MIME type filter."},
+			{Name: "limit", Description: "How many files, at most 50."},
+		},
+		Run: googleDriveList,
+	},
+	{
+		Name: "google_drive_read", Title: "Google Drive: read a file", Method: "GET",
+		Args: []Arg{
+			{Name: "file_id", Description: "Drive file id from google_drive_list.", Required: true},
+		},
+		Run: googleDriveRead,
+	},
+	{
+		Name: "google_drive_create_doc", Title: "Google Docs: create a document", Write: true, Method: "POST",
+		Args: []Arg{
+			{Name: "title", Description: "Document title.", Required: true},
+			{Name: "content", Description: "Initial plain text content. Optional."},
+		},
+		Run: googleDriveCreateDoc,
+	},
+	{
+		Name: "google_sheets_read", Title: "Google Sheets: read a range", Method: "GET",
+		Args: []Arg{
+			{Name: "spreadsheet_id", Description: "Spreadsheet id.", Required: true},
+			{Name: "range", Description: "A1 notation range, for example Sheet1!A1:D20.", Required: true},
+		},
+		Run: googleSheetsRead,
+	},
+	{
+		Name: "google_sheets_append", Title: "Google Sheets: append rows", Write: true, Method: "POST",
+		Args: []Arg{
+			{Name: "spreadsheet_id", Description: "Spreadsheet id.", Required: true},
+			{Name: "range", Description: "Target A1 range, for example Sheet1!A:D.", Required: true},
+			{Name: "rows", Description: "Rows to append as a JSON array of arrays.", Required: true},
+		},
+		Run: googleSheetsAppend,
+	},
+	{
+		Name: "google_sheets_update", Title: "Google Sheets: update a range", Write: true, Method: "PUT",
+		Args: []Arg{
+			{Name: "spreadsheet_id", Description: "Spreadsheet id.", Required: true},
+			{Name: "range", Description: "Target A1 range, for example Sheet1!A1:C3.", Required: true},
+			{Name: "rows", Description: "Values to write as a JSON array of arrays.", Required: true},
+		},
+		Run: googleSheetsUpdate,
+	},
 }
 
 func googleCreds(ctx context.Context) (email, secret string, err error) {
@@ -146,7 +202,7 @@ func googleEndpoint(host, port string) bool {
 		return port == "993"
 	case googleSMTP:
 		return port == "465"
-	case googleCal, googleGmailAPI, googleCalendarAPI:
+	case googleCal, googleGmailAPI, googleCalendarAPI, googleSheetsAPI, googleDocsAPI:
 		return port == "443"
 	default:
 		return false

@@ -21,6 +21,9 @@ func TestGoogleAuthorizeScopes(t *testing.T) {
 		"https://www.googleapis.com/auth/gmail.compose",
 		"https://www.googleapis.com/auth/gmail.send",
 		"https://www.googleapis.com/auth/calendar.events",
+		"https://www.googleapis.com/auth/drive.readonly",
+		"https://www.googleapis.com/auth/drive.file",
+		"https://www.googleapis.com/auth/spreadsheets",
 	}
 	if spec == nil || spec.AuthorizeURL != "https://accounts.google.com/o/oauth2/v2/auth" || spec.TokenURL != "https://oauth2.googleapis.com/token" || spec.Auth != "body" || !spec.PKCE || spec.OmitScope {
 		t.Fatal("spec")

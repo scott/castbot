@@ -23,7 +23,7 @@ func TestGoogleCatalog(t *testing.T) {
 	if !ok || entry.SecretName != SecretNameGoogle || entry.Auth != AuthBasicPair || entry.ExtraLabel != "Gmail address" || entry.TokenLabel != "App password" {
 		t.Fatalf("%+v %v", entry, ok)
 	}
-	if len(entry.Hosts) != 5 || entry.Hosts[0] != googleIMAP || entry.Hosts[1] != googleSMTP || entry.Hosts[2] != googleCal || entry.Hosts[3] != googleGmailAPI || entry.Hosts[4] != googleCalendarAPI || entry.APIHost != googleCal {
+	if len(entry.Hosts) != 7 || entry.Hosts[0] != googleIMAP || entry.Hosts[1] != googleSMTP || entry.Hosts[2] != googleCal || entry.Hosts[3] != googleGmailAPI || entry.Hosts[4] != googleCalendarAPI || entry.Hosts[5] != googleSheetsAPI || entry.Hosts[6] != googleDocsAPI || entry.APIHost != googleCal {
 		t.Fatal(entry.Hosts)
 	}
 	if !BlocksGuest(SecretNameGoogle) || !BlocksGuest("GMAIL_APP_PASSWORD") || !BlocksGuest("GOOGLE_APP_PASSWORD") || BlocksGuest("SAFE_TOKEN") {
@@ -39,10 +39,10 @@ func TestGoogleCatalog(t *testing.T) {
 			t.Fatal(tool.Name)
 		}
 	}
-	if writes["google_list_messages"] || writes["google_get_message"] || writes["google_list_events"] {
+	if writes["google_list_messages"] || writes["google_get_message"] || writes["google_list_events"] || writes["google_drive_list"] || writes["google_drive_read"] || writes["google_sheets_read"] {
 		t.Fatal("read marked write")
 	}
-	if !writes["google_create_draft"] || !writes["google_send"] || !writes["google_create_event"] || len(writes) != 6 {
+	if !writes["google_create_draft"] || !writes["google_send"] || !writes["google_create_event"] || !writes["google_drive_create_doc"] || !writes["google_sheets_append"] || !writes["google_sheets_update"] || len(writes) != 12 {
 		t.Fatal(writes)
 	}
 	yml, ok := ShimYAML(Google)
