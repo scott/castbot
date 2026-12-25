@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+// Host backend identifiers stored per agent and machine.
+// Empty means inherit the server's default backend (legacy rows).
+const (
+	HostKindMicroVM = "microvm"
+	HostKindDocker  = "docker"
+)
+
+// NormalizeHostKind validates and canonicalizes a host_kind value.
+// Empty is valid and represents the server default.
+func NormalizeHostKind(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", true
+	case "microvm", "digitalocean":
+		return HostKindMicroVM, true
+	case "docker":
+		return HostKindDocker, true
+	default:
+		return "", false
+	}
+}
+
 // Section is a sidebar group owned by one user.
 type Section struct {
 	ID          string
@@ -39,6 +61,7 @@ type Agent struct {
 	Approvals      int
 	IdleTimeout    int
 	Size           string
+	HostKind       string
 	Position       int
 	CreatedAt      string
 	// LastUsedAt is when this person last opened their own bot.
@@ -90,6 +113,7 @@ type AgentInput struct {
 	Approvals      int
 	IdleTimeout    int
 	Size           string
+	HostKind       string
 	CreatedAt      time.Time
 	// PendingGreet leaves greeted_at empty so the boot path says hello once.
 	// Other creates are marked greeted so an existing agent is not greeted again.
@@ -287,7 +311,7 @@ func (s *Store) GetAgent(ctx context.Context, userID, id string) (Agent, error) 
 	return a, nil
 }
 
-const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, COALESCE(a.fallback_models, '[]'), a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.position, a.created_at, COALESCE(a.last_used_at, '') FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
+const agentSelect = `SELECT a.id, a.workspace_id, a.user_id, a.section_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, COALESCE(a.fallback_models, '[]'), a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, COALESCE(a.host_kind, ''), a.position, a.created_at, COALESCE(a.last_used_at, '') FROM agents a JOIN sections s ON s.id = a.section_id AND s.user_id = a.user_id`
 
 type fallbackJSON struct{ dst *[]string }
 
@@ -308,7 +332,7 @@ func (f fallbackJSON) Scan(src any) error {
 }
 
 func agentScan(a *Agent) []any {
-	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, fallbackJSON{dst: &a.FallbackModels}, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.Position, &a.CreatedAt, &a.LastUsedAt}
+	return []any{&a.ID, &a.WorkspaceID, &a.UserID, &a.SectionID, &a.Name, &a.Title, &a.Description, &a.CanDelegate, &a.Color, &a.Model, fallbackJSON{dst: &a.FallbackModels}, &a.AvatarPath, &a.Status, &a.Activity, &a.Unread, &a.Approvals, &a.IdleTimeout, &a.Size, &a.HostKind, &a.Position, &a.CreatedAt, &a.LastUsedAt}
 }
 
 func scanAgents(rows *sql.Rows) ([]Agent, error) {
@@ -362,6 +386,10 @@ func (s *Store) CreateAgent(ctx context.Context, userID string, in AgentInput) (
 	if size == "" {
 		size = "1:2048"
 	}
+	hostKind, ok := NormalizeHostKind(in.HostKind)
+	if !ok {
+		return Agent{}, Thread{}, ErrInvalid
+	}
 	idle := in.IdleTimeout
 	if idle == 0 {
 		idle = 300
@@ -400,8 +428,8 @@ func (s *Store) CreateAgent(ctx context.Context, userID string, in AgentInput) (
 	if err != nil {
 		return Agent{}, Thread{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agents(id, workspace_id, user_id, section_id, name, title, description, can_delegate, avatar_color, model, fallback_models, status, activity, unread, approvals, idle_timeout, size, position, created_at, greeted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		aid, sec.WorkspaceID, userID, sec.ID, name, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), delegate, color, strings.TrimSpace(in.Model), fallbacks, status, strings.TrimSpace(in.Activity), in.Unread, in.Approvals, idle, size, pos, stamp, greeted)
+	_, err = tx.ExecContext(ctx, `INSERT INTO agents(id, workspace_id, user_id, section_id, name, title, description, can_delegate, avatar_color, model, fallback_models, status, activity, unread, approvals, idle_timeout, size, host_kind, position, created_at, greeted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		aid, sec.WorkspaceID, userID, sec.ID, name, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), delegate, color, strings.TrimSpace(in.Model), fallbacks, status, strings.TrimSpace(in.Activity), in.Unread, in.Approvals, idle, size, hostKind, pos, stamp, greeted)
 	if err != nil {
 		return Agent{}, Thread{}, err
 	}
@@ -448,6 +476,23 @@ func (s *Store) SetAgentSize(ctx context.Context, userID, id, size string) error
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE agents SET size = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, size, id, userID)
+	if err != nil {
+		return err
+	}
+	return rowsAffected(res)
+}
+
+// SetAgentHostKind records the host backend ("microvm" or "docker") for one of
+// the caller's agents.
+func (s *Store) SetAgentHostKind(ctx context.Context, userID, id, rawKind string) error {
+	kind, ok := NormalizeHostKind(rawKind)
+	if !ok || kind == "" {
+		return ErrInvalid
+	}
+	if _, err := s.GetAgent(ctx, userID, id); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET host_kind = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, kind, id, userID)
 	if err != nil {
 		return err
 	}

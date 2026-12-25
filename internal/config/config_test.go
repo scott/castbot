@@ -416,6 +416,15 @@ func TestLoadHostBackendAndDockerConfig(t *testing.T) {
 	}
 
 	// Process env overrides file values.
+	t.Setenv("CASTBOT_HOST", "both")
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile both mode: %v", err)
+	}
+	if cfg.HostBackend != "both" || cfg.EffectiveHostBackend() != "both" || !cfg.WantsMicroVM() || !cfg.WantsDocker() {
+		t.Fatalf("both mode flags failed: host=%q effective=%q micro=%v docker=%v", cfg.HostBackend, cfg.EffectiveHostBackend(), cfg.WantsMicroVM(), cfg.WantsDocker())
+	}
+
 	t.Setenv("CASTBOT_HOST", "digitalocean")
 	t.Setenv("CASTBOT_DOCKER_NETWORK", "env-net")
 	t.Setenv("CASTBOT_DOCKER_CONTROL_PORT", "8445")
@@ -425,7 +434,7 @@ func TestLoadHostBackendAndDockerConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFile env overrides: %v", err)
 	}
-	if cfg.HostBackend != "digitalocean" || cfg.EffectiveHostBackend() != "digitalocean" {
+	if cfg.HostBackend != "digitalocean" || cfg.EffectiveHostBackend() != "digitalocean" || !cfg.WantsMicroVM() || cfg.WantsDocker() {
 		t.Fatalf("env CASTBOT_HOST override failed: %q", cfg.HostBackend)
 	}
 	if cfg.DockerNetwork != "env-net" || cfg.DockerControlPort != 8445 || cfg.DockerPauseMode != "stop" || cfg.DockerHostAddr != "host.local.test" {

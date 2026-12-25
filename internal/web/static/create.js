@@ -49,6 +49,28 @@
       });
     });
   }
+  function bindHostPickers(root) {
+    (root || document).querySelectorAll("[data-host-picker]").forEach(function (picker) {
+      if (picker.dataset.hostWired) return;
+      picker.dataset.hostWired = "1";
+      function syncHost() {
+        var checked = picker.querySelector('input[name="host_kind"]:checked');
+        var kind = checked ? checked.value : "microvm";
+        picker.querySelectorAll("[data-host-panel]").forEach(function (panel) {
+          panel.hidden = panel.getAttribute("data-host-panel") !== kind;
+        });
+        var review = document.getElementById("review-host");
+        if (review && checked) {
+          var label = checked.getAttribute("data-host-label");
+          if (label) review.textContent = label;
+        }
+      }
+      picker.querySelectorAll('input[name="host_kind"]').forEach(function (radio) {
+        radio.addEventListener("change", syncHost);
+      });
+      syncHost();
+    });
+  }
   function wire(root) {
     var box = root.querySelector("[data-create-compose]");
     if (box && !box.dataset.wired) {
@@ -62,6 +84,7 @@
       if (ta.value) fit(ta);
     }
     bindChips();
+    bindHostPickers(root);
   }
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
@@ -80,9 +103,12 @@
     });
     document.body.addEventListener("htmx:afterSwap", function (ev) {
       var target = ev.detail && ev.detail.target;
-      if (!target || target.id !== "nmain") return;
-      applyChrome();
-      bindChips();
+      if (!target) return;
+      if (target.id === "nmain") {
+        applyChrome();
+        bindChips();
+      }
+      bindHostPickers(target);
     });
   });
 })();

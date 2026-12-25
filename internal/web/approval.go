@@ -667,12 +667,20 @@ type permissionResponder interface {
 
 func (s *Server) postPermission(ctx context.Context, user store.User, runRow store.Run, requestID string, allow, wake bool) error {
 	s.mu.Lock()
-	h := s.machine
 	client := s.client
 	s.mu.Unlock()
-	if h != nil {
+	if s.hasAnyHost() {
 		vm, err := s.store.LiveVM(ctx, user.ID, runRow.AgentID)
 		if err == nil {
+			var h host.AgentHost
+			if vm.HostKind != "" {
+				h, _, _ = s.hostConfigFor(vm.HostKind)
+			} else {
+				h, _, _ = s.hostConfigForAgentID(ctx, user.ID, runRow.AgentID)
+			}
+			if h == nil {
+				return errNoMachine
+			}
 			return s.postMachine(ctx, h, user.ID, runRow.AgentID, vm, requestID, allow, wake)
 		}
 		if errors.Is(err, store.ErrNotFound) {

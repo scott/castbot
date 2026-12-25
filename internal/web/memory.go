@@ -265,7 +265,7 @@ func (s *Server) fillMemoryNotes(ctx context.Context, r *http.Request, user stor
 		mp.NoteRest = " Wake the machine to inspect or edit memory/ notes. Cross-thread search and shared workspace knowledge remain available while paused."
 		return
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if h == nil {
 		mp.LoadError = "Machine connection is unavailable."
 		return
@@ -480,8 +480,8 @@ func (s *Server) saveMemoryFile(w http.ResponseWriter, r *http.Request) {
 		s.redirectMemory(w, r, agent.ID, "notes", "", "too_large")
 		return
 	}
-	h, _, _ := s.hostConfig()
 	vm, err := s.store.LiveVM(r.Context(), user.ID, agent.ID)
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if err != nil || vm.State != "running" || h == nil {
 		s.redirectMemory(w, r, agent.ID, "notes", "", "not_running")
 		return
@@ -515,8 +515,8 @@ func (s *Server) deleteMemoryFile(w http.ResponseWriter, r *http.Request) {
 		s.redirectMemory(w, r, agent.ID, "notes", "", "bad_path")
 		return
 	}
-	h, _, _ := s.hostConfig()
 	vm, err := s.store.LiveVM(r.Context(), user.ID, agent.ID)
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if err != nil || vm.State != "running" || h == nil {
 		s.redirectMemory(w, r, agent.ID, "notes", "", "not_running")
 		return

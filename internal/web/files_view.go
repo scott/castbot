@@ -186,7 +186,7 @@ func (s *Server) loadFiles(r *http.Request, user store.User, agent store.Agent) 
 }
 
 func (s *Server) refreshWorkspace(r *http.Request, userID, agentID string) {
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForAgentID(r.Context(), userID, agentID)
 	if h == nil {
 		return
 	}
@@ -403,11 +403,10 @@ func (s *Server) attachSearchLight(r *http.Request, p *page) {
 	p.SearchQuery = q
 	low := strings.ToLower(q)
 	loc := userLocation(p.User.Timezone)
-	region := s.hostMeta().RegionLabel
 	byID := map[string]agentView{}
 	if agents, err := s.store.ListAgents(r.Context(), p.User.ID); err == nil {
 		for _, a := range agents {
-			v := presentAgentWithRegion(a, false, loc, region)
+			v := presentAgentWithRegion(a, false, loc, s.hostMetaFor(a.HostKind).RegionLabel)
 			byID[a.ID] = v
 			if strings.Contains(strings.ToLower(a.Name), low) || strings.Contains(strings.ToLower(a.Title), low) {
 				p.SearchAgents = append(p.SearchAgents, v)

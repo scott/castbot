@@ -1218,7 +1218,7 @@ rm -rf "$prefix"
 # interactive selection, release image resolution, and re-run idempotency.
 prefix=$(mktemp -d)
 expect_fail "$prefix" CASTBOT_HOST=kubernetes CASTBOT_BINARY=/bin/true
-grep -q 'CASTBOT_HOST must be digitalocean or docker' /tmp/castbot-install-fail.err || fail "invalid host backend"
+grep -q 'CASTBOT_HOST must be digitalocean, docker, or both' /tmp/castbot-install-fail.err || fail "invalid host backend"
 rm -rf "$prefix"
 
 prefix=$(mktemp -d)

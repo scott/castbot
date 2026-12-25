@@ -86,8 +86,7 @@ func (s *Server) drainStatus(ctx context.Context) {
 // bypass drops a warm cache first so an explicit refresh talks to the API.
 // It does not call Wake, Pause, or the guest.
 func (s *Server) refreshMachineStatus(ctx context.Context, userID, agentID string, bypass bool) error {
-	h, _, _ := s.hostConfig()
-	if h == nil {
+	if !s.hasAnyHost() {
 		return nil
 	}
 	vm, err := s.store.LiveVM(ctx, userID, agentID)
@@ -95,6 +94,14 @@ func (s *Server) refreshMachineStatus(ctx context.Context, userID, agentID strin
 		return err
 	}
 	if vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		return nil
+	}
+	agent, err := s.store.GetAgent(ctx, userID, agentID)
+	if err != nil {
+		return err
+	}
+	h, _, _ := s.hostConfigForVM(agent, vm)
+	if h == nil {
 		return nil
 	}
 	if bypass {
@@ -110,10 +117,6 @@ func (s *Server) refreshMachineStatus(ctx context.Context, userID, agentID strin
 	}
 	if got.State == "" {
 		return nil
-	}
-	agent, err := s.store.GetAgent(ctx, userID, agentID)
-	if err != nil {
-		return err
 	}
 	if got.State != vm.State || (got.Endpoint != "" && got.Endpoint != vm.Endpoint) {
 		vm = s.observeMachine(ctx, userID, &agent, vm, got)

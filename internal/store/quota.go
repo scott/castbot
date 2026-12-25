@@ -21,6 +21,7 @@ type VM struct {
 	Name           string
 	Endpoint       string
 	Image          string
+	HostKind       string
 	State          string
 	Failure        string
 	Token          string
@@ -36,6 +37,13 @@ type VM struct {
 // BeginVM reserves a machine slot for one of the caller's agents.
 // The row counts toward the quota until it is released.
 func (s *Store) BeginVM(ctx context.Context, userID, agentID, name, image string) (VM, error) {
+	return s.BeginVMOnHost(ctx, userID, agentID, name, image, "")
+}
+
+// BeginVMOnHost reserves a machine slot for one of the caller's agents on the
+// specified host backend ("microvm" or "docker"). Empty hostKind inherits the
+// agent's saved HostKind.
+func (s *Store) BeginVMOnHost(ctx context.Context, userID, agentID, name, image, rawKind string) (VM, error) {
 	agent, err := s.GetAgent(ctx, userID, agentID)
 	if err != nil {
 		return VM{}, err
@@ -44,6 +52,13 @@ func (s *Store) BeginVM(ctx context.Context, userID, agentID, name, image string
 	image = strings.TrimSpace(image)
 	if name == "" || image == "" {
 		return VM{}, ErrInvalid
+	}
+	hostKind, ok := NormalizeHostKind(rawKind)
+	if !ok {
+		return VM{}, ErrInvalid
+	}
+	if hostKind == "" {
+		hostKind = agent.HostKind
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -75,12 +90,18 @@ func (s *Store) BeginVM(ctx context.Context, userID, agentID, name, image string
 		return VM{}, err
 	}
 	stamp := s.stamp(s.Now())
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, created_at, observe_boot, state_gen, model_proxy)
-VALUES (?, ?, ?, ?, 'pending', ?, '', ?, 'creating', '', ?, 1, 1, 1)`, id, agent.WorkspaceID, userID, agentID, name, image, stamp); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, host_kind, state, failure, created_at, observe_boot, state_gen, model_proxy)
+VALUES (?, ?, ?, ?, 'pending', ?, '', ?, ?, 'creating', '', ?, 1, 1, 1)`, id, agent.WorkspaceID, userID, agentID, name, image, hostKind, stamp); err != nil {
 		return VM{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'provisioning', activity = 'Starting' WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID); err != nil {
-		return VM{}, err
+	if agent.HostKind == "" && hostKind != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'provisioning', activity = 'Starting', host_kind = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, hostKind, agentID, userID); err != nil {
+			return VM{}, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'provisioning', activity = 'Starting' WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID); err != nil {
+			return VM{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return VM{}, err
@@ -421,9 +442,9 @@ func (s *Store) LiveVM(ctx context.Context, userID, agentID string) (VM, error) 
 	}
 	var vm VM
 	var wake sql.NullString
-	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
 FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userID, agentID).
-		Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.State, &vm.Failure, &wake, &vm.CreatedAt, &vm.CreatedRunning, &vm.StateGen)
+		Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.HostKind, &vm.State, &vm.Failure, &wake, &vm.CreatedAt, &vm.CreatedRunning, &vm.StateGen)
 	if err != nil {
 		return VM{}, scanErr(err)
 	}
@@ -436,6 +457,7 @@ FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userI
 type VMSummary struct {
 	AgentID     string
 	MicroVMID   string
+	HostKind    string
 	State       string
 	HasEndpoint bool
 	HasToken    bool
@@ -443,7 +465,7 @@ type VMSummary struct {
 
 // ListLiveVMs returns live machine summaries for every agent owned by userID.
 func (s *Store) ListLiveVMs(ctx context.Context, userID string) (map[string]VMSummary, error) {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id, microvm_id, state, endpoint != '', agent_token != ''
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id, microvm_id, COALESCE(host_kind, ''), state, endpoint != '', agent_token != ''
 FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID)
 	if err != nil {
 		return nil, err
@@ -453,7 +475,7 @@ FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID)
 	for rows.Next() {
 		var row VMSummary
 		var hasEnd, hasTok int
-		if err := rows.Scan(&row.AgentID, &row.MicroVMID, &row.State, &hasEnd, &hasTok); err != nil {
+		if err := rows.Scan(&row.AgentID, &row.MicroVMID, &row.HostKind, &row.State, &hasEnd, &hasTok); err != nil {
 			return nil, err
 		}
 		row.HasEndpoint = hasEnd != 0

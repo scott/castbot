@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -52,7 +53,12 @@ func (s *Server) wakeLocked(ctx context.Context, userID, agentID string, onlyPau
 		return out
 	}
 	out.State = vm.State
-	h, _, _ := s.hostConfig()
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		out.Code = http.StatusBadRequest
 		out.Message = wakeNoMachine
@@ -101,7 +107,12 @@ func (s *Server) wakeLocked(ctx context.Context, userID, agentID string, onlyPau
 // so this must not call Wake. Applying "creating" again would clear the
 // Waking activity, so the row is updated only when the state changes.
 func (s *Server) refreshCreating(ctx context.Context, userID, agentID string, vm store.VM) string {
-	h, _, _ := s.hostConfig()
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		return vm.State
 	}

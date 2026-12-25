@@ -217,6 +217,10 @@ type page struct {
 	ShowPricing         bool
 	HostKind            string
 	HostCapacity        string
+	HasMultipleHosts    bool
+	HasMicroVMHost      bool
+	HasDockerHost       bool
+	DockerCapacity      string
 	Glance              []glanceRow
 	AgentPages          []pageLinkView
 	OwnedPages          []pageLinkView

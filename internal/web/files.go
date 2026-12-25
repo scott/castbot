@@ -283,12 +283,17 @@ func (s *Server) postUpload(w http.ResponseWriter, r *http.Request) {
 
 // writeUpload copies a stored blob into a running guest. It does not wake.
 func (s *Server) writeUpload(r *http.Request, userID, agentID, guestPath, blob string) bool {
-	h, _, _ := s.hostConfig()
-	if h == nil {
-		return false
-	}
 	vm, err := s.store.LiveVM(r.Context(), userID, agentID)
 	if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		return false
+	}
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(r.Context(), userID, agentID)
+	}
+	if h == nil {
 		return false
 	}
 	endpoint, token, err := s.store.VMCredentials(r.Context(), userID, agentID)
@@ -307,12 +312,17 @@ func (s *Server) copyHeldUploads(ctx context.Context, userID, agentID string) {
 	if s.replacing(ctx, userID, agentID) {
 		return
 	}
-	h, _, _ := s.hostConfig()
-	if h == nil {
-		return
-	}
 	vm, err := s.store.LiveVM(ctx, userID, agentID)
 	if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		return
+	}
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
+	if h == nil {
 		return
 	}
 	endpoint, token, err := s.store.VMCredentials(ctx, userID, agentID)
@@ -708,13 +718,18 @@ func (s *Server) openWorkspace(r *http.Request, userID, agentID, name string) (i
 	if !safeGuestPath(name) {
 		return nil, host.ErrGuest
 	}
-	h, _, _ := s.hostConfig()
-	if h == nil {
-		return nil, host.ErrGuest
-	}
 	vm, err := s.store.LiveVM(r.Context(), userID, agentID)
 	if err != nil {
 		return nil, err
+	}
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(r.Context(), userID, agentID)
+	}
+	if h == nil {
+		return nil, host.ErrGuest
 	}
 	endpoint, token, err := s.store.VMCredentials(r.Context(), userID, agentID)
 	if err != nil {

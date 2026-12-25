@@ -4,17 +4,22 @@ Every agent runs on its own isolated machine managed through CastBot's `AgentHos
 
 ## Supported machine host backends
 
-CastBot supports two real machine host backends plus a local echo mode for UI development:
+CastBot supports two real machine host backends, which can be enabled individually or together on the same control plane, plus a local echo mode for UI development:
 
 | Backend | Configuration | Best for |
 | --- | --- | --- |
 | **DigitalOcean MicroVMs** | `CASTBOT_HOST=digitalocean` (default), `CASTBOT_DO_TOKEN`, `CASTBOT_IMAGE`, `CASTBOT_PUBLIC_URL` (https) | Hosted multi-agent deployments with cloud MicroVMs and metered sizing |
 | **Local Docker** | `CASTBOT_HOST=docker`, `CASTBOT_IMAGE` (no DO token or public HTTPS URL required) | Laptops, workstations, homelabs, and self-hosted single-server Docker hosts |
+| **Both (mixed per agent)** | `CASTBOT_HOST=both`, `CASTBOT_DO_TOKEN`, `CASTBOT_IMAGE`, `CASTBOT_PUBLIC_URL` (https), and local Docker | Mixing local control-plane Docker containers and cloud DigitalOcean MicroVMs on the same account |
 | **Dev Echo** | `CASTBOT_DEV_ECHO=1` (refused on public HTTPS hosts) | Local UI testing without containers or model calls |
+
+### Choosing a host per agent
+
+When `CASTBOT_HOST=both` is configured, CastBot attaches both the DigitalOcean MicroVM host and the local Docker host simultaneously. Users choose whether each new agent runs on a **MicroVM (DigitalOcean)** or a **Docker container (this server)** in the **Machine** section of the **Advanced** new-agent form (`/new-agent?advanced=1`) or when editing a setup card on `/new-agent`. Each agent remembers its host backend permanently and routes all lifecycle operations (start, pause, wake, refresh, resize, replace, rollback, files, memory, desktop, and Cast CLI) to that backend.
 
 ### Docker host options
 
-When `CASTBOT_HOST=docker`, CastBot runs each agent in an isolated container attached to a dedicated bridge network (`CASTBOT_DOCKER_NETWORK`, default `castbot-agents`) and exposes an internal TLS control-plane listener (`CASTBOT_DOCKER_CONTROL_PORT`, default `8443`) for castlet callbacks. If `CASTBOT_IMAGE` is not yet present locally, CastBot pulls it automatically before starting a container. On Linux hosts running UFW or another host firewall with default-deny inbound rules, allow `CASTBOT_DOCKER_CONTROL_PORT/tcp` on Docker bridge interfaces (`docker0` and `br-+`) so containers can reach the control plane without exposing that port externally (`scripts/install.sh` configures these UFW rules automatically).
+When `CASTBOT_HOST=docker` or `CASTBOT_HOST=both`, CastBot runs Docker agents in isolated containers attached to a dedicated bridge network (`CASTBOT_DOCKER_NETWORK`, default `castbot-agents`) and exposes an internal TLS control-plane listener (`CASTBOT_DOCKER_CONTROL_PORT`, default `8443`) for castlet callbacks. If `CASTBOT_IMAGE` is not yet present locally, CastBot pulls it automatically before starting a container. On Linux hosts running UFW or another host firewall with default-deny inbound rules, allow `CASTBOT_DOCKER_CONTROL_PORT/tcp` on Docker bridge interfaces (`docker0` and `br-+`) so containers can reach the control plane without exposing that port externally (`scripts/install.sh` configures these UFW rules automatically).
 
 - **Flexible resources**: Docker hosts detect local CPU and RAM capacity from Docker Engine (`GET /info`) and default new containers to **Shared host** (no artificial CPU or RAM cap). On the create card and the **Machine** panel, you can set any CPU limit (vCPU) and memory limit (GiB) up to the host's capacity, or leave either blank for shared host resources.
 - **In-place resize**: Changing resource limits on a Docker agent recreates the container on its existing named volumes (`/app/agent`, `/app/.local`, `/app/.castlet`) in place without copying archives or losing installed packages. You can raise, lower, or remove limits while running or paused.

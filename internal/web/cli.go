@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/scott/castbot/internal/host"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -70,7 +69,7 @@ func (s *Server) exportCLI(w http.ResponseWriter, r *http.Request) {
 			return
 		} else {
 			raw, err := json.MarshalIndent(importBlob{
-				Name: slug, DisplayName: agent.Name, AgentID: agent.ID, URL: endpoint, Provider: s.hostMeta().Kind, Token: plain,
+				Name: slug, DisplayName: agent.Name, AgentID: agent.ID, URL: endpoint, Provider: s.hostMetaFor(s.agentHostKind(agent, &vm)).Kind, Token: plain,
 			}, "", "  ")
 			if err != nil {
 				_ = s.store.RevokeCLIToken(r.Context(), user.ID, agent.ID, id)
@@ -276,9 +275,7 @@ func (s *Server) pushCLITokens(ctx context.Context, userID, agentID string) stri
 	if err != nil {
 		return ""
 	}
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
+	h, _, _ := s.hostConfigForAgentID(ctx, userID, agentID)
 	if h == nil {
 		return ""
 	}
@@ -289,10 +286,7 @@ func (s *Server) pushCLITokens(ctx context.Context, userID, agentID string) stri
 }
 
 func (s *Server) pullJournal(ctx context.Context, userID, agentID, endpoint, token string) error {
-	s.mu.Lock()
-	var h host.AgentHost
-	h = s.machine
-	s.mu.Unlock()
+	h, _, _ := s.hostConfigForAgentID(ctx, userID, agentID)
 	if h == nil || endpoint == "" || token == "" {
 		return nil
 	}

@@ -272,17 +272,19 @@ func (s *Server) createRequestedAgent(ctx context.Context, user store.User, call
 	if !explicit {
 		chosen, _ = autoName(desc, job, used)
 	}
+	hostKind := s.defaultHostKind()
 	card := setupState{
 		Name:         chosen,
 		Title:        titleFor(job),
 		Instructions: instructionsFor(chosen, job, desc),
 		Job:          job,
 		Model:        model,
-		Size:         s.defaultNewAgentSize(),
+		HostKind:     hostKind,
+		Size:         s.defaultNewAgentSizeFor(hostKind),
 		Idle:         createIdle,
 		HasKey:       true,
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigFor(hostKind)
 	pending := h != nil && image != "" && publicURL != ""
 	agent, err := s.materialize(ctx, user, card, pending)
 	if errors.Is(err, store.ErrConflict) && explicit {
@@ -352,18 +354,20 @@ func (s *Server) createRequestedTemplateAgent(ctx context.Context, user store.Us
 	if cleaned, _ := redactSecrets(strings.TrimSpace(extraDesc)); cleaned != "" && agentskill.UsableDescription(cleaned) {
 		instructions = strings.TrimRight(instructions, "\n") + "\n\nAdditional context from owner:\n" + cleaned
 	}
+	hostKind := s.defaultHostKind()
 	card := setupState{
 		Name:         chosen,
 		Title:        tmpl.Title,
 		Instructions: instructions,
 		Job:          tmpl.Description,
 		Model:        model,
-		Size:         s.templateSize(tmpl.DefaultTier),
+		HostKind:     hostKind,
+		Size:         s.templateSizeFor(hostKind, tmpl.DefaultTier),
 		Idle:         createIdle,
 		HasKey:       true,
 		TemplateSlug: tmpl.Slug,
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigFor(hostKind)
 	pending := h != nil && image != "" && publicURL != ""
 	agent, err := s.materialize(ctx, user, card, pending)
 	if errors.Is(err, store.ErrConflict) && explicit != "" {

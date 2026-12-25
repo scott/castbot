@@ -169,8 +169,8 @@ func (s *Server) applyPanel(w http.ResponseWriter, r *http.Request, user store.U
 	if wantsConfirm(r) || wantsRollback(r) || resizeTarget(r) != "" {
 		panel = "machine"
 	}
-	p.Computer = s.supportsBrowser(agent.Size)
-	p.BrowserOnly = s.isBrowserOnly(agent.Size)
+	p.Computer = s.supportsBrowserFor(agent.HostKind, agent.Size)
+	p.BrowserOnly = s.isBrowserOnlyFor(agent.HostKind, agent.Size)
 	if p.BrowserOnly {
 		p.ComputerLabel = "Browser"
 	} else if p.Computer {

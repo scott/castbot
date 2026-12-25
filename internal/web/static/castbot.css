@@ -1625,6 +1625,18 @@ html.light .m-user.c9.queued { border-color: #aae6f6; }
 
 .swatches { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 8px; }
 .swatches legend { padding: 0; font-size: 13px; font-weight: 650; color: var(--tx2); }
+.host-choices { border: 0; margin: 0; padding: 0; min-width: 0; }
+.host-choices legend { padding: 0; margin-bottom: 6px; }
+.host-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.host-opt { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--line2); background: var(--surf); cursor: pointer; min-width: 0; }
+.host-opt input { flex: none; margin-top: 3px; accent-color: var(--acc); }
+.host-opt:has(input:checked) { border-color: var(--acc); background: var(--acc-soft); }
+.host-opt.dis { opacity: .55; cursor: not-allowed; }
+.host-body { display: grid; gap: 3px; min-width: 0; }
+.host-body .t1 { font-size: 14px; font-weight: 650; color: var(--tx); }
+.host-body .t2 { font-size: 12.5px; color: var(--tx2); line-height: 1.4; overflow-wrap: break-word; }
+.field[data-host-panel][hidden], [data-host-panel][hidden] { display: none; }
+@media (max-width: 760px) { .host-grid { grid-template-columns: 1fr; } }
 .swatch-row { display: flex; flex-wrap: nowrap; gap: 4px; }
 .swatch { position: relative; flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 4px; cursor: pointer; }
 .swatch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }

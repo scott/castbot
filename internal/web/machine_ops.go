@@ -28,20 +28,23 @@ func (s *Server) openRun(ctx context.Context, job run.Job, req runtime.Send) (ru
 		return nil, &run.Notice{Text: replaceSentence}
 	}
 	s.mu.Lock()
-	h := s.machine
 	client := s.client
 	echoOn := s.devEcho
 	explicit := s.explicitRuntime
 	s.mu.Unlock()
-	if h != nil {
+	if s.hasAnyHost() {
 		vm, liveErr := s.store.LiveVM(ctx, job.UserID, job.AgentID)
 		if liveErr == nil {
-			endpoint, token, err := s.store.VMCredentials(ctx, job.UserID, job.AgentID)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return nil, err
-			}
 			agent, err := s.store.GetAgent(ctx, job.UserID, job.AgentID)
 			if err != nil {
+				return nil, err
+			}
+			h, _, _ := s.hostConfigForVM(agent, vm)
+			if h == nil {
+				return nil, &run.Notice{Text: "No machine host is configured for this agent."}
+			}
+			endpoint, token, err := s.store.VMCredentials(ctx, job.UserID, job.AgentID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
 			if _, _, missing := s.effectiveModelSecret(ctx, job.UserID, agent.Model); missing != "" {
@@ -128,7 +131,7 @@ func (s *Server) provisionMachine(w http.ResponseWriter, r *http.Request) {
 	if s.refuseReplacing(w, r, user.ID, agent.ID) {
 		return
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigForAgent(agent)
 	if h == nil || image == "" || publicURL == "" {
 		s.renderAgent(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, "No machine host is configured.")
 		return
@@ -181,7 +184,7 @@ func (s *Server) finishProvision(ctx context.Context, h host.AgentHost, userID s
 		return
 	}
 	started := time.Now()
-	meta := s.hostMeta()
+	meta := hostMetaOf(h)
 	cpu, mem, cpuUnlim, memUnlim := specSize(agent.Size, meta.FlexibleSizing)
 	region := meta.RegionLabel
 	if region == "" {
@@ -278,13 +281,8 @@ func (s *Server) SweepMachines(ctx context.Context) {
 	} else if n > 0 {
 		log.Printf("released %d stale machine reservations", n)
 	}
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
-	lister, ok := h.(interface {
-		List(context.Context) ([]host.Machine, error)
-	})
-	if !ok || h == nil {
+	bindings := s.allHosts()
+	if len(bindings) == 0 {
 		return
 	}
 	inst, err := s.store.InstanceID(ctx)
@@ -293,45 +291,53 @@ func (s *Server) SweepMachines(ctx context.Context) {
 		return
 	}
 	tag := host.InstanceTag(inst)
-	vms, err := lister.List(ctx)
-	if err != nil {
-		log.Printf("machine list failed")
-		return
-	}
 	known, err := s.store.LiveMicroIDs(ctx)
 	if err != nil {
 		log.Printf("machine id list failed")
 		return
 	}
-	for _, vm := range vms {
-		if vm.ID == "" || !hasTag(vm, tag) {
+	for _, b := range bindings {
+		lister, ok := b.host.(interface {
+			List(context.Context) ([]host.Machine, error)
+		})
+		if !ok || b.host == nil {
 			continue
 		}
-		if hasTag(vm, "castbot-live") {
+		vms, err := lister.List(ctx)
+		if err != nil {
+			log.Printf("machine list failed")
 			continue
 		}
-		if err := host.GuardDelete(vm); err != nil {
-			continue
+		for _, vm := range vms {
+			if vm.ID == "" || !hasTag(vm, tag) {
+				continue
+			}
+			if hasTag(vm, "castbot-live") {
+				continue
+			}
+			if err := host.GuardDelete(vm); err != nil {
+				continue
+			}
+			if _, ok := known[vm.ID]; ok {
+				continue
+			}
+			// A copied database shares the instance id. Delete only when the
+			// agent tag names a pending, failed, or deleted row in this file.
+			// An agent id this database does not know is left alone.
+			agentID := agentTag(vm)
+			if agentID == "" {
+				continue
+			}
+			recorded, recErr := s.store.OrphanCandidate(ctx, agentID)
+			if recErr != nil || !recorded {
+				continue
+			}
+			if err := b.host.Delete(ctx, vm.ID); err != nil {
+				log.Printf("orphan machine was not deleted")
+				continue
+			}
+			log.Printf("deleted orphan machine")
 		}
-		if _, ok := known[vm.ID]; ok {
-			continue
-		}
-		// A copied database shares the instance id. Delete only when the
-		// agent tag names a pending, failed, or deleted row in this file.
-		// An agent id this database does not know is left alone.
-		agentID := agentTag(vm)
-		if agentID == "" {
-			continue
-		}
-		recorded, recErr := s.store.OrphanCandidate(ctx, agentID)
-		if recErr != nil || !recorded {
-			continue
-		}
-		if err := h.Delete(ctx, vm.ID); err != nil {
-			log.Printf("orphan machine was not deleted")
-			continue
-		}
-		log.Printf("deleted orphan machine")
 	}
 }
 
@@ -344,25 +350,26 @@ func failedLead(agent store.Agent) string {
 
 // paintAgent keeps a machine that is not ready to chat off the green ready dot.
 func (s *Server) paintAgent(ctx context.Context, userID string, a store.Agent, on bool, loc *time.Location) agentView {
-	region := s.hostMeta().RegionLabel
+	region := s.hostMetaFor(a.HostKind).RegionLabel
 	v := presentAgentWithRegion(a, on, loc, region)
 	if v.Dot != "run" {
 		return v
 	}
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
-	if h == nil {
+	if !s.hasAnyHost() {
 		return v
 	}
 	vm, err := s.store.LiveVM(ctx, userID, a.ID)
 	if err != nil {
 		return v
 	}
+	if vm.HostKind != "" && vm.HostKind != a.HostKind {
+		v = presentAgentWithRegion(a, on, loc, s.hostMetaFor(vm.HostKind).RegionLabel)
+	}
 	endpoint, token, credErr := s.store.VMCredentials(ctx, userID, a.ID)
 	return applyVMSummary(a, v, store.VMSummary{
 		AgentID:     a.ID,
 		MicroVMID:   vm.MicroVMID,
+		HostKind:    vm.HostKind,
 		State:       vm.State,
 		HasEndpoint: credErr == nil && endpoint != "",
 		HasToken:    credErr == nil && token != "",
@@ -448,7 +455,7 @@ func (s *Server) machineAction(w http.ResponseWriter, r *http.Request, kind stri
 	if s.missing(w, err) {
 		return
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		s.renderAgent(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, "This agent has no machine yet.")
 		return
@@ -515,7 +522,7 @@ func (s *Server) removeMachine(ctx context.Context, userID string, agent store.A
 	if err != nil {
 		return err
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	delAt := time.Now()
 	if h != nil && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 		if err := h.Delete(ctx, vm.MicroVMID); err != nil {
@@ -533,7 +540,12 @@ func (s *Server) removeMachine(ctx context.Context, userID string, agent store.A
 func (s *Server) observedMachine(ctx context.Context, userID, agentID string, vm store.VM) (state, endpoint string) {
 	state = vm.State
 	endpoint = vm.Endpoint
-	h, _, _ := s.hostConfig()
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		return state, endpoint
 	}
@@ -578,7 +590,12 @@ func (s *Server) applyPendingExcept(ctx context.Context, userID, agentID, except
 		}
 		return err
 	}
-	h, _, _ := s.hostConfig()
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
 	if h == nil {
 		return nil
 	}
@@ -619,10 +636,17 @@ func (s *Server) syncMachine(ctx context.Context, userID string, agent *store.Ag
 // queue records the machine for a background Status refresh. That refresh
 // does not wake the guest.
 func (s *Server) machineFromStore(ctx context.Context, userID string, agent *store.Agent, queue bool) machineView {
-	meta := s.hostMeta()
+	vm, err := s.store.LiveVM(ctx, userID, agent.ID)
+	has := err == nil
+	var vmPtr *store.VM
+	if has {
+		vmPtr = &vm
+	}
+	kind := s.agentHostKind(*agent, vmPtr)
+	meta := s.hostMetaFor(kind)
 	cpuIn, memIn := flexInputValues(agent.Size)
 	pauseCopy := "Stops the machine until you wake it. A chat message wakes it too."
-	if meta.Kind == "docker" {
+	if meta.Kind == store.HostKindDocker {
 		if meta.PauseMode == "pause" {
 			pauseCopy = "Pauses the container until you wake it. A chat message wakes it too."
 		} else {
@@ -643,17 +667,15 @@ func (s *Server) machineFromStore(ctx context.Context, userID string, agent *sto
 		CPUInput:         cpuIn,
 		MemoryGiBInput:   memIn,
 		PauseCopy:        pauseCopy,
-		RefreshNote:      s.refreshCopy(),
-		StateNote:        s.machineStateCopy(),
+		RefreshNote:      s.refreshCopyFor(kind),
+		StateNote:        s.machineStateCopyFor(kind),
 	}
-	h, image, publicURL := s.hostConfig()
-	vm, err := s.store.LiveVM(ctx, userID, agent.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		view.Lead = "The machine record could not be read."
 		return view
 	}
-	has := err == nil
-	if has && meta.Kind == "docker" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
+	h, image, publicURL := s.hostConfigFor(kind)
+	if has && meta.Kind == store.HostKindDocker && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 		cid := vm.MicroVMID
 		if len(cid) > 12 {
 			cid = cid[:12]
@@ -838,10 +860,13 @@ func (s *Server) refreshSecrets(ctx context.Context, userID string, agent store.
 	if stored != "" && stored == fp {
 		return nil
 	}
-	if vm, verr := s.store.LiveVM(ctx, userID, agent.ID); verr == nil && vm.State == "paused" {
-		return nil
+	h, _, _ := s.hostConfigForAgent(agent)
+	if vm, verr := s.store.LiveVM(ctx, userID, agent.ID); verr == nil {
+		if vm.State == "paused" {
+			return nil
+		}
+		h, _, _ = s.hostConfigForVM(agent, vm)
 	}
-	h, _, _ := s.hostConfig()
 	if h == nil || endpoint == "" || token == "" {
 		return nil
 	}

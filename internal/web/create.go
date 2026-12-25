@@ -76,7 +76,9 @@ type setupView struct {
 	Auto, Stripped, Conflict, HasKey, Editing, ServerKey            bool
 	ShowPricing                                                     bool
 	FlexibleSizing                                                  bool
-	HostKind                                                        string
+	HostKind, HostLabel, HostErr                                    string
+	ShowHostPicker                                                  bool
+	Hosts                                                           []hostChoice
 	HostCapacity                                                    string
 	HostCPU                                                         int
 	MaxMemoryGiB                                                    string
@@ -86,6 +88,7 @@ type setupView struct {
 	Pick                                                            modelPick
 	KeyFine                                                         keyFine
 	Sizes                                                           []sizeChoice
+	MicroVMSizes                                                    []sizeChoice
 	Idles                                                           []idleChoice
 	TemplateSlug, ConnectionNote                                    string
 	StarterRoutines                                                 []starterRoutineHint
@@ -122,7 +125,8 @@ type draftTurn struct {
 
 type setupState struct {
 	Name, Title, Instructions, Job, Schedule, Reason, Color string
-	Model, KeyLabel, ModelErr, ModelHold, SizeErr           string
+	Model, KeyLabel, ModelErr, ModelHold, SizeErr, HostErr  string
+	HostKind                                                string
 	Size                                                    string
 	Idle                                                    int
 	Auto, Stripped, Conflict, HasKey                        bool
@@ -248,7 +252,11 @@ func strconvItoa(n int) string {
 }
 
 func (s *Server) templateSize(tier string) string {
-	if s.hostMeta().FlexibleSizing {
+	return s.templateSizeFor("", tier)
+}
+
+func (s *Server) templateSizeFor(kind, tier string) string {
+	if s.hostMetaFor(kind).FlexibleSizing {
 		return host.UnlimitedSize
 	}
 	switch tier {
@@ -360,7 +368,16 @@ func (s *Server) presentDraft(ctx context.Context, user store.User, doc draftDoc
 		if card.ModelHold != "" {
 			shown = card.ModelHold
 		}
-		view.Card = presentSetup(card, doc.Editing, meta)
+		cardMeta := s.hostMetaFor(card.HostKind)
+		view.Card = presentSetup(card, doc.Editing, cardMeta)
+		view.Card.ShowHostPicker = s.hasMultipleHosts()
+		if view.Card.ShowHostPicker {
+			view.Card.Hosts = s.hostChoices(card.HostKind)
+			dockerMeta := s.hostMetaFor(store.HostKindDocker)
+			view.Card.HostCapacity = hostCapacityText(dockerMeta)
+			view.Card.HostCPU = dockerMeta.HostCPU
+			view.Card.MaxMemoryGiB = maxMemoryGiBInput(dockerMeta.HostMemoryMiB)
+		}
 		view.Card.ModelErr = card.ModelErr
 		view.Card.Pick = s.modelPick(ctx, user.ID, shown, "setup")
 	}
@@ -374,8 +391,11 @@ func (s *Server) refreshCard(ctx context.Context, userID string, card *setupStat
 			card.Model = defaultModelID()
 		}
 	}
+	if card.HostKind == "" {
+		card.HostKind = s.defaultHostKind()
+	}
 	if card.Size == "" {
-		card.Size = s.defaultNewAgentSize()
+		card.Size = s.defaultNewAgentSizeFor(card.HostKind)
 	}
 	if card.Idle == 0 {
 		card.Idle = createIdle
@@ -478,7 +498,10 @@ func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
 	if meta.ShowPricing {
 		hour, day = costCopy(card.Size)
 	}
-	cpuIn, memIn := flexInputValues(card.Size)
+	var cpuIn, memIn string
+	if meta.FlexibleSizing {
+		cpuIn, memIn = flexInputValues(card.Size)
+	}
 	v := setupView{
 		Name: card.Name, Title: card.Title, Instructions: card.Instructions, Job: card.Job,
 		Schedule: card.Schedule, Reason: card.Reason, Model: card.Model,
@@ -486,7 +509,7 @@ func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
 		Size: card.Size, SizeLabel: machineLine(card.Size), Idle: card.Idle,
 		IdleLabel: pauseLine(card.Idle), HourCost: hour, DayCost: day, Lead: card.Lead,
 		Auto: card.Auto, Stripped: card.Stripped, Conflict: card.Conflict, HasKey: card.HasKey, ServerKey: sharedKeyLabel(card.KeyLabel),
-		ShowPricing: meta.ShowPricing, FlexibleSizing: meta.FlexibleSizing, HostKind: meta.Kind,
+		ShowPricing: meta.ShowPricing, FlexibleSizing: meta.FlexibleSizing, HostKind: meta.Kind, HostLabel: hostKindLabel(meta.Kind), HostErr: card.HostErr,
 		HostCapacity: hostCapacityText(meta), HostCPU: meta.HostCPU, MaxMemoryGiB: maxMemoryGiBInput(meta.HostMemoryMiB),
 		CPUInput: cpuIn, MemoryGiBInput: memIn, SizeErr: card.SizeErr,
 		Alt: card.Alt, Editing: editing, Letter: letter(card.Name), Color: card.Color,
@@ -536,6 +559,11 @@ func presentSetup(card setupState, editing bool, meta host.HostInfo) setupView {
 			{"2:4096", "Medium · 2 vCPU / 4 GiB", card.Size == "2:4096"},
 			{"8:16384", "Large · 8 vCPU / 16 GiB", card.Size == "8:16384"},
 		}
+	}
+	v.MicroVMSizes = []sizeChoice{
+		{createSize, "Small · $0.039/h", !meta.FlexibleSizing && (card.Size == createSize || card.Size == "") || meta.FlexibleSizing},
+		{"2:4096", "Medium · $0.078/h", !meta.FlexibleSizing && card.Size == "2:4096"},
+		{"8:16384", "Large · $0.312/h", !meta.FlexibleSizing && card.Size == "8:16384"},
 	}
 	v.Idles = []idleChoice{
 		{900, "15 minutes", card.Idle == 900 || card.Idle == 0},
@@ -891,15 +919,47 @@ func (s *Server) saveCreate(w http.ResponseWriter, r *http.Request) {
 	card.ModelErr = ""
 	card.ModelHold = ""
 	card.SizeErr = ""
-	meta := s.hostMeta()
+	card.HostErr = ""
+	hostKind := card.HostKind
+	if rawHost := strings.TrimSpace(r.FormValue("host_kind")); rawHost != "" {
+		norm, ok := store.NormalizeHostKind(rawHost)
+		if !ok || norm == "" || (s.hasConfiguredHost() && !s.hasHostKind(norm)) {
+			card.Name = name
+			card.Job = job
+			card.Instructions = instructions
+			card.Model = model
+			card.HostErr = "That machine host is not configured on this server."
+			card.Auto = false
+			doc.Editing = true
+			doc.Card = card
+			if err := s.saveDraft(r.Context(), user.ID, doc); err != nil {
+				http.Error(w, "Error", http.StatusInternalServerError)
+				return
+			}
+			s.showCreate(w, r, user)
+			return
+		}
+		hostKind = norm
+	}
+	if hostKind == "" {
+		hostKind = s.defaultHostKind()
+	}
+	meta := s.hostMetaFor(hostKind)
 	var size string
 	if meta.FlexibleSizing {
-		parsedSize, _, _, sizeErr := parseFlexResourceForm(r.FormValue("cpu"), r.FormValue("memory_gib"), r.FormValue("size"), meta)
+		sizeFallback := r.FormValue("size")
+		if _, hasCPU := r.Form["cpu"]; hasCPU {
+			sizeFallback = ""
+		} else if _, hasMem := r.Form["memory_gib"]; hasMem {
+			sizeFallback = ""
+		}
+		parsedSize, _, _, sizeErr := parseFlexResourceForm(r.FormValue("cpu"), r.FormValue("memory_gib"), sizeFallback, meta)
 		if sizeErr != "" {
 			card.Name = name
 			card.Job = job
 			card.Instructions = instructions
 			card.Model = model
+			card.HostKind = hostKind
 			card.SizeErr = sizeErr
 			card.Auto = false
 			doc.Editing = true
@@ -933,6 +993,7 @@ func (s *Server) saveCreate(w http.ResponseWriter, r *http.Request) {
 	card.Job = job
 	card.Instructions = instructions
 	card.Model = model
+	card.HostKind = hostKind
 	card.Size = size
 	card.Idle = idle
 	card.Auto = false
@@ -983,7 +1044,7 @@ func (s *Server) confirmCreate(w http.ResponseWriter, r *http.Request) {
 		s.showCreate(w, r, user)
 		return
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigFor(card.HostKind)
 	agent, err := s.materialize(r.Context(), user, card, h != nil && image != "" && publicURL != "")
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -1034,9 +1095,13 @@ func (s *Server) materialize(ctx context.Context, user store.User, card setupSta
 	if idle <= 0 {
 		idle = createIdle
 	}
+	hostKind := card.HostKind
+	if hostKind == "" && pending {
+		hostKind = s.defaultHostKind()
+	}
 	size := card.Size
 	if size == "" {
-		size = s.defaultNewAgentSize()
+		size = s.defaultNewAgentSizeFor(hostKind)
 	}
 	title := card.Title
 	if title == "" {
@@ -1049,7 +1114,7 @@ func (s *Server) materialize(ctx context.Context, user store.User, card setupSta
 	agent, _, err := s.store.CreateAgent(ctx, user.ID, store.AgentInput{
 		SectionID: sec.ID, Name: card.Name, Title: title, Description: card.Job,
 		Model: card.Model, Status: "draft", Color: color, IdleTimeout: idle, Size: size,
-		PendingGreet: pending,
+		HostKind: hostKind, PendingGreet: pending,
 	})
 	if err != nil {
 		return store.Agent{}, err
@@ -1121,6 +1186,7 @@ func (s *Server) advancedForm(w http.ResponseWriter, r *http.Request, user store
 		form.Instructions = card.Instructions
 		form.Model = card.Model
 		form.keepModel()
+		form.HostKind = card.HostKind
 		form.Size = card.Size
 		form.Idle = card.Idle
 		if store.ValidAgentColor(card.Color) {
