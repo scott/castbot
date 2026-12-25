@@ -150,11 +150,16 @@ type Server struct {
 	nameLock   map[string]*sync.Mutex
 	uploadLog  []string
 
-	describe  DescribeClient
-	threadSum ThreadSummarizer
-	bootFor   time.Duration
-	greetMu   sync.Mutex
-	greetRuns map[string]struct{}
+	describe         DescribeClient
+	threadSum        ThreadSummarizer
+	whisperURL       string
+	transcribeURL    string
+	transcribeHTTP   *http.Client
+	transcribeMu     sync.Mutex
+	transcribeByUser map[string][]time.Time
+	bootFor          time.Duration
+	greetMu          sync.Mutex
+	greetRuns        map[string]struct{}
 
 	statusMu   sync.Mutex
 	statusWant map[string]statusJob
@@ -575,6 +580,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /groups/{id}/section", s.groupSection)
 	mux.HandleFunc("GET /groups/{id}/feed", s.groupFeed)
 	mux.HandleFunc("POST /groups/{id}/messages", s.groupPost)
+	mux.HandleFunc("POST /groups/{id}/transcribe", s.postGroupTranscribe)
 	mux.HandleFunc("POST /sections/{id}/fold", s.sectionFold)
 	mux.HandleFunc("POST /settings/appearance", s.saveTheme)
 	mux.HandleFunc("POST /settings/budget", s.saveAccountBudget)
@@ -656,6 +662,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /agents/{id}/feed", s.chatFeed)
 	mux.HandleFunc("GET /agents/{id}/threads/{thread}/save", s.saveThreadPage)
 	mux.HandleFunc("POST /agents/{id}/threads/{thread}/save-skill", s.saveThreadSkill)
+	mux.HandleFunc("POST /agents/{id}/transcribe", s.postAgentTranscribe)
 	mux.HandleFunc("GET /agents/{id}/edit", s.editAgent)
 	mux.HandleFunc("POST /agents/{id}/edit", s.saveAgent)
 	mux.HandleFunc("POST /agents/{id}/import", s.importAgent)
@@ -808,6 +815,8 @@ func postLimit(path string) int64 {
 	switch {
 	case path == "/new-agent/import" || strings.HasSuffix(path, "/import"):
 		return 5 << 20
+	case strings.HasSuffix(path, "/transcribe"):
+		return 4 << 20
 	case path == "/new-agent" || strings.HasSuffix(path, "/edit"):
 		return 2 << 20
 	default:

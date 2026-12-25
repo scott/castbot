@@ -484,6 +484,9 @@ func (s *Server) groupPageData(r *http.Request, user store.User, threadID string
 	loc := userLocation(user.Timezone)
 	p.Page = "group"
 	p.Title = th.Title
+	if s.canTranscribe(r.Context(), user.ID) {
+		p.VoiceTranscribeURL = "/groups/" + url.PathEscape(th.ID) + "/transcribe"
+	}
 	p.Messages = presentGroup(msgs, agents, humans, s.store.Now(), loc)
 	s.fillPageCards(r.Context(), user.ID, th.WorkspaceID, p.Messages)
 	p.Group = groupPage{
