@@ -34,7 +34,7 @@
 {{end}}
 {{if .Routines.Editor.Err}}<div class="ferr" role="alert">{{.Routines.Editor.Err}}</div>{{end}}
 <label class="fld">Name<input name="name" maxlength="80" value="{{.Routines.Editor.Name}}" required></label>
-<fieldset class="fld"><legend>Trigger</legend><div class="presets"><label class="pchip"><input type="radio" name="trigger_kind" value="schedule"{{if .Routines.Editor.TriggerSchedule}} checked{{end}}>Schedule</label><label class="pchip"><input type="radio" name="trigger_kind" value="webhook"{{if .Routines.Editor.TriggerWebhook}} checked{{end}}>Webhook</label><label class="pchip"><input type="radio" name="trigger_kind" value="both"{{if .Routines.Editor.TriggerBoth}} checked{{end}}>Schedule and webhook</label></div></fieldset>
+<fieldset class="fld"><legend>Trigger</legend><div class="presets"><label class="pchip"><input type="radio" name="trigger_kind" value="schedule"{{if .Routines.Editor.TriggerSchedule}} checked{{end}}>Schedule</label><label class="pchip"><input type="radio" name="trigger_kind" value="webhook"{{if .Routines.Editor.TriggerWebhook}} checked{{end}}>Webhook</label><label class="pchip"><input type="radio" name="trigger_kind" value="both"{{if .Routines.Editor.TriggerBoth}} checked{{end}}>Schedule and webhook</label><label class="pchip"><input type="radio" name="trigger_kind" value="email"{{if .Routines.Editor.TriggerEmail}} checked{{end}}>Email</label></div></fieldset>
 <div class="sched-fields" data-sched-fields{{if .Routines.Editor.HideSchedule}} hidden{{end}}>
 <fieldset class="fld"><legend>Repeat</legend><div class="presets">{{range .Routines.Editor.Presets}}<label class="pchip"><input type="radio" name="preset" value="{{.ID}}" data-cron="{{.Cron}}"{{if .On}} checked{{end}}>{{.Label}}</label>{{end}}</div></fieldset>
 <label class="fld">Schedule<span class="hint">cron, edit to customize</span><input name="cron" value="{{.Routines.Editor.Cron}}" autocomplete="off" hx-get="{{.Routines.Editor.PreviewURL}}" hx-trigger="keyup changed delay:300ms, change" hx-target="#routine-preview" hx-swap="outerHTML" hx-include="[name='tz']"><span class="parts"><span>minute</span><span>hour</span><span>day</span><span>month</span><span>weekday</span></span></label>
@@ -64,6 +64,7 @@
 </div>
 </section>
 {{if .Routines.Detail.Webhook.Show}}{{template "routineWebhookCard" .}}{{end}}
+{{if .Routines.Detail.Email.Show}}{{template "routineEmailCard" .}}{{end}}
 <section class="psec"><div class="psec-h"><h4>Runs</h4><span class="side">Each run is its own thread</span>{{if .Routines.Detail.SeeAll}}<a class="link" href="{{.Routines.Detail.AllHref}}">See all</a>{{end}}</div>
 <div class="runs">{{range .Routines.Detail.History}}{{if .Href}}<a class="runrow{{if .Current}} cur{{end}}" href="{{.Href}}">{{else}}<div class="runrow{{if .Current}} cur{{end}}">{{end}}<span class="rpills"><span class="rst {{.Class}}">{{.Pill}}</span>{{if .SourceBadge}}<span class="rst wh">{{.SourceBadge}}</span>{{end}}</span><span class="grow"><span class="t1">{{.When}}</span><span class="t2">{{.Detail}}</span>{{if .Meta}}<span class="t2 meta">{{.Meta}}</span>{{end}}</span>{{if .Href}}</a>{{else}}</div>{{end}}{{end}}</div>
 </section>
@@ -92,6 +93,36 @@
 {{else}}
 <p class="fineprint">This webhook URL is revoked. Incoming POST requests return 404 until you generate a new URL.</p>
 <div class="row"><form method="post" action="{{.Routines.Detail.Webhook.RotateAction}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm pri" type="submit">Generate new URL</button></form></div>
+{{end}}
+</section>
+{{end}}
+
+{{define "routineEmailCard"}}
+<section class="psec wh-card" aria-label="Inbound email trigger settings">
+<div class="psec-h"><h4>Inbound email trigger</h4><span class="side">{{if .Routines.Detail.Email.Active}}{{if .Routines.Detail.Email.Configured}}Active{{else}}Filter required{{end}}{{else}}Revoked{{end}}</span></div>
+{{if .Routines.Detail.Email.Err}}<div class="ferr" role="alert">{{.Routines.Detail.Email.Err}}</div>{{end}}
+{{if .Routines.Detail.Email.CreatedURL}}<div class="wh-once" role="status"><div class="wh-note">{{.Routines.Detail.Email.Note}}</div><div class="wh-url-row"><code class="wh-url">{{.Routines.Detail.Email.CreatedURL}}</code><button class="btn sm" type="button" data-copy-link="{{.Routines.Detail.Email.CreatedURL}}"><span>Copy</span></button></div></div>{{end}}
+{{if .Routines.Detail.Email.Active}}
+<dl class="kv"><div><dt>Source</dt><dd>{{.Routines.Detail.Email.ModeLabel}}</dd></div><div><dt>Triggers</dt><dd>{{.Routines.Detail.Email.TriggerCountText}}</dd></div><div><dt>Last triggered</dt><dd>{{.Routines.Detail.Email.LastTriggered}}</dd></div><div><dt>Rate limit</dt><dd>{{.Routines.Detail.Email.RateLimitPerMin}} / min</dd></div></dl>
+<div class="row wh-acts">
+<form method="post" action="{{.Routines.Detail.Email.RotateAction}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm" type="submit">Rotate URL</button></form>
+<form method="post" action="{{.Routines.Detail.Email.RevokeAction}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm danger-ghost" type="submit">Revoke trigger</button></form>
+</div>
+<form class="wh-form" method="post" action="{{.Routines.Detail.Email.ConfigAction}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<fieldset class="fld"><legend>Delivery mode</legend><div class="presets"><label class="pchip"><input type="radio" name="mode" value="webhook"{{if .Routines.Detail.Email.ModeWebhook}} checked{{end}}>Signed webhook (/hooks/email)</label><label class="pchip"><input type="radio" name="mode" value="google"{{if .Routines.Detail.Email.ModeGoogle}} checked{{end}}>Google inbox watcher</label></div></fieldset>
+<label class="fld">Sender allowlist<input name="sender_allowlist" maxlength="500" value="{{.Routines.Detail.Email.SenderAllowlist}}" placeholder="alerts@example.com, @company.com"><span class="hint">Comma-separated emails or @domain.com rules. At least one sender, subject, or label filter is required (fail closed).</span></label>
+<label class="fld">Subject prefix<input name="subject_prefix" maxlength="120" value="{{.Routines.Detail.Email.SubjectPrefix}}" placeholder="[Alert]"></label>
+<label class="fld">Gmail label (Google watcher only)<input name="gmail_label" maxlength="80" value="{{.Routines.Detail.Email.GmailLabel}}" placeholder="INBOX"></label>
+<label class="fld">Signature format (webhook mode)<select name="sig_format">{{range .Routines.Detail.Email.Formats}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label class="fld">Signature header<input name="sig_header" maxlength="100" value="{{.Routines.Detail.Email.SigHeader}}" placeholder="Optional header name"></label>
+<label class="fld">Signing secret<input type="password" name="signing_secret" autocomplete="new-password" placeholder="{{if .Routines.Detail.Email.HasSecret}}Leave blank to keep saved secret{{else}}Enter signing secret{{end}}">{{if .Routines.Detail.Email.HasSecret}}<span class="hint">Signing secret saved. Leave blank to keep it.</span>{{end}}</label>
+<label class="fld">Rate limit (requests per minute)<input type="number" name="rate_limit_per_min" min="1" max="600" value="{{.Routines.Detail.Email.RateLimitPerMin}}"></label>
+<div class="row"><button class="btn sm pri" type="submit">Save email trigger</button></div>
+</form>
+{{else}}
+<p class="fineprint">This inbound email trigger is revoked. Incoming email webhooks return 404 until you generate a new trigger URL.</p>
+<div class="row"><form method="post" action="{{.Routines.Detail.Email.RotateAction}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn sm pri" type="submit">Generate new trigger URL</button></form></div>
 {{end}}
 </section>
 {{end}}

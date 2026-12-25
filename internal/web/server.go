@@ -174,11 +174,12 @@ type Server struct {
 	webpush     *notify.WebPushSender
 	smtp        notify.SMTPConfig
 
-	hookMu     sync.Mutex
-	hookByID   map[string][]time.Time
-	hookByIP   map[string][]time.Time
-	hookIPRate int
-	hookWG     sync.WaitGroup
+	hookMu       sync.Mutex
+	hookByID     map[string][]time.Time
+	hookByIP     map[string][]time.Time
+	hookIPRate   int
+	hookWG       sync.WaitGroup
+	emailFetcher EmailInboxFetcher
 
 	chatMu          sync.RWMutex
 	chatSenders     map[string]ChatReplySender
@@ -532,6 +533,7 @@ func (s *Server) keepaliveEvery() time.Duration {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hooks/r/{token}", s.postRoutineWebhook)
+	mux.HandleFunc("POST /hooks/email/{token}", s.postEmailTrigger)
 	mux.HandleFunc("POST /hooks/slack/{routeKey}", s.postSlackWebhook)
 	mux.HandleFunc("POST /hooks/telegram/{routeKey}", s.postTelegramWebhook)
 	mux.HandleFunc("GET /p/{token}", s.hostedPage)
@@ -694,6 +696,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/rotate", s.rotateRoutineWebhook)
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/config", s.configRoutineWebhook)
 	mux.HandleFunc("POST /agents/{id}/routines/{routine}/webhook/revoke", s.revokeRoutineWebhook)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/email/rotate", s.rotateRoutineEmailTrigger)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/email/config", s.configRoutineEmailTrigger)
+	mux.HandleFunc("POST /agents/{id}/routines/{routine}/email/revoke", s.revokeRoutineEmailTrigger)
 	mux.HandleFunc("GET /agents/{id}/files", s.redirectAgentPanel)
 	mux.HandleFunc("GET /agents/{id}/memory", s.redirectAgentPanel)
 	mux.HandleFunc("POST /agents/{id}/memory/files", s.saveMemoryFile)

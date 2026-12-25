@@ -32,6 +32,7 @@ func (s *Server) schedulerLoop() {
 			}
 			minute = now
 			s.Tick(s.base)
+			s.PollEmailTriggers(s.base)
 		}
 	}
 }
@@ -93,6 +94,9 @@ func (s *Server) launchLocked(ctx context.Context, row store.RoutineRun) {
 	if rr.Source == store.RoutineSourceWebhook {
 		origin = "webhook"
 		promptText = buildWebhookPrompt(routine.Prompt, rr.TriggerMetaJSON)
+	} else if rr.Source == store.RoutineSourceEmail {
+		origin = "email"
+		promptText = buildEmailPrompt(routine.Prompt, rr.TriggerMetaJSON)
 	}
 	msg, err := s.store.CreateOriginMessage(ctx, row.UserID, th.ID, "user", row.UserID, promptText, origin)
 	if err != nil {
@@ -282,7 +286,7 @@ func (s *Server) saveRoutine(w http.ResponseWriter, r *http.Request) {
 	if in.TriggerKind == "" {
 		in.TriggerKind = store.TriggerSchedule
 	}
-	if in.Timezone == "" && in.TriggerKind == store.TriggerWebhook {
+	if in.Timezone == "" && (in.TriggerKind == store.TriggerWebhook || in.TriggerKind == store.TriggerEmail) {
 		in.Timezone = user.Timezone
 	}
 	if in.MissedPolicy == "" {
@@ -329,6 +333,19 @@ func (s *Server) saveRoutine(w http.ResponseWriter, r *http.Request) {
 	} else if id != "" {
 		_ = s.store.RevokeRoutineWebhook(r.Context(), user.ID, saved.ID)
 	}
+	if saved.TriggerKind == store.TriggerEmail {
+		if _, eerr := s.store.GetRoutineEmailTrigger(r.Context(), user.ID, saved.ID); errors.Is(eerr, store.ErrNotFound) {
+			if _, rawToken, cerr := s.store.CreateRoutineEmailTrigger(r.Context(), user.ID, saved.ID); cerr == nil {
+				s.renderRoutineDetailWithEmailFlash(w, r, user, agent, saved.ID, emailTriggerFlash{
+					URL:  s.emailWebhookURL(rawToken),
+					Note: "Copy this inbound email webhook URL now. Configure a sender allowlist or subject prefix below before sending emails.",
+				}, http.StatusOK)
+				return
+			}
+		}
+	} else if id != "" {
+		_ = s.store.RevokeRoutineEmailTrigger(r.Context(), user.ID, saved.ID)
+	}
 	http.Redirect(w, r, routineDetailPath(agent.ID, saved.ID), http.StatusSeeOther)
 }
 
@@ -362,11 +379,11 @@ func routineInputError(in store.RoutineInput) string {
 		triggerKind = store.TriggerSchedule
 	}
 	switch triggerKind {
-	case store.TriggerSchedule, store.TriggerWebhook, store.TriggerBoth:
+	case store.TriggerSchedule, store.TriggerWebhook, store.TriggerBoth, store.TriggerEmail:
 	default:
 		return "Pick how this routine is triggered."
 	}
-	if triggerKind != store.TriggerWebhook {
+	if triggerKind != store.TriggerWebhook && triggerKind != store.TriggerEmail {
 		sched, err := cron.Parse(in.Cron)
 		if err != nil {
 			return cron.BadSchedule

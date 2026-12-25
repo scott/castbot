@@ -186,14 +186,14 @@
       }
       if (t && t.name === "trigger_kind" && t.form) {
         var sched = t.form.querySelector("[data-sched-fields]");
-        var webhookOnly = t.value === "webhook";
+        var noSchedule = t.value === "webhook" || t.value === "email";
         if (sched) {
-          sched.hidden = webhookOnly;
+          sched.hidden = noSchedule;
         }
         var saveBtn = document.getElementById("routine-save");
         if (saveBtn) {
           var prevEl = document.getElementById("routine-preview");
-          var bad = !webhookOnly && prevEl && prevEl.classList.contains("dim");
+          var bad = !noSchedule && prevEl && prevEl.classList.contains("dim");
           saveBtn.disabled = !!bad;
           saveBtn.setAttribute("aria-disabled", bad ? "true" : "false");
         }
@@ -232,8 +232,8 @@
         return;
       }
       var trig = document.querySelector('#routine-editor input[name="trigger_kind"]:checked');
-      var webhookOnly = !!(trig && trig.value === "webhook");
-      var bad = !webhookOnly && prev.classList.contains("dim");
+      var noSchedule = !!(trig && (trig.value === "webhook" || trig.value === "email"));
+      var bad = !noSchedule && prev.classList.contains("dim");
       save.disabled = bad;
       save.setAttribute("aria-disabled", bad ? "true" : "false");
     });

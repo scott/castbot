@@ -11,7 +11,7 @@ import (
 // untrusted ingress source that must never invoke owner-scoped control-plane tools.
 func isUntrustedOrigin(origin string) bool {
 	switch strings.ToLower(strings.TrimSpace(origin)) {
-	case "webhook", "slack", "telegram":
+	case "webhook", "slack", "telegram", "email":
 		return true
 	default:
 		return false
@@ -33,7 +33,7 @@ func (s *Server) runAllowsOwnerTools(ctx context.Context, userID, runID, message
 	}
 	if runRow.RoutineRunID != "" {
 		if rr, err := s.store.GetRoutineRun(ctx, userID, runRow.RoutineRunID); err == nil {
-			if rr.Source == store.RoutineSourceWebhook {
+			if rr.Source == store.RoutineSourceWebhook || rr.Source == store.RoutineSourceEmail {
 				return false
 			}
 		}
@@ -128,7 +128,7 @@ func (s *Server) runAllowsWorkspaceRead(ctx context.Context, userID, runID, mess
 	}
 	if runRow.RoutineRunID != "" {
 		if rr, err := s.store.GetRoutineRun(ctx, userID, runRow.RoutineRunID); err == nil {
-			if rr.Source == store.RoutineSourceWebhook {
+			if rr.Source == store.RoutineSourceWebhook || rr.Source == store.RoutineSourceEmail {
 				return false
 			}
 		}
