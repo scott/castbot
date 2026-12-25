@@ -130,8 +130,14 @@ SELECT id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enable
 	if _, err := tx.Exec(`ALTER TABLE routines_v55 RENAME TO routines`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_routines_user ON routines(user_id, agent_id)`); err != nil {
-		return err
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_routines_user ON routines(user_id, agent_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_routines_due ON routines(next_run_at, id) WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both') AND next_run_at IS NOT NULL AND next_run_at != ''`,
+		`CREATE INDEX IF NOT EXISTS idx_routines_user_created ON routines(user_id, agent_id, created_at, id)`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -184,14 +190,19 @@ SELECT id, workspace_id, user_id, routine_id, agent_id, run_id, thread_id, sched
 	if _, err := tx.Exec(`ALTER TABLE routine_runs_v55 RENAME TO routine_runs`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_runs_slot ON routine_runs(routine_id, scheduled_for)`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_routine_runs_user ON routine_runs(user_id, routine_id, scheduled_for)`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_runs_delivery ON routine_runs(routine_id, delivery_key) WHERE delivery_key != ''`); err != nil {
-		return err
+	for _, stmt := range []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_runs_slot ON routine_runs(routine_id, scheduled_for)`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_user ON routine_runs(user_id, routine_id, scheduled_for)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_runs_delivery ON routine_runs(routine_id, delivery_key) WHERE delivery_key != ''`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_unstarted ON routine_runs(scheduled_for, id) WHERE finished_at IS NULL AND status IN ('running', 'late') AND (run_id IS NULL OR run_id = '')`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_agent_open ON routine_runs(user_id, agent_id, status, scheduled_for, id) WHERE finished_at IS NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_agent_thread ON routine_runs(user_id, agent_id, started_at, scheduled_for) WHERE thread_id IS NOT NULL AND thread_id != ''`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_run ON routine_runs(user_id, run_id) WHERE run_id IS NOT NULL AND run_id != ''`,
+		`CREATE INDEX IF NOT EXISTS idx_routine_runs_thread ON routine_runs(user_id, thread_id) WHERE thread_id IS NOT NULL AND thread_id != ''`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
