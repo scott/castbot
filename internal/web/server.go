@@ -637,6 +637,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /new-agent", s.newAgent)
 	mux.HandleFunc("POST /new-agent", s.createAgent)
 	mux.HandleFunc("POST /new-agent/describe", s.describeAgent)
+	mux.HandleFunc("POST /new-agent/template", s.applyTemplate)
 	mux.HandleFunc("POST /new-agent/edit", s.editCreate)
 	mux.HandleFunc("POST /new-agent/save", s.saveCreate)
 	mux.HandleFunc("POST /new-agent/cancel", s.cancelCreate)

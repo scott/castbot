@@ -29,6 +29,7 @@ func Apply(text string) string {
 	ensureServer(root)
 	ensurePerm(root, ToolCreate)
 	ensurePerm(root, ToolList)
+	ensurePerm(root, ToolTemplates)
 	raw, err := yaml.Marshal(&doc)
 	if err != nil || strings.TrimSpace(string(raw)) == "" {
 		return text

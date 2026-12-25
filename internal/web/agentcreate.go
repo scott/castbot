@@ -20,6 +20,7 @@ import (
 	"github.com/scott/castbot/internal/run"
 	"github.com/scott/castbot/internal/selftool"
 	"github.com/scott/castbot/internal/settingstool"
+	"github.com/scott/castbot/internal/starter"
 	"github.com/scott/castbot/internal/store"
 )
 
@@ -56,10 +57,13 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 	switch call.Name {
 	case agentskill.ToolList:
 		writeAgentResult(w, s.listAgentText(r.Context(), userID), false)
+	case agentskill.ToolTemplates:
+		writeAgentResult(w, listTemplateText(), false)
 	case agentskill.ToolCreate:
 		var args struct {
 			Description string `json:"description"`
 			Name        string `json:"name"`
+			Template    string `json:"template"`
 		}
 		if len(call.Arguments) > 0 {
 			_ = json.Unmarshal(call.Arguments, &args)
@@ -74,7 +78,13 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 			writeAgentResult(w, "That request was rejected.", true)
 			return
 		}
-		text, failed, _ := s.createRequestedAgent(r.Context(), user, caller, args.Description, args.Name, "")
+		var text string
+		var failed bool
+		if strings.TrimSpace(args.Template) != "" {
+			text, failed, _ = s.createRequestedTemplateAgent(r.Context(), user, caller, args.Template, args.Description, args.Name, "")
+		} else {
+			text, failed, _ = s.createRequestedAgent(r.Context(), user, caller, args.Description, args.Name, "")
+		}
 		writeAgentResult(w, text, failed)
 	case routinetool.ToolList, routinetool.ToolCreate, routinetool.ToolUpdate, routinetool.ToolDelete, routinetool.ToolRun:
 		s.machineRoutine(w, r, userID, call.Name, call.Arguments)
@@ -165,6 +175,28 @@ func (s *Server) maybeCreate(job run.Job) {
 	}
 	caller, err := s.store.GetAgent(ctx, job.UserID, job.AgentID)
 	if err != nil {
+		return
+	}
+	if req.Template != "" {
+		if tmpl, found := starter.BySlug(req.Template); found && s.recentSameJob(ctx, job.UserID, tmpl.Description) {
+			body := strings.TrimSpace(visible)
+			if body == "" {
+				body = "That agent is already in the sidebar."
+			}
+			s.replaceReply(ctx, job.UserID, reply.ID, body)
+			return
+		}
+		text, failed, createdID := s.createRequestedTemplateAgent(ctx, user, caller, req.Template, req.Description, req.Name, job.RunID)
+		if createdID != "" {
+			s.rememberSidebar(job.RunID, createdID)
+		}
+		body := strings.TrimSpace(visible)
+		if body == "" {
+			body = text
+		} else if failed {
+			body = joinLimit(body, text, 8000)
+		}
+		s.replaceReply(ctx, job.UserID, reply.ID, body)
 		return
 	}
 	if _, _, jobText, good := preparedRequest(req.Description, req.Name); good && s.recentSameJob(ctx, job.UserID, jobText) {
@@ -282,6 +314,86 @@ func (s *Server) createRequestedAgent(ctx context.Context, user store.User, call
 	s.noteChatAgent(ctx, user.ID, caller.ID, agent)
 	s.rememberSidebar(runID, agent.ID)
 	return "Created " + agent.Name + ". It is in the sidebar at /agents/" + agent.ID + ".", false, agent.ID
+}
+
+func listTemplateText() string {
+	var b strings.Builder
+	for _, tmpl := range starter.All() {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(tmpl.Slug + " | " + tmpl.Category + " | " + tmpl.Name + " | " + tmpl.Description)
+	}
+	return b.String()
+}
+
+func (s *Server) createRequestedTemplateAgent(ctx context.Context, user store.User, caller store.Agent, slug, extraDesc, rawName, runID string) (string, bool, string) {
+	tmpl, ok := starter.BySlug(slug)
+	if !ok {
+		return "Unknown starter template. Call list_agent_templates to see available slugs.", true, ""
+	}
+	model, ok := s.modelForNewAgent(ctx, user.ID, caller.Model)
+	if !ok {
+		return "No agent was created. Add a model key first.", true, ""
+	}
+	used := s.usedNames(ctx, user.ID)
+	explicit := cleanName(strings.TrimSpace(rawName))
+	if explicit != "" && used[strings.ToLower(explicit)] {
+		return "That name is already used. No agent was created.", true, ""
+	}
+	chosen := explicit
+	if chosen == "" {
+		chosen = tmpl.Name
+		if used[strings.ToLower(chosen)] {
+			chosen = freeAlt(chosen, used)
+		}
+	}
+	instructions := tmpl.Instructions
+	if cleaned, _ := redactSecrets(strings.TrimSpace(extraDesc)); cleaned != "" && agentskill.UsableDescription(cleaned) {
+		instructions = strings.TrimRight(instructions, "\n") + "\n\nAdditional context from owner:\n" + cleaned
+	}
+	card := setupState{
+		Name:         chosen,
+		Title:        tmpl.Title,
+		Instructions: instructions,
+		Job:          tmpl.Description,
+		Model:        model,
+		Size:         s.templateSize(tmpl.DefaultTier),
+		Idle:         createIdle,
+		HasKey:       true,
+		TemplateSlug: tmpl.Slug,
+	}
+	h, image, publicURL := s.hostConfig()
+	pending := h != nil && image != "" && publicURL != ""
+	agent, err := s.materialize(ctx, user, card, pending)
+	if errors.Is(err, store.ErrConflict) && explicit != "" {
+		return "That name is already used. No agent was created.", true, ""
+	}
+	if errors.Is(err, store.ErrConflict) {
+		alt := freeAlt(card.Name, s.usedNames(ctx, user.ID))
+		if strings.EqualFold(alt, card.Name) || s.usedNames(ctx, user.ID)[strings.ToLower(alt)] {
+			return "That name is already used. No agent was created.", true, ""
+		}
+		card.Name = alt
+		agent, err = s.materialize(ctx, user, card, pending)
+	}
+	if err != nil {
+		return "No agent was created.", true, ""
+	}
+	if err := s.launchNewAgent(ctx, user.ID, agent); err != nil {
+		if errors.Is(err, store.ErrQuota) {
+			_ = s.store.DeleteAgent(ctx, user.ID, agent.ID)
+			return "This account has reached its machine limit.", true, ""
+		}
+		if errors.Is(err, errNoHost) {
+			s.noteChatAgent(ctx, user.ID, caller.ID, agent)
+			s.rememberSidebar(runID, agent.ID)
+			return "Created " + agent.Name + " from template " + tmpl.Slug + ". It is in the sidebar at /agents/" + agent.ID + ". It does not have a machine yet.", false, agent.ID
+		}
+	}
+	s.noteChatAgent(ctx, user.ID, caller.ID, agent)
+	s.rememberSidebar(runID, agent.ID)
+	return "Created " + agent.Name + " from template " + tmpl.Slug + ". It is in the sidebar at /agents/" + agent.ID + ".", false, agent.ID
 }
 
 func preparedRequest(description, rawName string) (desc, name, job string, ok bool) {

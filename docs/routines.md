@@ -4,7 +4,7 @@ Routines let an agent run a saved prompt automatically on a cron schedule or whe
 
 ## Scheduled routines
 
-Create and manage routines from an agent's **Routines** panel, or ask the agent in chat using the `routines` skill (`list_routines`, `create_routine`, `update_routine`, `delete_routine`, `run_routine`).
+Create and manage routines from an agent's **Routines** panel, or ask the agent in chat using the `routines` skill (`list_routines`, `create_routine`, `update_routine`, `delete_routine`, `run_routine`). Both the empty Routines panel and the **New routine** editor include curated starter routine templates (for scheduled checks and inbound webhook triage) that pre-fill the form for quick customization.
 
 Each routine has:
 

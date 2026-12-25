@@ -7,10 +7,11 @@ import (
 	"github.com/scott/castbot/internal/fence"
 )
 
-// Request is the description a reply asked to save.
+// Request is the description or starter template a reply asked to save.
 type Request struct {
 	Description string
 	Name        string
+	Template    string
 }
 
 // Parse returns the reply without one usable fence. ok is false when the
@@ -32,13 +33,22 @@ func decodeFence(raw string) (Request, bool) {
 	var wire struct {
 		Description string `json:"description"`
 		Name        string `json:"name"`
+		Template    string `json:"template"`
 	}
 	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return Request{}, false
 	}
 	desc := strings.TrimSpace(wire.Description)
-	if !UsableDescription(desc) {
+	tmpl := strings.ToLower(strings.TrimSpace(wire.Template))
+	if tmpl == "" && !UsableDescription(desc) {
 		return Request{}, false
 	}
-	return Request{Description: desc, Name: strings.TrimSpace(wire.Name)}, true
+	if len(tmpl) > 64 {
+		return Request{}, false
+	}
+	return Request{
+		Description: desc,
+		Name:        strings.TrimSpace(wire.Name),
+		Template:    tmpl,
+	}, true
 }

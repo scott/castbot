@@ -16,7 +16,7 @@ CastBot is a self-hosted web control plane for Cast agents. Each agent lives in 
 | Area | What you can do | Guide |
 | --- | --- | --- |
 | Setup and hosting | One-line server install, non-interactive automation, local Docker quickstart, local Ollama, manual dev echo mode | [Install and setup](INSTALL.md) |
-| Agents and chat | Describe-to-create, manual form, GitHub/archive import, streaming chat, file uploads and previews, threads, Memory inspector/editor, cross-thread search, shared workspace knowledge | [Agents and chat](agents.md) |
+| Agents and chat | Describe-to-create, starter templates, manual form, GitHub/archive import, streaming chat, file uploads and previews, threads, Memory inspector/editor, cross-thread search, shared workspace knowledge | [Agents and chat](agents.md) |
 | Collaboration | Groups, `@Name` mentions, delegation and handoffs, workspace members, sharing agents, sidebar sections | [Collaboration and groups](collaboration.md) |
 | Machines | DigitalOcean MicroVMs, local Docker containers, sizes, auto-pause/wake, Replace, Resize, Rollback | [Machines](machines.md) |
 | Browser and computer | Medium-tier lightweight browser, Large-tier full Linux Xfce desktop, interactive control, handback, redacted vision | [Browser and computer](computer.md) |

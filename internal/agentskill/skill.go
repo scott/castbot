@@ -21,6 +21,8 @@ const (
 	ToolCreate = "create_agent"
 	// ToolList lists that account's agents.
 	ToolList = "list_agents"
+	// ToolTemplates lists the curated starter templates available on this account.
+	ToolTemplates = "list_agent_templates"
 	// Fence is the markdown language tag used when the tool is absent.
 	Fence = "castbot-create"
 	// Heading marks the served instructions section. Stored instructions omit it.
@@ -35,11 +37,13 @@ const (
 	shimCommand = "/usr/local/bin/castbot-mcp"
 )
 
-const skillBody = `Call create_agent when the person in this chat explicitly asks you to create a new agent and describes what it should do.
+const skillBody = `Call create_agent when the person in this chat explicitly asks you to create a new agent and describes what it should do, or asks to start from a starter template.
 
-Pass what they asked for as description. Pass name only when they asked for a specific name.
+Call list_agent_templates when they ask what starter templates are available.
 
-Do not call the tool when they did not ask. Do not invent a description. If they did not say what the new agent should do, ask them before you call the tool.
+Pass what they asked for as description, or pass template with a starter template slug (for example pr-reviewer or ops-watchdog). Pass name only when they asked for a specific name.
+
+Do not call the tool when they did not ask. Do not invent a description. If they did not say what the new agent should do and did not pick a template, ask them before you call the tool.
 
 If the tool says the name is already used, list the agents and pick a free name, or ask the person.
 
@@ -47,7 +51,7 @@ If create_agent is not available, end your reply with one castbot-create fence a
 
 ` + "```castbot-create\n" + `{"description":"DESCRIPTION"}` + "\n```" + `
 
-Replace DESCRIPTION with what they asked for. Add a name field only when they asked for a specific name. Do not write that fence after create_agent has returned.`
+Replace DESCRIPTION with what they asked for, or set "template" to a starter template slug. Add a name field only when they asked for a specific name. Do not write that fence after create_agent has returned.`
 
 // SkillMarkdown is the SKILL.md file, frontmatter plus body.
 func SkillMarkdown() string {
