@@ -157,6 +157,8 @@ type Server struct {
 	transcribeHTTP   *http.Client
 	transcribeMu     sync.Mutex
 	transcribeByUser map[string][]time.Time
+	pageActMu        sync.Mutex
+	pageActRates     map[string][]time.Time
 	bootFor          time.Duration
 	greetMu          sync.Mutex
 	greetRuns        map[string]struct{}
@@ -542,6 +544,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /pages/{token}", s.appPage)
 	mux.HandleFunc("POST /pages/{token}/share", s.appPageShare)
 	mux.HandleFunc("POST /pages/{token}/delete", s.appPageDelete)
+	mux.HandleFunc("POST /pages/{token}/action/{actionId}", s.appPageAction)
 	mux.HandleFunc("GET /pages", s.pageLibrary)
 	mux.HandleFunc("GET /login", s.loginGet)
 	mux.HandleFunc("POST /login", s.loginPost)

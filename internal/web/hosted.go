@@ -28,8 +28,15 @@ type hostedView struct {
 // hostedOwner is the signed-in owner's controls. The share link does not get this block.
 type hostedOwner struct {
 	Token, CSRF, Link, Visibility, Workspace, Base string
+	AllowMemberActions                             bool
+	Actions                                        []hostedActionMeta
 	People                                         []hostedPick
 	Agents                                         []hostedPick
+}
+
+type hostedActionMeta struct {
+	ID, Title, Target string
+	FieldCount        int
 }
 
 type hostedPick struct {
@@ -51,6 +58,19 @@ type hostedBlock struct {
 	Items   []hostedStat
 	Rows    []hostedRow
 	Options []hostedOption
+	Action  *hostedActionBlock
+}
+
+type hostedActionBlock struct {
+	ID, Title, Description, Submit, Target, ActionURL, CSRF string
+	Fields                                                  []hostedActionField
+}
+
+type hostedActionField struct {
+	ID, Name, Label, Kind, Placeholder string
+	Required                           bool
+	MaxLength                          int
+	Options                            []string
 }
 
 type hostedStat struct {
@@ -177,6 +197,12 @@ func (s *Server) savePageShare(w http.ResponseWriter, r *http.Request, inApp boo
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
+	if _, posted := r.Form["allow_member_actions_present"]; posted {
+		allow := r.FormValue("allow_member_actions") == "1"
+		if next, aerr := s.store.SetPageMemberActions(r.Context(), user.ID, updated.ID, allow); aerr == nil {
+			updated = next
+		}
+	}
 	s.donePageEdit(w, r, updated.Token, "shared", inApp)
 }
 
@@ -261,7 +287,8 @@ func (s *Server) writeHosted(w http.ResponseWriter, r *http.Request, row store.P
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc)}
+	// Public /p/{token} links are strictly read-only and never render or execute actions.
+	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc, "", "", false)}
 	if user != nil && user.ID == row.UserID {
 		v.Notice = notice
 		v.Error = formErr
@@ -280,9 +307,10 @@ func (s *Server) writeAppPage(w http.ResponseWriter, r *http.Request, user store
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc), Notice: notice, Error: formErr}
+	canInvoke := user.ID == row.UserID || (row.AllowMemberActions && user.WorkspaceID == row.WorkspaceID)
+	v := hostedView{Title: row.Title, Blocks: hostedBlocks(doc, row.Token, from(r).CSRF, canInvoke), Notice: notice, Error: formErr}
 	if user.ID == row.UserID {
-		owner, err := s.hostedOwner(r, user, row)
+		owner, err := s.hostedOwner(r, user, row, doc)
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
@@ -311,7 +339,7 @@ func (s *Server) renderAppMissing(w http.ResponseWriter, r *http.Request, user s
 	_ = s.render(w, http.StatusNotFound, "app", finish(p))
 }
 
-func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (hostedOwner, error) {
+func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page, doc pagedoc.Document) (hostedOwner, error) {
 	ctx := r.Context()
 	members, err := s.store.ListMembers(ctx, user.ID)
 	if err != nil {
@@ -347,11 +375,21 @@ func (s *Server) hostedOwner(r *http.Request, user store.User, row store.Page) (
 	if workspace == "" {
 		workspace = "Workspace"
 	}
+	var actions []hostedActionMeta
+	for _, b := range doc.Blocks {
+		if b.Type == "action" {
+			actions = append(actions, hostedActionMeta{
+				ID: b.ID, Title: b.Title, Target: b.Target, FieldCount: len(b.Fields),
+			})
+		}
+	}
 	return hostedOwner{
 		Token: row.Token, CSRF: from(r).CSRF,
 		Link: pageURL(r, row.Token), Visibility: row.Visibility, Workspace: workspace,
-		Base:   "/pages",
-		People: people, Agents: agents,
+		AllowMemberActions: row.AllowMemberActions,
+		Actions:            actions,
+		Base:               "/pages",
+		People:             people, Agents: agents,
 	}, nil
 }
 
@@ -379,6 +417,8 @@ func hostedNotice(r *http.Request) string {
 	switch r.URL.Query().Get("notice") {
 	case "shared":
 		return "Sharing saved."
+	case "action":
+		return "Action submitted."
 	default:
 		return ""
 	}
@@ -394,7 +434,7 @@ func (s *Server) renderHosted(w http.ResponseWriter, status int, v hostedView) {
 	}
 }
 
-func hostedBlocks(doc pagedoc.Document) []hostedBlock {
+func hostedBlocks(doc pagedoc.Document, token, csrf string, allowActions bool) []hostedBlock {
 	defaults := map[string]string{}
 	for _, block := range doc.Blocks {
 		if block.Type == "control" && len(block.Options) > 0 {
@@ -443,6 +483,38 @@ func hostedBlocks(doc pagedoc.Document) []hostedBlock {
 				options[i] = hostedOption{Name: block.ID, Value: option, Checked: i == 0}
 			}
 			out = append(out, hostedBlock{Kind: "control", Label: block.Label, Options: options})
+		case "action":
+			if !allowActions || token == "" || csrf == "" {
+				continue
+			}
+			fields := make([]hostedActionField, len(block.Fields))
+			for i, f := range block.Fields {
+				fields[i] = hostedActionField{
+					ID:          f.ID,
+					Name:        "f_" + f.ID,
+					Label:       f.Label,
+					Kind:        f.Kind,
+					Placeholder: f.Placeholder,
+					Required:    f.Required,
+					MaxLength:   f.MaxLength,
+					Options:     f.Options,
+				}
+			}
+			out = append(out, hostedBlock{
+				Kind:   "action",
+				When:   whenAttr(block.When),
+				Hidden: hideWhen(block.When, defaults),
+				Action: &hostedActionBlock{
+					ID:          block.ID,
+					Title:       block.Title,
+					Description: block.Description,
+					Submit:      block.Submit,
+					Target:      block.Target,
+					ActionURL:   "/pages/" + token + "/action/" + block.ID,
+					CSRF:        csrf,
+					Fields:      fields,
+				},
+			})
 		}
 	}
 	return out

@@ -21,7 +21,7 @@ CastBot is a self-hosted web control plane for Cast agents. Each agent lives in 
 | Machines | DigitalOcean MicroVMs, local Docker containers, sizes, auto-pause/wake, Replace, Resize, Rollback | [Machines](machines.md) |
 | Browser and computer | Medium-tier lightweight browser, Large-tier full Linux Xfce desktop, interactive control, handback, redacted vision | [Browser and computer](computer.md) |
 | Automation | Cron routines, timezones, missed-run policies, inbound HMAC webhooks, inbound email triggers, save completed threads as routines or reusable skills | [Routines and webhooks](routines.md) |
-| Hosted pages | Agent-generated interactive reports, dashboards, trackers, explainers, and sharing links | [Hosted pages](pages.md) |
+| Hosted pages | Agent-generated reports, dashboards, trackers, explainers, safe interactive page action forms, and sharing links | [Hosted pages](pages.md) |
 | Alerts and messaging | Browser push, Slack, Telegram, and Email alerts; inbound Slack and Telegram chat routing | [Notifications](notifications.md), [Inbound chat](inbound-chat.md) |
 | Models and budgets | 7 keyed providers + local Ollama, host model proxy, token metering, daily and monthly spend caps | [Providers and budgets](providers.md) |
 | Connections and MCP | 12 built-in catalog integrations, OAuth or tokens, Shell Actions, custom remote HTTPS MCP servers | [Connections and MCP](connections.md) |

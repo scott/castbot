@@ -11,7 +11,7 @@ func TestParseSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Blocks) != 6 {
+	if len(doc.Blocks) != 7 {
 		t.Fatalf("blocks %d", len(doc.Blocks))
 	}
 	chart := doc.Blocks[4]
@@ -87,6 +87,48 @@ func TestParseReasons(t *testing.T) {
 		_, err := Parse(tc.raw)
 		if !errors.Is(err, ErrInvalid) || err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: %v", tc.raw, err)
+		}
+	}
+}
+
+func TestParseActionBlocks(t *testing.T) {
+	// Backwards-compatible v1 document without actions still parses cleanly.
+	if _, err := Parse(`{"v":1,"blocks":[{"type":"markdown","text":"Hello"}]}`); err != nil {
+		t.Fatalf("v1 without actions: %v", err)
+	}
+	// Example() includes an action block and parses cleanly.
+	doc, err := Parse(Example())
+	if err != nil {
+		t.Fatalf("Example() failed: %v", err)
+	}
+	found := false
+	for _, b := range doc.Blocks {
+		if b.Type == "action" && b.ID == "follow_up" && b.Target == "agent" && len(b.Fields) == 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("Example() missing parsed action block")
+	}
+
+	// Valid routine action.
+	if _, err := Parse(`{"v":1,"blocks":[{"type":"action","id":"run_check","title":"Run check","submit":"Run now","target":"routine","routine_id":"abc123"}]}`); err != nil {
+		t.Fatalf("valid routine action: %v", err)
+	}
+
+	// Invalid action cases.
+	bad := []string{
+		`{"v":1,"blocks":[{"type":"action","id":"BadID","title":"T","submit":"Go","target":"agent","prompt":"Do it"}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"dup","title":"T1","submit":"Go","target":"agent","prompt":"Do it"},{"type":"action","id":"dup","title":"T2","submit":"Go","target":"agent","prompt":"Do it"}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"a","title":"T","submit":"Go","target":"agent"}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"a","title":"T","submit":"Go","target":"routine","prompt":"Nope"}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"a","title":"T","submit":"Go","target":"agent","prompt":"Hi","fields":[{"id":"f1","label":"Choice","kind":"select","options":["OnlyOne"]}]}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"a","title":"T","submit":"Go","target":"agent","prompt":"Hi","fields":[{"id":"f1","label":"Bad","kind":"html"}]}]}`,
+		`{"v":1,"blocks":[{"type":"action","id":"a","title":"T","submit":"Go","target":"agent","prompt":"Hi","fields":[{"id":"f1","label":"Note","kind":"text","max_length":999}]}]}`,
+	}
+	for _, raw := range bad {
+		if _, err := Parse(raw); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for %s, got %v", raw, err)
 		}
 	}
 }
