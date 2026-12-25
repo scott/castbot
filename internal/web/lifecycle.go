@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -58,16 +59,18 @@ func (s *Server) noteIfEdgeResume(ctx context.Context, userID, agentID, microID,
 // kickProbe asks the guest for castlet health after a token is saved.
 // The bootstrap response is not held open for it.
 // The guest stores that token only after it reads the response, so the
-// first health check can be 401. One 401 is not the end of boot.
+// first health check can be 401. A new edge can answer 401 or a gateway
+// status for longer than that. The probe uses the same budget as the
+// starting card, and the open chat tries again while the machine is running.
 func (s *Server) kickProbe(userID, agentID string) {
 	parent := s.base
 	if parent == nil {
 		parent = context.Background()
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+		ctx, cancel := context.WithTimeout(parent, s.bootBudget())
 		defer cancel()
-		vm, endpoint, token, ok := s.waitRunningGuest(ctx, userID, agentID, 2*time.Second)
+		vm, endpoint, token, ok := s.waitRunningGuest(ctx, userID, agentID, 15*time.Second)
 		if !ok {
 			return
 		}
@@ -106,22 +109,17 @@ func (s *Server) waitRunningGuest(ctx context.Context, userID, agentID string, l
 }
 
 // probeGuest records guest ready when health succeeds.
-// A 401 is retried. The guest installs the agent token after the bootstrap
-// response, and the edge probe does not retry 401 on its own. Any other
-// probe error stops. The chat stays on Starting until this records ready.
+// It retries until the context ends. A 401 means the guest has not stored
+// the agent token yet, or the new edge is not accepting the machine token
+// yet. A gateway status is the same kind of delay. Stopping on the first
+// one left a running machine on the failed boot card.
 func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agentID string, vm store.VM, endpoint, token string, started time.Time) {
 	if h == nil || endpoint == "" || token == "" {
 		return
 	}
-	for attempt := 0; attempt < 8; attempt++ {
-		if attempt > 0 {
-			timer := time.NewTimer(200 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
+	for {
+		if ctx.Err() != nil {
+			return
 		}
 		err := h.Probe(ctx, endpoint, token)
 		if err == nil {
@@ -137,14 +135,53 @@ func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agent
 			s.noteGuestReady(ctx, userID, agentID, vm.MicroVMID, d)
 			return
 		}
-		if ctx.Err() != nil || !probeUnauthorized(err) {
+		if !probeAgain(err) {
 			return
+		}
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
 		}
 	}
 }
 
-func probeUnauthorized(err error) bool {
-	return err != nil && err.Error() == "probe status 401"
+// nudgeBoot tries health once more while the chat is open.
+// The startup probe can miss a machine that answers after that budget.
+// A paused machine is left alone so the check does not wake it.
+func (s *Server) nudgeBoot(ctx context.Context, userID, agentID string) {
+	if s.bootHealthy(ctx, userID, agentID) {
+		return
+	}
+	vm, err := s.store.LiveVM(ctx, userID, agentID)
+	if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		return
+	}
+	endpoint, token, err := s.store.VMCredentials(ctx, userID, agentID)
+	if err != nil || endpoint == "" || token == "" {
+		return
+	}
+	h, _, _ := s.hostConfig()
+	if h == nil {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	s.probeGuest(pctx, h, userID, agentID, vm, endpoint, token, time.Time{})
+}
+
+func probeAgain(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	switch err.Error() {
+	case "agent token is empty", "machine endpoint is invalid":
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *Server) noteVM(ctx context.Context, userID, agentID, microID, kind string, d time.Duration) {
