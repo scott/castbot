@@ -220,7 +220,13 @@ func pendingTool(msgs []msgView, lives []liveView) string {
 func routineIdeas(agentID string) []routineIdea {
 	base := "/agents/" + url.PathEscape(agentID) + "?panel=routines&routine=new&idea="
 	all := starter.AllRoutines()
-	out := make([]routineIdea, 0, len(all))
+	out := make([]routineIdea, 0, len(all)+1)
+	out = append(out, routineIdea{
+		Name:  "Morning docs check",
+		Sub:   "Every weekday at 8:00 AM",
+		Badge: "Schedule",
+		Href:  base + "morning",
+	})
 	for _, rt := range all {
 		badge := "Schedule"
 		if rt.TriggerKind == store.TriggerWebhook {

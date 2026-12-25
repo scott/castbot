@@ -1,9 +1,9 @@
 {{define "createAdv"}}
-<span id="create-adv">{{if .Create.ShowAdvanced}}<a class="link advlink" href="/new-agent?advanced=1">Advanced</a>{{end}}</span>
+<span id="create-adv">{{if .Create.ShowAdvanced}}<a class="link advlink" href="/new-agent?tab=templates">Templates</a> <a class="link advlink" href="/new-agent?advanced=1">Advanced</a>{{end}}</span>
 {{end}}
 
 {{define "createAdvSwap"}}
-<span id="create-adv" hx-swap-oob="outerHTML">{{if .Create.ShowAdvanced}}<a class="link advlink" href="/new-agent?advanced=1">Advanced</a>{{end}}</span>
+<span id="create-adv" hx-swap-oob="outerHTML">{{if .Create.ShowAdvanced}}<a class="link advlink" href="/new-agent?tab=templates">Templates</a> <a class="link advlink" href="/new-agent?advanced=1">Advanced</a>{{end}}</span>
 {{end}}
 
 {{define "createReset"}}
@@ -29,19 +29,12 @@
 {{end}}
 
 {{define "createPane"}}
-<div class="ch-body nmain{{if not .Create.HasCard}} hero{{end}}" id="nmain" data-placeholder="{{.Create.Placeholder}}"><div class="msgs" id="msgs">
+<div class="ch-body nmain{{if and (not .Create.HasCard) (not .Create.ShowTemplates)}} hero{{end}}" id="nmain" data-placeholder="{{.Create.Placeholder}}"><div class="msgs" id="msgs">
 {{if not .Create.Turns}}
-<div class="nhero empty-chat">
-<span class="av cb lg" aria-hidden="true">{{template "mark" .}}</span>
-<h2>What should your new agent do?</h2>
-<p>Describe it in a sentence or two, pick a starter template below, or use the <a class="link" href="/new-agent?advanced=1">manual form and import</a>.</p>
-<div class="sugs">
-{{range .Create.Examples}}<button class="pchip" type="button" data-fill="{{.Body}}">{{.Title}}</button>{{end}}
-</div>
-{{if .Create.Templates}}
+{{if .Create.ShowTemplates}}
 <section class="tpl-gallery" aria-label="Starter templates">
 <div class="tpl-head">
-<h3>Starter templates</h3>
+<div><h3>Starter templates</h3><p class="t2">Pick a curated agent blueprint to pre-fill the setup card, or <a class="link" href="/new-agent">describe one in chat</a>.</p></div>
 <div class="tpl-cats" role="navigation" aria-label="Template categories">
 {{range .Create.TemplateCategories}}<a class="pchip{{if .Active}} on{{end}}" href="{{.Href}}">{{.Name}}</a>{{end}}
 </div>
@@ -62,8 +55,16 @@
 {{end}}
 </div>
 </section>
-{{end}}
+{{else}}
+<div class="nhero empty-chat">
+<span class="av cb lg" aria-hidden="true">{{template "mark" .}}</span>
+<h2>What should your new agent do?</h2>
+<p>Tell castbot in a sentence or two, or pick from <a class="link" href="/new-agent?tab=templates">starter templates</a>.</p>
+<div class="sugs">
+{{range .Create.Examples}}<button class="pchip" type="button" data-fill="{{.Body}}">{{.Title}}</button>{{end}}
 </div>
+</div>
+{{end}}
 {{else}}
 {{range .Create.Turns}}
 {{if .User}}<div class="m-user">{{.Body}}</div>

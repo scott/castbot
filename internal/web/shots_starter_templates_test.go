@@ -81,7 +81,7 @@ func TestShotsStarterTemplates(t *testing.T) {
 			if err := h.st.UpdateTheme(context.Background(), user.ID, tc.theme); err != nil {
 				t.Fatal(err)
 			}
-			path := "/new-agent"
+			path := "/new-agent?tab=templates"
 			if tc.route == "routines" {
 				agent := seedAgent(t, h.st, user.ID, "Scout")
 				path = "/agents/" + agent.ID + "?panel=routines"

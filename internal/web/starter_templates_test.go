@@ -21,21 +21,25 @@ func TestStarterTemplatesGalleryAndDraftFlow(t *testing.T) {
 	ip := "203.0.113.210:1"
 	h.login("tpl-owner@example.com", "correct-horse-1", secret, ip, false)
 
-	code, body, _ := h.do(http.MethodGet, "/new-agent", "", ip, nil)
+	code, heroBody, _ := h.do(http.MethodGet, "/new-agent", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(heroBody, "/new-agent?tab=templates") {
+		t.Fatalf("GET /new-agent = %d missing templates link", code)
+	}
+	code, body, _ := h.do(http.MethodGet, "/new-agent?tab=templates", "", ip, nil)
 	if code != http.StatusOK {
-		t.Fatalf("GET /new-agent = %d", code)
+		t.Fatalf("GET /new-agent?tab=templates = %d", code)
 	}
 	for _, tmpl := range starter.All() {
 		if !strings.Contains(body, tmpl.Name) || !strings.Contains(body, `value="`+tmpl.Slug+`"`) {
-			t.Fatalf("missing starter template %s on /new-agent", tmpl.Slug)
+			t.Fatalf("missing starter template %s on /new-agent?tab=templates", tmpl.Slug)
 		}
 	}
 	if strings.ContainsRune(body, '\u2014') {
-		t.Fatal("/new-agent contains em dash")
+		t.Fatal("/new-agent?tab=templates contains em dash")
 	}
 
 	// Category filtering shows matching category templates.
-	code, filtered, _ := h.do(http.MethodGet, "/new-agent?category=Engineering", "", ip, nil)
+	code, filtered, _ := h.do(http.MethodGet, "/new-agent?tab=templates&category=Engineering", "", ip, nil)
 	if code != http.StatusOK || !strings.Contains(filtered, "PR Reviewer") || !strings.Contains(filtered, "Issue Triager") {
 		t.Fatalf("category filter Engineering failed: %d", code)
 	}

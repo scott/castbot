@@ -22,6 +22,7 @@ const (
 type createView struct {
 	Placeholder        string
 	ShowAdvanced       bool
+	ShowTemplates      bool
 	ShowPricing        bool
 	HostKind           string
 	Examples           []chipFill
@@ -157,9 +158,11 @@ func (s *Server) createPage(w http.ResponseWriter, r *http.Request, user store.U
 	p.Title = "New agent"
 	meta := s.hostMeta()
 	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	showTemplates := r.URL.Query().Get("tab") == "templates" || cat != ""
 	view := createView{
 		Placeholder:        "Describe your agent. For example: a helper named Scout that checks our docs for broken links.",
 		ShowAdvanced:       true,
+		ShowTemplates:      showTemplates,
 		ShowPricing:        meta.ShowPricing,
 		HostKind:           meta.Kind,
 		Examples:           exampleChips(),
@@ -169,6 +172,7 @@ func (s *Server) createPage(w http.ResponseWriter, r *http.Request, user store.U
 	}
 	if doc, id, err := s.loadDraft(r.Context(), user.ID); err == nil {
 		view = s.presentDraft(r.Context(), user, doc, id)
+		view.ShowTemplates = showTemplates && !view.HasCard && len(view.Turns) == 0
 		view.Templates = templateCards(cat, meta)
 		view.TemplateCategories = templateCategories(cat)
 		view.ActiveCategory = cat
@@ -179,12 +183,12 @@ func (s *Server) createPage(w http.ResponseWriter, r *http.Request, user store.U
 
 func templateCategories(active string) []templateCategoryView {
 	out := []templateCategoryView{
-		{Name: "All", Href: "/new-agent", Active: active == ""},
+		{Name: "All", Href: "/new-agent?tab=templates", Active: active == ""},
 	}
 	for _, cat := range starter.Categories() {
 		out = append(out, templateCategoryView{
 			Name:   cat,
-			Href:   "/new-agent?category=" + url.QueryEscape(cat),
+			Href:   "/new-agent?tab=templates&category=" + url.QueryEscape(cat),
 			Active: strings.EqualFold(active, cat),
 		})
 	}
