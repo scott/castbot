@@ -1,0 +1,59 @@
+{{define "saveThreadMain"}}
+<header class="ch-h">
+<a class="ibtn back" href="{{.SaveThread.BackHref}}" aria-label="Back to thread">{{template "backsvg" .}}</a>
+<span class="grow"><span class="nm">Save thread</span><span class="sub">{{.SaveThread.AgentName}} · turn a completed workflow into a routine or skill</span></span>
+<a class="btn sm ghost" href="{{.SaveThread.BackHref}}">Back to thread</a>
+</header>
+<div class="page-b save-thread-wrap">
+{{if .SaveThread.Err}}<div class="banner err" role="alert"><span class="grow">{{.SaveThread.Err}}</span></div>{{end}}
+{{if .SaveThread.SecretsScrubbed}}<div class="banner ok" role="status"><span class="grow">Secret-shaped tokens were scrubbed from the thread before drafting.</span></div>{{end}}
+<div class="seg save-thread-tabs" role="tablist" aria-label="Save mode">
+<a class="seg-btn{{if eq .SaveThread.Mode "routine"}} on{{end}}" href="{{.SaveThread.RoutineTabHref}}" role="tab" aria-selected="{{if eq .SaveThread.Mode "routine"}}true{{else}}false{{end}}">Save as routine</a>
+<a class="seg-btn{{if eq .SaveThread.Mode "skill"}} on{{end}}" href="{{.SaveThread.SkillTabHref}}" role="tab" aria-selected="{{if eq .SaveThread.Mode "skill"}}true{{else}}false{{end}}">Save as reusable skill</a>
+</div>
+{{if .SaveThread.UsedModel}}
+<p class="fineprint">Drafted from this thread using your configured model. Review and edit any field before saving.</p>
+{{else}}
+<p class="fineprint">Drafted locally from this thread. Review and edit any field before saving.</p>
+{{end}}
+{{if eq .SaveThread.Mode "skill"}}
+<form class="redit save-thread-form" method="post" action="{{.SaveThread.SkillAction}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="fld">Skill slug<input name="slug" maxlength="48" value="{{.SaveThread.SkillSlug}}" pattern="[a-z0-9][a-z0-9-]*[a-z0-9]" required><span class="hint">Saved to <code>skills/&lt;slug&gt;/SKILL.md</code> in {{.SaveThread.AgentName}}'s bundle.</span></label>
+<label class="fld">Short summary<input name="summary" maxlength="200" value="{{.SaveThread.SkillSummary}}" required><span class="hint">Shown to {{.SaveThread.AgentName}} in agent.yaml so it knows when to apply this skill.</span></label>
+<label class="fld">SKILL.md instructions<textarea name="body" rows="12" maxlength="32768" required>{{.SaveThread.SkillBody}}</textarea><span class="hint">Do not paste secrets or tokens here. Any secret-shaped strings are scrubbed on save.</span></label>
+<div class="row save-thread-acts">
+<a class="btn" href="{{.SaveThread.BackHref}}">Cancel</a>
+<button class="btn pri" type="submit">Save skill</button>
+</div>
+</form>
+{{if .SaveThread.SavedSkills}}
+<section class="psec save-thread-saved">
+<h4>Saved skills on {{.SaveThread.AgentName}}</h4>
+<ul class="tight">
+{{range .SaveThread.SavedSkills}}<li><code>{{.Path}}</code>{{if .Summary}} · {{.Summary}}{{end}}</li>{{end}}
+</ul>
+</section>
+{{end}}
+{{else}}
+<form class="redit save-thread-form" id="save-routine-editor" method="post" action="{{.SaveThread.RoutineAction}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="fld">Name<input name="name" maxlength="80" value="{{.SaveThread.RoutineName}}" required></label>
+<fieldset class="fld"><legend>Trigger</legend><div class="presets"><label class="pchip"><input type="radio" name="trigger_kind" value="schedule"{{if .SaveThread.TriggerSchedule}} checked{{end}}>Schedule</label><label class="pchip"><input type="radio" name="trigger_kind" value="webhook"{{if .SaveThread.TriggerWebhook}} checked{{end}}>Webhook</label><label class="pchip"><input type="radio" name="trigger_kind" value="both"{{if .SaveThread.TriggerBoth}} checked{{end}}>Schedule and webhook</label></div></fieldset>
+<div class="sched-fields" data-sched-fields{{if .SaveThread.HideSchedule}} hidden{{end}}>
+<fieldset class="fld"><legend>Repeat</legend><div class="presets">{{range .SaveThread.Presets}}<label class="pchip"><input type="radio" name="preset" value="{{.ID}}" data-cron="{{.Cron}}"{{if .On}} checked{{end}}>{{.Label}}</label>{{end}}</div></fieldset>
+<label class="fld">Schedule<span class="hint">cron, edit to customize</span><input name="cron" value="{{.SaveThread.Cron}}" autocomplete="off" hx-get="{{.SaveThread.PreviewURL}}" hx-trigger="keyup changed delay:300ms, change" hx-target="#routine-preview" hx-swap="outerHTML" hx-include="[name='tz']"><span class="parts"><span>minute</span><span>hour</span><span>day</span><span>month</span><span>weekday</span></span></label>
+{{template "routinePreview" .SaveThread.Preview}}
+<label class="fld">Time zone<select name="tz" hx-get="{{.SaveThread.PreviewURL}}" hx-trigger="change" hx-target="#routine-preview" hx-swap="outerHTML" hx-include="[name='cron']">{{range .SaveThread.Zones}}<option value="{{.Name}}"{{if eq $.SaveThread.Zone .Name}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<fieldset class="fld"><legend>If a run is missed</legend><div class="radio-list one"><label class="ropt"><input type="radio" name="missed" value="once"{{if .SaveThread.MissedOnce}} checked{{end}}><span class="grow"><b>Run it once when castbot is back</b><span class="t2">Runs one catch-up if castbot was offline.</span></span></label><label class="ropt"><input type="radio" name="missed" value="skip"{{if .SaveThread.MissedSkip}} checked{{end}}><span class="grow"><b>Skip it</b><span class="t2">Wait for the next scheduled time.</span></span></label></div></fieldset>
+</div>
+<label class="fld">What should {{.SaveThread.AgentName}} do?<textarea name="prompt" maxlength="8000" rows="7" required>{{.SaveThread.RoutinePrompt}}</textarea></label>
+<fieldset class="fld"><legend>If a step needs approval</legend><div class="radio-list one"><label class="ropt"><input type="radio" name="approval" value="wait"{{if .SaveThread.ApprovalWait}} checked{{end}}><span class="grow"><b>Wait for me, then deny after 10 min</b><span class="t2">The run holds at the approval card in its thread.</span></span></label><label class="ropt"><input type="radio" name="approval" value="deny"{{if .SaveThread.ApprovalDeny}} checked{{end}}><span class="grow"><b>Deny right away and continue</b><span class="t2">{{.SaveThread.AgentName}} is told no and finishes without it.</span></span></label></div></fieldset>
+<div class="row save-thread-acts">
+<a class="btn" href="{{.SaveThread.BackHref}}">Cancel</a>
+<button class="btn pri" type="submit">Save routine</button>
+</div>
+</form>
+{{end}}
+</div>
+{{end}}

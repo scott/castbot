@@ -644,6 +644,7 @@
 {{else if eq .Page "page"}}{{template "pageView" .}}
 {{else if eq .Page "pages"}}{{template "pageLibrary" .}}
 {{else if eq .Page "docs"}}{{template "docsMain" .}}
+{{else if eq .Page "save-thread"}}{{template "saveThreadMain" .}}
 {{else}}{{template "stubMain" .}}{{end}}
 </main>
 {{end}}

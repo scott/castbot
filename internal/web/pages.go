@@ -266,6 +266,7 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 		}
 		s.linkMentionedFiles(r.Context(), user.ID, agent.ID, p.Messages)
 		p.Lives = s.loadLives(r, user, current.ID, p.Agent)
+		p.CanSaveThread = canSaveThread(user.ID, current, msgs, p.Lives)
 		if rows, err := s.store.ListThreadApprovals(r.Context(), user.ID, current.ID); err == nil {
 			live := map[string]bool{}
 			for _, lv := range p.Lives {
@@ -1232,17 +1233,18 @@ func (s *Server) bad(w http.ResponseWriter, err error) bool {
 }
 
 var notices = map[string]string{
-	"name":       "Name saved.",
-	"password":   "Password changed.",
-	"sessions":   "Other sessions were signed out.",
-	"two-factor": "Two-factor is on. A code is required when you sign in on a new device.",
-	"update":     "Saved.",
-	"theme":      "Theme saved.",
-	"revoked":    "Invite revoked.",
-	"role":       "Role saved.",
-	"access":     "Access saved.",
-	"removed":    "Removed from this workspace.",
-	"unshared":   "That chat is no longer shared with you.",
+	"name":        "Name saved.",
+	"password":    "Password changed.",
+	"sessions":    "Other sessions were signed out.",
+	"two-factor":  "Two-factor is on. A code is required when you sign in on a new device.",
+	"update":      "Saved.",
+	"theme":       "Theme saved.",
+	"revoked":     "Invite revoked.",
+	"role":        "Role saved.",
+	"access":      "Access saved.",
+	"removed":     "Removed from this workspace.",
+	"unshared":    "That chat is no longer shared with you.",
+	"skill_saved": "Skill saved to the agent bundle.",
 }
 
 func wantsFragment(r *http.Request) bool {

@@ -151,7 +151,8 @@ func TestSkillFileRoundTrip(t *testing.T) {
 	}
 	for _, name := range []string{
 		"skills/create-agent/../../secret.txt",
-		"skills/other/SKILL.md",
+		"skills/other/notes.md",
+		"skills/BadCase/SKILL.md",
 		"mcp/nested/agents.yaml",
 	} {
 		if _, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{name: "no"}); err == nil {
@@ -244,5 +245,36 @@ func TestInstallPreservesSetgidOnSkillsAndMCP(t *testing.T) {
 		if info.Mode().Perm() != 0o750 || info.Mode()&os.ModeSetgid == 0 {
 			t.Fatalf("%s mode = %v, want 2750", rel, info.Mode())
 		}
+	}
+}
+
+func TestCustomSkillFileSafetyAndRoundTrip(t *testing.T) {
+	path, ok := CustomSkillFile("release-checklist")
+	if !ok || path != "skills/release-checklist/SKILL.md" {
+		t.Fatalf("unexpected custom skill path %q ok=%v", path, ok)
+	}
+	for _, bad := range []string{"", "a", "BadCase", "../escape", "a/b", "docs", "memory", "create-agent", "-leading", "trailing-", "double--dash"} {
+		if _, ok := CustomSkillFile(bad); ok {
+			t.Fatalf("accepted invalid custom skill slug %q", bad)
+		}
+	}
+	for _, badPath := range []string{"skills/../escape/SKILL.md", "skills/a/b/SKILL.md", "skills/custom/other.md", "skills/docs/other.md"} {
+		if _, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{badPath: "bad"}); err == nil {
+			t.Fatalf("ArchiveFiles accepted bad path %q", badPath)
+		}
+	}
+	raw, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{
+		path: "---\nname: release-checklist\ndescription: Verify a release.\n---\n\nRun checks.\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := Install(dir, raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, path))
+	if err != nil || string(got) != "---\nname: release-checklist\ndescription: Verify a release.\n---\n\nRun checks.\n" {
+		t.Fatalf("installed custom skill mismatch: %q %v", got, err)
 	}
 }

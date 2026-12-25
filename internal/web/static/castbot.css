@@ -1949,3 +1949,10 @@ body.p-main .main { contain: paint; }
 @media (max-width: 760px) {
   .tpl-grid { grid-template-columns: 1fr; }
 }
+.save-th-btn { gap: 6px; white-space: nowrap; flex-shrink: 0; }
+.save-thread-wrap { max-width: 720px; width: 100%; display: grid; gap: 14px; }
+.save-thread-tabs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.save-thread-form { display: grid; gap: 14px; }
+.save-thread-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.save-thread-saved { display: grid; gap: 8px; }
+.save-thread-saved code { overflow-wrap: anywhere; }

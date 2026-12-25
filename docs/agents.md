@@ -27,6 +27,7 @@ Changing an agent's instructions, model, or settings reloads a running machine i
 - **Live streaming**: Replies stream over Server-Sent Events (SSE). Progress steps and tool calls appear cleanly above the final answer. If your browser drops or you switch devices, the run keeps going on the machine and catches up when you return.
 - **Stop and retry**: Click **Stop** during an active reply to halt the run and terminate any child command processes it spawned. Failed runs offer a **Retry** button right in the thread.
 - **Threads**: Every agent has a primary chat thread plus separate threads for each routine run and inbound webhook or chat route. Use the thread switcher bar at the top of the chat (or ask the agent via `list_threads` and `open_thread`) to jump between them.
+- **Save thread as routine or skill**: On any completed owner-authored agent thread, click **Save as routine / skill** in the chat header to turn the workflow into either a pre-filled scheduled/webhook routine draft or a validated custom `skills/<slug>/SKILL.md` file stored in the agent's bundle. CastBot scrubs any secret-shaped tokens from the thread before drafting and restricts this action strictly to the agent owner (hidden on shared-bot views and multi-human group threads).
 - **Markdown and copy**: Agent replies render GitHub Flavored Markdown (tables, code blocks with one-click copy, lists, quotes). Click the copy button below any reply to copy its raw markdown.
 
 ## Files and uploads
