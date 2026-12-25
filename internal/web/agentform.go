@@ -1194,11 +1194,11 @@ func (s *Server) hostChoices(selected string) []hostChoice {
 		dockerNote += " Host: " + capText + "."
 	}
 	if anyConfigured && !hasDocker {
-		dockerNote = "Not configured on this server. Set CASTBOT_HOST=both or docker with Docker running to enable."
+		dockerNote = "Not enabled on this server. Ask your administrator to enable local Docker on the control plane."
 	}
 	microNote := "Isolated cloud MicroVM on DigitalOcean with Small, Medium, or Large sizing."
 	if anyConfigured && !hasMicroVM {
-		microNote = "Not configured on this server. Set CASTBOT_HOST=both with CASTBOT_DO_TOKEN and an https CASTBOT_PUBLIC_URL to enable."
+		microNote = "Not enabled on this server. Ask your administrator to connect DigitalOcean on the control plane."
 	}
 	return []hostChoice{
 		{
