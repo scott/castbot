@@ -37,6 +37,7 @@ Changing an agent's instructions, model, or settings reloads a running machine i
 - **Files panel**: Open the agent panel and switch to **Files** to browse both uploaded files and files the agent created inside `workspace/`.
 - **Preview and download**: Preview text and code files in a modal, download individual files, or download the workspace as an archive.
 - **Search**: Use the sidebar search bar (`/`) to search across agent names, workspace filenames across all your agents, and CastBot documentation. Paused agents show their last cached file list without waking the machine.
+- **Collapsible sidebar**: On desktop viewports, click the collapse button in the top of the left sidebar to shrink the menu to a compact icon rail showing only your bot avatars, status indicators, and badges. The state persists in your browser, and pressing `/` expands the sidebar and focuses search.
 - **Low-disk protection**: If the control plane disk runs low on free space, new uploads pause automatically with a clear status banner rather than failing mid-write.
 
 ## Model context and memory

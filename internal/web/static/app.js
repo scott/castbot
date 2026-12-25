@@ -28,6 +28,52 @@
     window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
   }
 
+  var sbKey = "castbot.sidebar";
+  function isSidebarCollapsed() {
+    try {
+      return localStorage.getItem(sbKey) === "collapsed";
+    } catch (err) {
+      return false;
+    }
+  }
+  function syncSidebarToggle() {
+    var collapsed = root.classList.contains("sb-collapsed");
+    var btns = document.querySelectorAll("[data-sb-toggle]");
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute("aria-expanded", collapsed ? "false" : "true");
+      var label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+      btns[i].setAttribute("aria-label", label);
+      btns[i].setAttribute("title", label);
+    }
+  }
+  function setSidebarCollapsed(collapsed) {
+    root.classList.toggle("sb-collapsed", !!collapsed);
+    try {
+      localStorage.setItem(sbKey, collapsed ? "collapsed" : "expanded");
+    } catch (err) {}
+    if (collapsed) {
+      var pop = document.getElementById("search-pop");
+      if (pop) {
+        pop.hidden = true;
+      }
+      var s = document.getElementById("search");
+      if (s && document.activeElement === s) {
+        s.blur();
+      }
+    }
+    syncSidebarToggle();
+  }
+  root.classList.toggle("sb-collapsed", isSidebarCollapsed());
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest("[data-sb-toggle]") : null;
+    if (!btn) {
+      return;
+    }
+    ev.preventDefault();
+    setSidebarCollapsed(!root.classList.contains("sb-collapsed"));
+  });
+
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) {
       return;
@@ -48,11 +94,18 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     var search = document.getElementById("search");
+    if (search && search.value && root.classList.contains("sb-collapsed")) {
+      setSidebarCollapsed(false);
+    }
+    syncSidebarToggle();
 
     document.addEventListener("keydown", function (ev) {
       var tag = document.activeElement && document.activeElement.tagName;
       if (ev.key === "/" && search && tag !== "INPUT" && tag !== "TEXTAREA") {
         ev.preventDefault();
+        if (root.classList.contains("sb-collapsed")) {
+          setSidebarCollapsed(false);
+        }
         search.focus();
       }
     });
@@ -455,6 +508,7 @@ function applyGroupTitle(raw, saved) {
     if (link.getAttribute("href") !== location.pathname) {
       return;
     }
+    link.setAttribute("title", name);
     var nm = link.querySelector(".nm");
     var av = link.querySelector(".av");
     if (nm) {
