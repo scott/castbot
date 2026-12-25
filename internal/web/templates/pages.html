@@ -699,6 +699,7 @@
 <body class="{{.BodyClass}}"{{if .HasAgent}} data-agent="{{.Agent.ID}}"{{end}}{{if .Shared}} data-shared="1"{{end}}{{if .CSRF}} hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{end}}>
 <div class="app{{if or .Pane .Routines.On}} with-pane{{end}}{{if .Routines.Wide}} wide-pane{{end}}">
 {{template "sidebar" .}}
+<div id="sb-resizer" class="sb-resizer dt-only" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="72" aria-valuemax="420" aria-valuenow="284" tabindex="0"></div>
 <div id="stage">
 {{template "chatCol" .}}
 <div id="pane-resizer" class="pane-resizer" hidden role="separator" aria-orientation="vertical" aria-label="Resize agent panel" tabindex="0"></div>

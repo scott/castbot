@@ -215,4 +215,55 @@ func shootSidebarCollapse(t *testing.T, browser context.Context, dir string, wid
 	if err := chromedp.Run(tabCtx, shotPoll(t, "re-expanded", js(expandedCheck))); err != nil {
 		t.Fatal(err)
 	}
+
+	// Drag the right border to widen to 340px, then drag left past the snap threshold to collapse,
+	// verify clicking expand restores 340px, then drag from collapsed right to 240px and reload.
+	var dragOK bool
+	dragJS := `(function(){
+		var r = document.getElementById('sb-resizer');
+		var sb = document.querySelector('.sb');
+		if (!r || !sb) return false;
+		function drag(toX) {
+			var rect = r.getBoundingClientRect();
+			var startX = Math.round(rect.left + rect.width / 2);
+			r.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: startX, clientY: 200, bubbles: true, cancelable: true }));
+			document.dispatchEvent(new MouseEvent('mousemove', { clientX: toX, clientY: 200, bubbles: true }));
+			document.dispatchEvent(new MouseEvent('mouseup', { clientX: toX, clientY: 200, bubbles: true }));
+		}
+		drag(340);
+		if (Math.round(sb.getBoundingClientRect().width) !== 340) return false;
+		if (localStorage.getItem('castbot.sidebarWidth') !== '340') return false;
+		if (document.documentElement.classList.contains('sb-collapsed')) return false;
+		// Drag left past snap threshold -> collapses to 72px rail.
+		drag(100);
+		if (Math.round(sb.getBoundingClientRect().width) !== 72) return false;
+		if (!document.documentElement.classList.contains('sb-collapsed')) return false;
+		if (localStorage.getItem('castbot.sidebar') !== 'collapsed') return false;
+		// Expanding via toggle restores pre-drag width (340px).
+		document.querySelector('[data-sb-toggle]').click();
+		if (Math.round(sb.getBoundingClientRect().width) !== 340) return false;
+		// Drag left to collapse again, then drag right from collapsed to 240px.
+		drag(100);
+		if (Math.round(sb.getBoundingClientRect().width) !== 72) return false;
+		drag(240);
+		if (Math.round(sb.getBoundingClientRect().width) !== 240) return false;
+		if (document.documentElement.classList.contains('sb-collapsed')) return false;
+		if (localStorage.getItem('castbot.sidebar') !== 'expanded') return false;
+		if (localStorage.getItem('castbot.sidebarWidth') !== '240') return false;
+		return true;
+	})()`
+	if err := chromedp.Run(tabCtx, chromedp.Evaluate(dragJS, &dragOK)); err != nil {
+		t.Fatal(err)
+	}
+	if !dragOK {
+		t.Fatal("dragging #sb-resizer should resize, snap-collapse to 72px, restore width on expand, and drag-expand from collapsed")
+	}
+	assertNoSideScroll(t, tabCtx)
+
+	// Reload and confirm dragged width (240px) persists.
+	markDoc(t, tabCtx)
+	if err := chromedp.Run(tabCtx, chromedp.Reload()); err != nil {
+		t.Fatal(err)
+	}
+	waitNavShot(t, tabCtx, "persisted dragged width", `(function(){if(document.documentElement.dataset.shotmark==='1')return false;var sb=document.querySelector('.sb');return !!sb && Math.round(sb.getBoundingClientRect().width)===240 && !document.documentElement.classList.contains('sb-collapsed');})()`)
 }

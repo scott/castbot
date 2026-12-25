@@ -52,6 +52,8 @@ func TestSidebarCollapseMarkupAndAssets(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-sb-toggle`,
+		`id="sb-resizer"`,
+		`aria-label="Resize sidebar"`,
 		`aria-expanded="true"`,
 		`aria-label="Collapse sidebar"`,
 		`title="Collapse sidebar"`,
@@ -69,12 +71,12 @@ func TestSidebarCollapseMarkupAndAssets(t *testing.T) {
 	}
 
 	code, css, _ := h.do(http.MethodGet, staticHref("castbot.css"), "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(css, "html.sb-collapsed .app") || !strings.Contains(css, "--sb-w: 72px") {
-		t.Fatalf("castbot.css missing collapsed sidebar rules (code %d)", code)
+	if code != http.StatusOK || !strings.Contains(css, "html.sb-collapsed { --sb-w: 72px; }") || !strings.Contains(css, ".sb-resizer") {
+		t.Fatalf("castbot.css missing collapsed/resizable sidebar rules (code %d)", code)
 	}
 
 	code, js, _ := h.do(http.MethodGet, staticHref("app.js"), "", ip, nil)
-	if code != http.StatusOK || !strings.Contains(js, "castbot.sidebar") || !strings.Contains(js, "data-sb-toggle") {
-		t.Fatalf("app.js missing sidebar collapse persistence (code %d)", code)
+	if code != http.StatusOK || !strings.Contains(js, "castbot.sidebar") || !strings.Contains(js, "castbot.sidebarWidth") || !strings.Contains(js, "data-sb-toggle") || !strings.Contains(js, "sb-resizer") {
+		t.Fatalf("app.js missing sidebar collapse/resize persistence (code %d)", code)
 	}
 }

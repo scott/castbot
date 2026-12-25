@@ -29,12 +29,67 @@
   }
 
   var sbKey = "castbot.sidebar";
+  var sbWidthKey = "castbot.sidebarWidth";
+  var sbBuckets = [200, 220, 240, 260, 284, 300, 320, 340, 360, 380, 400, 420];
+  var sbCollapseSnap = 150;
+  var sbDefault = 284;
+
   function isSidebarCollapsed() {
     try {
       return localStorage.getItem(sbKey) === "collapsed";
     } catch (err) {
       return false;
     }
+  }
+  function bucketSidebarWidth(px) {
+    var best = sbBuckets[0];
+    var bestDiff = Math.abs(px - best);
+    for (var i = 1; i < sbBuckets.length; i++) {
+      var diff = Math.abs(px - sbBuckets[i]);
+      if (diff < bestDiff) {
+        best = sbBuckets[i];
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+  function readSidebarWidth() {
+    var stored = 0;
+    try {
+      stored = parseInt(localStorage.getItem(sbWidthKey), 10);
+    } catch (err) {
+      stored = 0;
+    }
+    if (stored >= sbBuckets[0] && stored <= sbBuckets[sbBuckets.length - 1]) {
+      return bucketSidebarWidth(stored);
+    }
+    return sbDefault;
+  }
+  function currentSidebarWidth() {
+    var list = root.classList;
+    for (var i = 0; i < list.length; i++) {
+      var m = /^sb-w-(\d+)$/.exec(list[i]);
+      if (m) {
+        return parseInt(m[1], 10);
+      }
+    }
+    return readSidebarWidth();
+  }
+  function applySidebarWidth(px) {
+    var list = root.classList;
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (/^sb-w-\d+$/.test(list[i])) {
+        list.remove(list[i]);
+      }
+    }
+    var val = bucketSidebarWidth(px);
+    list.add("sb-w-" + val);
+    return val;
+  }
+  function saveSidebarWidth(px) {
+    try {
+      localStorage.setItem(sbWidthKey, String(px));
+    } catch (err) {}
   }
   function syncSidebarToggle() {
     var collapsed = root.classList.contains("sb-collapsed");
@@ -44,6 +99,10 @@
       var label = collapsed ? "Expand sidebar" : "Collapse sidebar";
       btns[i].setAttribute("aria-label", label);
       btns[i].setAttribute("title", label);
+    }
+    var resizer = document.getElementById("sb-resizer");
+    if (resizer) {
+      resizer.setAttribute("aria-valuenow", String(collapsed ? 72 : currentSidebarWidth()));
     }
   }
   function setSidebarCollapsed(collapsed) {
@@ -62,6 +121,116 @@
       }
     }
     syncSidebarToggle();
+  }
+  function bindSidebarResizer() {
+    var resizer = document.getElementById("sb-resizer");
+    if (!resizer || resizer.__bound) {
+      return;
+    }
+    resizer.__bound = true;
+    var dragging = false;
+    var preDragWidth = sbDefault;
+    function move(ev) {
+      if (!dragging) {
+        return;
+      }
+      var x = Math.round(ev.clientX);
+      if (x < sbCollapseSnap) {
+        if (!root.classList.contains("sb-collapsed")) {
+          root.classList.add("sb-collapsed");
+          var pop = document.getElementById("search-pop");
+          if (pop) {
+            pop.hidden = true;
+          }
+          var s = document.getElementById("search");
+          if (s && document.activeElement === s) {
+            s.blur();
+          }
+          syncSidebarToggle();
+        }
+        return;
+      }
+      if (root.classList.contains("sb-collapsed")) {
+        root.classList.remove("sb-collapsed");
+      }
+      applySidebarWidth(x);
+      syncSidebarToggle();
+    }
+    function stop() {
+      if (!dragging) {
+        return;
+      }
+      dragging = false;
+      document.body.classList.remove("sb-drag");
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", stop);
+      if (root.classList.contains("sb-collapsed")) {
+        applySidebarWidth(preDragWidth);
+        setSidebarCollapsed(true);
+      } else {
+        var val = currentSidebarWidth();
+        saveSidebarWidth(val);
+        setSidebarCollapsed(false);
+      }
+    }
+    resizer.addEventListener("mousedown", function (ev) {
+      if (ev.button !== 0) {
+        return;
+      }
+      ev.preventDefault();
+      dragging = true;
+      preDragWidth = currentSidebarWidth();
+      document.body.classList.add("sb-drag");
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", stop);
+    });
+    resizer.addEventListener("dblclick", function (ev) {
+      ev.preventDefault();
+      setSidebarCollapsed(!root.classList.contains("sb-collapsed"));
+    });
+    resizer.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        setSidebarCollapsed(!root.classList.contains("sb-collapsed"));
+        return;
+      }
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") {
+        return;
+      }
+      ev.preventDefault();
+      var collapsed = root.classList.contains("sb-collapsed");
+      if (ev.key === "ArrowLeft") {
+        if (collapsed) {
+          return;
+        }
+        var idx = sbBuckets.indexOf(currentSidebarWidth());
+        if (idx <= 0) {
+          setSidebarCollapsed(true);
+        } else {
+          var next = applySidebarWidth(sbBuckets[idx - 1]);
+          saveSidebarWidth(next);
+          syncSidebarToggle();
+        }
+        return;
+      }
+      if (collapsed) {
+        setSidebarCollapsed(false);
+        return;
+      }
+      var cur = sbBuckets.indexOf(currentSidebarWidth());
+      if (cur < 0) {
+        cur = sbBuckets.indexOf(sbDefault);
+      }
+      if (cur < sbBuckets.length - 1) {
+        var wider = applySidebarWidth(sbBuckets[cur + 1]);
+        saveSidebarWidth(wider);
+        syncSidebarToggle();
+      }
+    });
+  }
+  var initialWidth = readSidebarWidth();
+  if (initialWidth !== sbDefault) {
+    applySidebarWidth(initialWidth);
   }
   root.classList.toggle("sb-collapsed", isSidebarCollapsed());
 
@@ -98,6 +267,7 @@
       setSidebarCollapsed(false);
     }
     syncSidebarToggle();
+    bindSidebarResizer();
 
     document.addEventListener("keydown", function (ev) {
       var tag = document.activeElement && document.activeElement.tagName;
