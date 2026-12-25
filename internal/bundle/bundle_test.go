@@ -151,7 +151,8 @@ func TestSkillFileRoundTrip(t *testing.T) {
 	}
 	for _, name := range []string{
 		"skills/create-agent/../../secret.txt",
-		"skills/other/SKILL.md",
+		"skills/other/notes.md",
+		"skills/BadCase/SKILL.md",
 		"mcp/nested/agents.yaml",
 	} {
 		if _, _, err := ArchiveFiles("name: Atlas\n", "Be brief.\n", map[string]string{name: "no"}); err == nil {
