@@ -85,10 +85,12 @@ func (s *Server) monthEstimate(ctx context.Context, user store.User, agentID str
 
 func (s *Server) fillAccountUsage(ctx context.Context, user store.User, p *page) {
 	meta := s.hostMeta()
-	p.ShowPricing = meta.ShowPricing
+	hasMicroVM := s.hasHostKind(store.HostKindMicroVM)
+	showPricing := meta.ShowPricing || hasMicroVM
+	p.ShowPricing = showPricing
 	p.HostKind = meta.Kind
 	p.HostCapacity = hostCapacityText(meta)
-	if !meta.ShowPricing {
+	if !showPricing {
 		p.Usage = ""
 		p.UsageLines = nil
 		return
@@ -98,19 +100,31 @@ func (s *Server) fillAccountUsage(ctx context.Context, user store.User, p *page)
 	if err != nil {
 		return
 	}
+	agents, err := s.store.ListAgents(ctx, user.ID)
+	if err != nil {
+		return
+	}
+	dockerAgents := map[string]bool{}
+	for _, agent := range agents {
+		if s.agentHostKind(agent, nil) == store.HostKindDocker {
+			dockerAgents[agent.ID] = true
+		}
+	}
 	by := map[string]int64{}
 	var total int64
 	for _, span := range spans {
+		if dockerAgents[span.AgentID] {
+			continue
+		}
 		n := spanMicro(span)
 		by[span.AgentID] += n
 		total += n
 	}
 	p.Usage = formatUSD(total)
-	agents, err := s.store.ListAgents(ctx, user.ID)
-	if err != nil {
-		return
-	}
 	for _, agent := range agents {
+		if dockerAgents[agent.ID] {
+			continue
+		}
 		n := by[agent.ID]
 		_, liveErr := s.store.LiveVM(ctx, user.ID, agent.ID)
 		if n == 0 && liveErr != nil {
@@ -132,12 +146,17 @@ func machinePanelShown(r *http.Request, p page) bool {
 }
 
 func (s *Server) fillMachineExtras(r *http.Request, user store.User, agent store.Agent, view *machineView) {
-	meta := s.hostMeta()
+	var vmPtr *store.VM
+	if vm, err := s.store.LiveVM(r.Context(), user.ID, agent.ID); err == nil {
+		vmPtr = &vm
+	}
+	kind := s.agentHostKind(agent, vmPtr)
+	meta := s.hostMetaFor(kind)
 	view.ShowPricing = meta.ShowPricing
 	view.RegionLabel = meta.RegionLabel
 	view.HostKind = meta.Kind
-	view.RefreshNote = s.refreshCopy()
-	view.StateNote = s.machineStateCopy()
+	view.RefreshNote = s.refreshCopyFor(kind)
+	view.StateNote = s.machineStateCopyFor(kind)
 	if meta.ShowPricing {
 		view.Estimate = s.monthEstimate(r.Context(), user, agent.ID)
 	} else {

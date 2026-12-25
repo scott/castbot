@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 56
+const SchemaVersion = 57
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -641,7 +641,23 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	if err := s.migrateV56(); err != nil {
 		return err
 	}
+	// Version 57 adds per-agent and per-machine host_kind so an instance can
+	// run a mix of MicroVM and local Docker agents.
+	if err := s.migrateV57(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Store) migrateV57() error {
+	if err := s.ensureColumn("agents", "host_kind", `ALTER TABLE agents ADD COLUMN host_kind TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("agent_vms", "host_kind", `ALTER TABLE agent_vms ADD COLUMN host_kind TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (57) ON CONFLICT(version) DO NOTHING`)
+	return err
 }
 
 // migrateV14 adds the machine state generation, the approval journal

@@ -887,10 +887,7 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 			open[row.AgentID] = row
 		}
 	}
-	region := s.hostMeta().RegionLabel
-	s.mu.Lock()
-	hasHost := s.machine != nil
-	s.mu.Unlock()
+	hasHost := s.hasAnyHost()
 	var liveVMs map[string]store.VMSummary
 	if hasHost && len(agents) > 0 {
 		if m, verr := s.store.ListLiveVMs(ctx, user.ID); verr == nil {
@@ -901,6 +898,11 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	approvals := 0
 	for _, a := range agents {
 		approvals += a.Approvals
+		kind := a.HostKind
+		if vm, ok := liveVMs[a.ID]; ok && vm.HostKind != "" {
+			kind = vm.HostKind
+		}
+		region := s.hostMetaFor(kind).RegionLabel
 		view := paintAgentWithVM(a, false, loc, region, hasHost, liveVMs)
 		row, has := open[a.ID]
 		s.decorateAgent(ctx, user.ID, &view, row, has)

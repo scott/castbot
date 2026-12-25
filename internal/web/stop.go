@@ -121,9 +121,7 @@ func (s *Server) stopJob(ctx context.Context, user store.User, row store.Run) ru
 }
 
 func (s *Server) cancelGuest(ctx context.Context, userID string, row store.Run) error {
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
+	h, _, _ := s.hostConfigForAgentID(ctx, userID, row.AgentID)
 	if h == nil {
 		return host.ErrCancel
 	}

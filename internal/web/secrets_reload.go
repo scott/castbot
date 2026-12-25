@@ -68,7 +68,7 @@ func (s *Server) reloadOne(ctx context.Context, userID, secretID, agentID string
 		s.noteReload(userID, agentID, secretID, "deferred")
 		return "deferred"
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	endpoint, token, credErr := s.store.VMCredentials(ctx, userID, agentID)
 	if h == nil || credErr != nil || endpoint == "" || token == "" || verr != nil || vm.State != "running" {
 		s.noteReload(userID, agentID, secretID, "idle")

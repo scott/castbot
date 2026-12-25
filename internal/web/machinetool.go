@@ -145,7 +145,7 @@ func (s *Server) pauseForTool(ctx context.Context, user store.User, agent store.
 	if err != nil {
 		return machineUnread, true
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		return wakeNoMachine, true
 	}
@@ -176,7 +176,7 @@ func (s *Server) wakeForTool(ctx context.Context, user store.User, agent store.A
 	if err != nil {
 		return machineUnread, true
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if h == nil || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		return wakeNoMachine, true
 	}
@@ -233,7 +233,7 @@ func (s *Server) retryForTool(ctx context.Context, user store.User, agent store.
 		return retryNotFailed, true
 	}
 	if has {
-		h, _, _ := s.hostConfig()
+		h, _, _ := s.hostConfigForVM(fresh, vm)
 		if h != nil && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 			s.deleteQuiet(h, vm.MicroVMID)
 		}
@@ -266,7 +266,7 @@ func (s *Server) refreshForTool(ctx context.Context, user store.User, agent stor
 		return "The machine could not be checked. It was not woken.", true
 	}
 	lead := s.machineSentence(ctx, user, agent)
-	checked := s.refreshCopy()
+	checked := s.refreshCopyFor(s.agentHostKind(agent, &vm))
 	if lead == "" {
 		return checked, false
 	}

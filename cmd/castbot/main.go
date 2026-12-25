@@ -210,66 +210,93 @@ func attachHost(app *web.Server, cfg config.Config) (func(context.Context), erro
 		log.Printf("trusted proxies: %d", len(nets))
 	}
 
-	if cfg.EffectiveHostBackend() == "docker" {
-		if strings.TrimSpace(cfg.Image) == "" {
-			log.Print("machine host stays off")
-			return noop, nil
+	var cleanups []func(context.Context)
+	stopAll := func(ctx context.Context) {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i](ctx)
 		}
-		// Keep browser-facing PublicURL decoupled from the internal container control URL.
-		app.SetPublicURL(cfg.PublicURL)
-		caDir := filepath.Join(filepath.Dir(cfg.DBPath), "docker-ca")
-		hostAddr := cfg.EffectiveDockerHostAddr()
-		bundle, err := ensureDockerTLS(caDir, hostAddr, time.Now)
-		if err != nil {
-			return noop, fmt.Errorf("docker tls setup failed: %w", err)
-		}
-		boundPort, stopTLS, err := startCastletTLS(cfg.EffectiveDockerControlAddr(), bundle.ServerCert, app.CastletHandler())
-		if err != nil {
-			return noop, fmt.Errorf("castlet tls listener failed: %w", err)
-		}
-		dh, err := host.NewDocker(host.DockerOptions{
-			Host:      cfg.DockerSocket,
-			Network:   cfg.DockerNetwork,
-			CAFile:    bundle.CACertPath,
-			HostAddr:  dockerExtraHost(hostAddr),
-			PauseMode: cfg.DockerPauseMode,
-		})
-		if err != nil {
-			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = stopTLS(shutCtx)
-			cancel()
-			return noop, fmt.Errorf("docker host did not start: %w", err)
-		}
-		controlURL := dockerControlURL(hostAddr, boundPort)
-		app.SetHost(dh, cfg.Image, controlURL)
-		log.Printf("machine host enabled (docker, control plane %s)", controlURL)
-		return func(ctx context.Context) {
-			if err := stopTLS(ctx); err != nil {
-				log.Print(err)
+	}
+	attachedMicroVM := false
+	attachedDocker := false
+
+	// DigitalOcean MicroVM backend: stays off until a token, an image, and an
+	// https public URL are all set. A partial set must not exit: the UI still serves.
+	if cfg.WantsMicroVM() {
+		if cfg.MachineToken != "" && cfg.Image != "" && cfg.PublicURL != "" {
+			u, err := url.Parse(cfg.PublicURL)
+			if err != nil || u.Host == "" || u.Scheme != "https" {
+				return noop, errors.New("machine host needs an https control plane URL")
 			}
-			_ = dh.Close()
-		}, nil
+			m, err := host.New(host.Options{Token: cfg.MachineToken})
+			if err != nil {
+				return noop, errors.New("machine host did not start")
+			}
+			app.AddHost(m, cfg.Image, cfg.PublicURL)
+			attachedMicroVM = true
+		} else if cfg.EffectiveHostBackend() == "digitalocean" && (cfg.MachineToken != "" || cfg.Image != "" || cfg.PublicURL != "") {
+			log.Print("machine host stays off")
+		} else if cfg.EffectiveHostBackend() == "both" && (cfg.MachineToken != "" || cfg.PublicURL != "") {
+			log.Print("digitalocean microvm host stays off")
+		}
 	}
 
-	// DigitalOcean MicroVM mode: the host stays off until a token, an image,
-	// and an https public URL are all set. A partial set must not exit: the UI still has to serve.
-	if cfg.MachineToken == "" || cfg.Image == "" || cfg.PublicURL == "" {
-		if cfg.MachineToken != "" || cfg.Image != "" || cfg.PublicURL != "" {
-			log.Print("machine host stays off")
+	if cfg.WantsDocker() {
+		if strings.TrimSpace(cfg.Image) == "" {
+			if !attachedMicroVM {
+				log.Print("machine host stays off")
+			}
+		} else {
+			// Keep browser-facing PublicURL decoupled from the internal container control URL.
+			app.SetPublicURL(cfg.PublicURL)
+			caDir := filepath.Join(filepath.Dir(cfg.DBPath), "docker-ca")
+			hostAddr := cfg.EffectiveDockerHostAddr()
+			bundle, err := ensureDockerTLS(caDir, hostAddr, time.Now)
+			if err != nil {
+				stopAll(context.Background())
+				return noop, fmt.Errorf("docker tls setup failed: %w", err)
+			}
+			boundPort, stopTLS, err := startCastletTLS(cfg.EffectiveDockerControlAddr(), bundle.ServerCert, app.CastletHandler())
+			if err != nil {
+				stopAll(context.Background())
+				return noop, fmt.Errorf("castlet tls listener failed: %w", err)
+			}
+			dh, err := host.NewDocker(host.DockerOptions{
+				Host:      cfg.DockerSocket,
+				Network:   cfg.DockerNetwork,
+				CAFile:    bundle.CACertPath,
+				HostAddr:  dockerExtraHost(hostAddr),
+				PauseMode: cfg.DockerPauseMode,
+			})
+			if err != nil {
+				shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = stopTLS(shutCtx)
+				cancel()
+				stopAll(context.Background())
+				return noop, fmt.Errorf("docker host did not start: %w", err)
+			}
+			controlURL := dockerControlURL(hostAddr, boundPort)
+			app.AddHost(dh, cfg.Image, controlURL)
+			attachedDocker = true
+			cleanups = append(cleanups, func(ctx context.Context) {
+				if err := stopTLS(ctx); err != nil {
+					log.Print(err)
+				}
+				_ = dh.Close()
+			})
+			if attachedMicroVM {
+				log.Printf("machine hosts enabled (microvm and docker, docker control plane %s)", controlURL)
+			} else {
+				log.Printf("machine host enabled (docker, control plane %s)", controlURL)
+			}
 		}
-		return noop, nil
 	}
-	u, err := url.Parse(cfg.PublicURL)
-	if err != nil || u.Host == "" || u.Scheme != "https" {
-		return noop, errors.New("machine host needs an https control plane URL")
+
+	if attachedMicroVM && attachedDocker {
+		app.SetDefaultHostKind(store.HostKindMicroVM)
+	} else if attachedMicroVM {
+		log.Printf("machine host enabled")
 	}
-	m, err := host.New(host.Options{Token: cfg.MachineToken})
-	if err != nil {
-		return noop, errors.New("machine host did not start")
-	}
-	app.SetHost(m, cfg.Image, cfg.PublicURL)
-	log.Printf("machine host enabled")
-	return noop, nil
+	return stopAll, nil
 }
 
 func openRuntime(cfg config.Config) (runtime.Client, func()) {

@@ -91,12 +91,18 @@ func markReplacing(p *page, id string) {
 
 func (s *Server) replaceView(ctx context.Context, user store.User, agent store.Agent, vm machineView, confirm bool) replaceView {
 	loc := userLocation(user.Timezone)
-	_, image, _ := s.hostConfig()
+	live, err := s.store.LiveVM(ctx, user.ID, agent.ID)
+	has := err == nil
+	var vmPtr *store.VM
+	if has {
+		vmPtr = &live
+	}
+	kind := s.agentHostKind(agent, vmPtr)
+	meta := s.hostMetaFor(kind)
+	_, image, _ := s.hostConfigFor(kind)
 	next := replace.ImageTag(image)
 	var out replaceView
 	out.NextTag = next
-	live, err := s.store.LiveVM(ctx, user.ID, agent.ID)
-	has := err == nil
 	if has && live.Image != "" {
 		out.HasImage = true
 		out.NowTag = replace.ImageTag(live.Image)
@@ -162,10 +168,10 @@ func (s *Server) replaceView(ctx context.Context, user store.User, agent store.A
 		out.Confirm = true
 		out.PausedNote = has && live.State == "paused"
 	}
-	if out.CanReplace && !s.hostMeta().CanResizeInPlace {
+	if out.CanReplace && !meta.CanResizeInPlace {
 		out.Upgrades = upgradeOffers(agent.Size)
 	}
-	if size, _ := ctx.Value(resizeKey{}).(string); size != "" && out.CanReplace && !s.hostMeta().CanResizeInPlace && host.Larger(agent.Size, size) {
+	if size, _ := ctx.Value(resizeKey{}).(string); size != "" && out.CanReplace && !meta.CanResizeInPlace && host.Larger(agent.Size, size) {
 		out.UpgradeConfirm = true
 		out.UpgradeSize = size
 		out.UpgradeLabel = sizeLabel(size)
@@ -472,7 +478,19 @@ func (s *Server) confirmResize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postResize(w http.ResponseWriter, r *http.Request) {
-	if s.hostMeta().CanResizeInPlace {
+	user, _, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	agent, err := s.store.GetAgent(r.Context(), user.ID, r.PathValue("id"))
+	if s.missing(w, err) {
+		return
+	}
+	var vmPtr *store.VM
+	if vm, verr := s.store.LiveVM(r.Context(), user.ID, agent.ID); verr == nil {
+		vmPtr = &vm
+	}
+	if s.hostMetaFor(s.agentHostKind(agent, vmPtr)).CanResizeInPlace {
 		s.postDockerResize(w, r)
 		return
 	}
@@ -488,13 +506,18 @@ func (s *Server) postDockerResize(w http.ResponseWriter, r *http.Request) {
 	if s.missing(w, err) {
 		return
 	}
-	meta := s.hostMeta()
+	vm, vmErr := s.store.LiveVM(r.Context(), user.ID, agent.ID)
+	var vmPtr *store.VM
+	if vmErr == nil {
+		vmPtr = &vm
+	}
+	kind := s.agentHostKind(agent, vmPtr)
+	meta := s.hostMetaFor(kind)
 	nextSize, cpu, memMiB, errMsg := parseFlexResourceForm(r.FormValue("cpu"), r.FormValue("memory_gib"), r.FormValue("size"), meta)
 	if errMsg != "" {
 		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, errMsg)
 		return
 	}
-	vm, vmErr := s.store.LiveVM(r.Context(), user.ID, agent.ID)
 	if errors.Is(vmErr, store.ErrNotFound) || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		if err := s.store.SetAgentSize(r.Context(), user.ID, agent.ID, nextSize); err != nil {
 			if s.missing(w, err) {
@@ -526,7 +549,7 @@ func (s *Server) postDockerResize(w http.ResponseWriter, r *http.Request) {
 		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusConflict, line)
 		return
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	resizer, ok := h.(host.Resizer)
 	if !ok {
 		s.renderChat(w, r, user, agent.ID, false, "machine", http.StatusBadRequest, "This machine host does not support in-place resize.")
@@ -580,7 +603,7 @@ func (s *Server) launchReplace(w http.ResponseWriter, r *http.Request, upgrade s
 		writeText(w, http.StatusConflict, "A replacement is already running.\n")
 		return
 	}
-	_, line, err := s.store.ReplacePrecheck(r.Context(), user.ID, agent.ID)
+	vm, line, err := s.store.ReplacePrecheck(r.Context(), user.ID, agent.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeText(w, http.StatusNotFound, "Not found\n")
@@ -593,7 +616,7 @@ func (s *Server) launchReplace(w http.ResponseWriter, r *http.Request, upgrade s
 		writeText(w, http.StatusConflict, line+"\n")
 		return
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigForVM(agent, vm)
 	if h == nil || image == "" || publicURL == "" {
 		writeText(w, http.StatusBadRequest, "No machine host is configured.\n")
 		return
@@ -657,14 +680,18 @@ func (s *Server) SetDataDir(dir string) {
 	s.mu.Unlock()
 }
 
+func (s *Server) resolveReplaceHost(ctx context.Context, userID, agentID string) host.AgentHost {
+	h, _, _ := s.hostConfigForAgentID(ctx, userID, agentID)
+	return h
+}
+
 // RecoverReplacements finishes or rolls back replaces that have gone stale.
 // A replace that is still heartbeating is left for its owner.
 func (s *Server) RecoverReplacements(ctx context.Context) {
-	h, _, _ := s.hostConfig()
-	if h == nil {
+	if !s.hasAnyHost() {
 		return
 	}
-	if err := replace.RecoverStale(ctx, s.store, h, replace.StaleAfter); err != nil {
+	if err := replace.RecoverStaleWith(ctx, s.store, s.resolveReplaceHost, replace.StaleAfter); err != nil {
 		log.Printf("replace recovery failed")
 	}
 }
@@ -678,11 +705,10 @@ func (s *Server) RetryReplaceDeletes(ctx context.Context) {
 			return
 		case <-time.After(delay):
 		}
-		h, _, _ := s.hostConfig()
-		if h != nil {
+		if s.hasAnyHost() {
 			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_ = replace.RetryDeletes(cctx, s.store, h)
-			_ = replace.RecoverStale(cctx, s.store, h, replace.StaleAfter)
+			_ = replace.RetryDeletesWith(cctx, s.store, s.resolveReplaceHost)
+			_ = replace.RecoverStaleWith(cctx, s.store, s.resolveReplaceHost, replace.StaleAfter)
 			cancel()
 		}
 		if delay < 60*time.Second {

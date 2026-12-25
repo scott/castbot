@@ -238,9 +238,9 @@ func (s *Store) ReplacePrecheck(ctx context.Context, userID, agentID string) (VM
 func lockLiveVM(ctx context.Context, tx *sql.Tx, userID, agentID string) (VM, error) {
 	var vm VM
 	var wake sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
+	err := tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
 FROM agent_vms WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL`, userID, agentID).
-		Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.State, &vm.Failure, &wake, &vm.CreatedAt, &vm.CreatedRunning)
+		Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.HostKind, &vm.State, &vm.Failure, &wake, &vm.CreatedAt, &vm.CreatedRunning)
 	if err != nil {
 		return VM{}, scanErr(err)
 	}
@@ -649,9 +649,9 @@ func (s *Store) SwitchReplacement(ctx context.Context, userID, id, token, health
 	if row.Step == "switched" || row.Step == "delete" {
 		return nil
 	}
-	var liveID string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM agent_vms WHERE id = ? AND user_id = ? AND agent_id = ? AND deleted_at IS NULL`,
-		row.OldVMID, userID, row.AgentID).Scan(&liveID)
+	var liveID, liveHostKind string
+	err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(host_kind, '') FROM agent_vms WHERE id = ? AND user_id = ? AND agent_id = ? AND deleted_at IS NULL`,
+		row.OldVMID, userID, row.AgentID).Scan(&liveID, &liveHostKind)
 	if err != nil {
 		return scanErr(err)
 	}
@@ -668,10 +668,10 @@ func (s *Store) SwitchReplacement(ctx context.Context, userID, id, token, health
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_vms(
-  id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure,
+  id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, host_kind, state, failure,
   agent_token, agent_token_hash, created_at, last_wake_at, created_running_at, observe_boot, state_gen, model_proxy)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, 1, 1)`,
-		row.NewVMID, row.WorkspaceID, userID, row.AgentID, row.NewMicro, row.NewName, row.NewEndpoint, row.NewImage, vmState,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, 1, 1)`,
+		row.NewVMID, row.WorkspaceID, userID, row.AgentID, row.NewMicro, row.NewName, row.NewEndpoint, row.NewImage, liveHostKind, vmState,
 		token, hash, stamp, stamp, stamp); err != nil {
 		return err
 	}
@@ -917,7 +917,7 @@ func (s *Store) BundleVersions(ctx context.Context, userID, agentID string) (cur
 // LiveMachines lists every live machine in this database. The admin list uses it.
 // It returns no tokens.
 func (s *Store) LiveMachines(ctx context.Context) ([]VM, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
+	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
 FROM agent_vms WHERE deleted_at IS NULL ORDER BY created_at`)
 	if err != nil {
 		return nil, err
@@ -926,7 +926,7 @@ FROM agent_vms WHERE deleted_at IS NULL ORDER BY created_at`)
 	var out []VM
 	for rows.Next() {
 		var vm VM
-		if err := rows.Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.State, &vm.Failure, &vm.LastWake, &vm.CreatedAt, &vm.CreatedRunning); err != nil {
+		if err := rows.Scan(&vm.ID, &vm.Workspace, &vm.UserID, &vm.AgentID, &vm.MicroVMID, &vm.Name, &vm.Endpoint, &vm.Image, &vm.HostKind, &vm.State, &vm.Failure, &vm.LastWake, &vm.CreatedAt, &vm.CreatedRunning); err != nil {
 			return nil, err
 		}
 		out = append(out, vm)

@@ -30,6 +30,7 @@ func TestInstallerMachineHostMenu(t *testing.T) {
 	want := []string{
 		"digitalocean\tDigitalOcean\ttoken\tcloud machines, needs an API token",
 		"docker\tDocker (this host)\tlocal\tlocal containers on this host, needs Docker",
+		"both\tBoth (DigitalOcean + Docker)\tboth\tchoose MicroVM or local Docker per agent",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("menu %q", got)

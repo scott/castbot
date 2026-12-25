@@ -71,9 +71,11 @@ A terminal explains each question. It asks for the account email, the
 display name, and a password of 12 to 1024 characters. It then asks for
 an optional public hostname and an optional machine host. The machine
 host is where agent machines run. The prompt says Machine host.
-DigitalOcean and Docker (this host) are supported. DigitalOcean asks for
-an API token, which is a personal access token. Docker runs agent
-containers on this host and works with or without a public hostname.
+DigitalOcean, Docker (this host), and Both (DigitalOcean + Docker) are
+supported. DigitalOcean asks for an API token, which is a personal access
+token. Docker runs agent containers on this host and works with or without
+a public hostname. Both enables both backends so you can choose MicroVM or
+a local Docker container per agent in the Advanced form.
 It then asks for an optional model provider and
 a model key. The prompt says Model provider. That list is OpenRouter,
 DigitalOcean, OpenAI, Anthropic, Google Gemini, xAI, and OpenCode Go. Choosing
@@ -96,7 +98,7 @@ Non-interactive settings:
   CASTBOT_ADMIN_NAME
   CASTBOT_ADMIN_PASSWORD
   CASTBOT_PUBLIC_HOST          optional hostname
-  CASTBOT_HOST                 optional machine host backend (digitalocean or docker)
+  CASTBOT_HOST                 optional machine host backend (digitalocean, docker, or both)
   CASTBOT_DO_TOKEN             optional DigitalOcean API token
   CASTBOT_DOCKER_SOCKET        optional Docker socket or host URI
   CASTBOT_DOCKER_NETWORK       optional Docker bridge network name
@@ -345,6 +347,7 @@ machine_host_lines() {
   cat <<'EOF'
 digitalocean	DigitalOcean	token	cloud machines, needs an API token
 docker	Docker (this host)	local	local containers on this host, needs Docker
+both	Both (DigitalOcean + Docker)	both	choose MicroVM or local Docker per agent
 EOF
 }
 # machine-hosts:end
@@ -419,6 +422,32 @@ ask_token() {
         say "Docker will be checked during setup. Make sure Docker is installed and running."
       fi
       return 0
+    fi
+    if [[ "$kind" == "both" && "$key" == "both" ]]; then
+      HOST_BACKEND="both"
+      say ""
+      say "Using DigitalOcean MicroVMs and Docker on this host. You can choose per agent when creating an agent."
+      if ! docker_bin_available; then
+        say "Docker will be checked during setup. Make sure Docker is installed and running."
+      fi
+      say ""
+      say "DigitalOcean API token"
+      say "In the DigitalOcean control panel this is a personal access token that can manage machines. It is stored on this host and is not printed."
+      picked=$(prompt_secret "DigitalOcean API token (press Enter to skip for now): ")
+      if [[ -z "$picked" ]]; then
+        TOKEN=""
+        unset picked
+        return 0
+      fi
+      if valid_token "$picked"; then
+        TOKEN=$picked
+        unset picked
+        return 0
+      fi
+      unset picked
+      say "The token must be one line, with no spaces."
+      try=$((try + 1))
+      continue
     fi
     if [[ "$kind" != "token" || "$key" != "digitalocean" ]]; then
       say "That machine host is not available yet."
@@ -731,8 +760,8 @@ read_settings() {
   HOST_BACKEND=${HOST_BACKEND,,}
   DOCKER_PAUSE_MODE=${DOCKER_PAUSE_MODE,,}
   case "$HOST_BACKEND" in
-    ""|digitalocean|docker) ;;
-    *) die "CASTBOT_HOST must be digitalocean or docker" ;;
+    ""|digitalocean|docker|both) ;;
+    *) die "CASTBOT_HOST must be digitalocean, docker, or both" ;;
   esac
   if ! valid_email "$EMAIL"; then
     die "email is missing or not valid"
@@ -786,10 +815,10 @@ read_settings() {
 }
 
 docker_host_active() {
-  if [[ "$HOST_BACKEND" == "docker" ]]; then
+  if [[ "$HOST_BACKEND" == "docker" || "$HOST_BACKEND" == "both" ]]; then
     return 0
   fi
-  if [[ -e "$ENV_FILE" ]] && grep -q '^CASTBOT_HOST=docker$' "$ENV_FILE"; then
+  if [[ -e "$ENV_FILE" ]] && grep -Eq '^CASTBOT_HOST=(docker|both)$' "$ENV_FILE"; then
     return 0
   fi
   return 1

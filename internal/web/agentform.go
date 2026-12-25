@@ -47,6 +47,15 @@ type agentForm struct {
 	AgentID                       string
 	Back, Job, KeyLine, Size      string
 	JobErr                        string
+	HostKind, HostLabel, HostErr  string
+	Hosts                         []hostChoice
+	MicroVMSizes                  []sizeChoice
+	HostCapacity                  string
+	HostCPU                       int
+	MaxMemoryGiB                  string
+	CPUInput, MemoryGiBInput      string
+	SizeErr                       string
+	Idles                         []idleChoice
 	Color, ColorErr, Letter       string
 	CanDelegate                   bool
 	SupportsBrowser               bool
@@ -55,6 +64,11 @@ type agentForm struct {
 	Idle                          int
 	Advanced, Prefill             bool
 	Scopes                        string
+}
+
+type hostChoice struct {
+	ID, Label, Note string
+	On, Disabled    bool
 }
 
 type toolField struct {
@@ -133,7 +147,8 @@ func (s *Server) formFromAgent(ctx context.Context, user store.User, agent store
 	f.Title = agent.Title
 	f.Job = agent.Description
 	f.CanDelegate = agent.CanDelegate
-	f.SupportsBrowser = s.supportsBrowser(agent.Size)
+	f.HostKind = agent.HostKind
+	f.SupportsBrowser = s.supportsBrowserFor(agent.HostKind, agent.Size)
 	if f.SupportsBrowser {
 		f.VisionSnapshots, _ = s.store.AgentVisionSnapshots(ctx, user.ID, agent.ID)
 	}
@@ -270,13 +285,37 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 		}
 	}
 	f, spec, avatar, mime, good := s.readForm(r, base)
-	meta := s.hostMeta()
+	rawHost := strings.TrimSpace(r.FormValue("host_kind"))
+	if rawHost == "" {
+		f.HostKind = s.defaultHostKind()
+	} else if norm, ok := store.NormalizeHostKind(rawHost); ok && norm != "" {
+		f.HostKind = norm
+	} else {
+		f.HostKind = s.defaultHostKind()
+		f.HostErr = "Choose DigitalOcean MicroVM or Docker container."
+		good = false
+	}
+	if good && s.hasConfiguredHost() && !s.hasHostKind(f.HostKind) {
+		f.HostErr = "That machine host is not configured on this server."
+		good = false
+	}
+	meta := s.hostMetaFor(f.HostKind)
 	rawSize := strings.TrimSpace(r.FormValue("size"))
 	if meta.FlexibleSizing {
-		if _, _, ok := host.ParseFlexSize(rawSize); ok {
-			f.Size = rawSize
+		f.CPUInput = strings.TrimSpace(r.FormValue("cpu"))
+		f.MemoryGiBInput = strings.TrimSpace(r.FormValue("memory_gib"))
+		sizeFallback := rawSize
+		if _, hasCPU := r.Form["cpu"]; hasCPU {
+			sizeFallback = ""
+		} else if _, hasMem := r.Form["memory_gib"]; hasMem {
+			sizeFallback = ""
+		}
+		parsedSize, _, _, sizeErr := parseFlexResourceForm(f.CPUInput, f.MemoryGiBInput, sizeFallback, meta)
+		if sizeErr != "" {
+			f.SizeErr = sizeErr
+			good = false
 		} else {
-			f.Size = host.UnlimitedSize
+			f.Size = parsedSize
 		}
 	} else {
 		switch rawSize {
@@ -304,7 +343,7 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 	if _, err := s.store.GetSection(r.Context(), user.ID, f.SectionID); s.missing(w, err) {
 		return
 	}
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigFor(f.HostKind)
 	hosted := h != nil && image != "" && publicURL != ""
 	if hosted {
 		if _, ok := s.userModelKey(r.Context(), user.ID, f.Model); !ok {
@@ -313,10 +352,14 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 			return
 		}
 	}
+	storedHostKind := ""
+	if hosted || rawHost != "" {
+		storedHostKind = f.HostKind
+	}
 	agent, _, err := s.store.CreateAgent(r.Context(), user.ID, store.AgentInput{
 		SectionID: f.SectionID, Name: f.Name, Title: f.Title, Description: f.Job, CanDelegate: f.CanDelegate,
 		Model: f.Model, FallbackModels: f.FallbackModels, Status: "draft", Color: f.Color,
-		IdleTimeout: f.Idle, Size: f.Size, PendingGreet: hosted,
+		IdleTimeout: f.Idle, Size: f.Size, HostKind: storedHostKind, PendingGreet: hosted,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -329,7 +372,7 @@ func (s *Server) saveNewAgent(w http.ResponseWriter, r *http.Request, user store
 		}
 		return
 	}
-	if s.supportsBrowser(f.Size) && f.VisionSnapshots {
+	if s.supportsBrowserFor(f.HostKind, f.Size) && f.VisionSnapshots {
 		_ = s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, true)
 	}
 	_, scopesPosted := r.Form["scopes"]
@@ -428,7 +471,7 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if s.supportsBrowser(agent.Size) {
+	if s.supportsBrowserFor(agent.HostKind, agent.Size) {
 		if err := s.store.SetAgentVisionSnapshots(r.Context(), user.ID, agent.ID, f.VisionSnapshots); err != nil {
 			if s.missing(w, err) {
 				return
@@ -1058,7 +1101,7 @@ func (s *Server) applyBundle(ctx context.Context, userID string, agent store.Age
 		}
 		return "starting", nil
 	}
-	h, _, _ := s.hostConfig()
+	h, _, _ := s.hostConfigForVM(agent, vm)
 	if h == nil {
 		return "saved", nil
 	}
@@ -1127,6 +1170,94 @@ func (s *Server) showForm(w http.ResponseWriter, r *http.Request, user store.Use
 	f.Pick = s.modelPick(r.Context(), user.ID, f.Model, "form")
 	f.Models = modelIDs(f.Pick)
 	f.FallbackSlots = s.buildFallbackSlots(r.Context(), user.ID, f.FallbackModels)
+	if !f.Editing {
+		s.populateMachineForm(&f)
+	}
 	p.AgentForm = f
 	s.render(w, status, "app", finish(p))
+}
+
+func hostKindLabel(kind string) string {
+	if kind == store.HostKindDocker {
+		return "Docker container (this server)"
+	}
+	return "MicroVM (DigitalOcean)"
+}
+
+func (s *Server) hostChoices(selected string) []hostChoice {
+	hasMicroVM := s.hasHostKind(store.HostKindMicroVM)
+	hasDocker := s.hasHostKind(store.HostKindDocker)
+	anyConfigured := hasMicroVM || hasDocker
+	dockerMeta := s.hostMetaFor(store.HostKindDocker)
+	dockerNote := "Isolated container on the CastBot control plane server with flexible CPU and memory limits."
+	if capText := hostCapacityText(dockerMeta); capText != "" {
+		dockerNote += " Host: " + capText + "."
+	}
+	if anyConfigured && !hasDocker {
+		dockerNote = "Not enabled on this server. Ask your administrator to enable local Docker on the control plane."
+	}
+	microNote := "Isolated cloud MicroVM on DigitalOcean with Small, Medium, or Large sizing."
+	if anyConfigured && !hasMicroVM {
+		microNote = "Not enabled on this server. Ask your administrator to connect DigitalOcean on the control plane."
+	}
+	return []hostChoice{
+		{
+			ID:       store.HostKindMicroVM,
+			Label:    hostKindLabel(store.HostKindMicroVM),
+			Note:     microNote,
+			On:       selected != store.HostKindDocker,
+			Disabled: anyConfigured && !hasMicroVM,
+		},
+		{
+			ID:       store.HostKindDocker,
+			Label:    hostKindLabel(store.HostKindDocker),
+			Note:     dockerNote,
+			On:       selected == store.HostKindDocker,
+			Disabled: anyConfigured && !hasDocker,
+		},
+	}
+}
+
+func (s *Server) populateMachineForm(f *agentForm) {
+	if norm, ok := store.NormalizeHostKind(f.HostKind); ok && norm != "" {
+		f.HostKind = norm
+	} else {
+		f.HostKind = s.defaultHostKind()
+	}
+	f.HostLabel = hostKindLabel(f.HostKind)
+	f.Hosts = s.hostChoices(f.HostKind)
+	dockerMeta := s.hostMetaFor(store.HostKindDocker)
+	f.HostCapacity = hostCapacityText(dockerMeta)
+	f.HostCPU = dockerMeta.HostCPU
+	f.MaxMemoryGiB = maxMemoryGiBInput(dockerMeta.HostMemoryMiB)
+	if f.HostKind == store.HostKindDocker {
+		if f.CPUInput == "" && f.MemoryGiBInput == "" && f.SizeErr == "" {
+			if f.Size == "" {
+				f.Size = host.UnlimitedSize
+			}
+			f.CPUInput, f.MemoryGiBInput = flexInputValues(f.Size)
+		}
+	}
+	microSize := createSize
+	if f.HostKind != store.HostKindDocker {
+		switch f.Size {
+		case "2:4096", "8:16384":
+			microSize = f.Size
+		default:
+			microSize = createSize
+		}
+	}
+	f.MicroVMSizes = []sizeChoice{
+		{createSize, "Small · 1 vCPU / 2 GiB · $0.039/h", microSize == createSize},
+		{"2:4096", "Medium · 2 vCPU / 4 GiB · $0.078/h", microSize == "2:4096"},
+		{"8:16384", "Large · 8 vCPU / 16 GiB · $0.312/h", microSize == "8:16384"},
+	}
+	if f.Idle == 0 {
+		f.Idle = createIdle
+	}
+	f.Idles = []idleChoice{
+		{900, "15 minutes", f.Idle == 900 || f.Idle == 0},
+		{300, "5 minutes", f.Idle == 300},
+		{3600, "1 hour", f.Idle == 3600},
+	}
 }

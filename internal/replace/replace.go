@@ -387,22 +387,32 @@ func (r *runner) create() error {
 	}
 	name := machineReplaceName(r.agent.Name, r.opt.AgentID)
 	cpu, mem := host.DefaultCPU, host.DefaultMemoryMiB
+	var cpuUnlim, memUnlim bool
 	size := r.agent.Size
 	if host.Larger(size, r.opt.UpgradeSize) {
 		size = r.opt.UpgradeSize
 	}
-	if c, m, ok := host.ParseSize(size); ok {
-		cpu, mem = c, m
-	}
 	region := host.DefaultRegion
+	flexible := false
 	if mp, ok := r.h.(host.MetaProvider); ok {
-		if label := strings.TrimSpace(mp.HostMeta().RegionLabel); label != "" {
+		meta := mp.HostMeta()
+		flexible = meta.FlexibleSizing
+		if label := strings.TrimSpace(meta.RegionLabel); label != "" {
 			region = label
 		}
+	}
+	if flexible {
+		if c, m, ok := host.ParseFlexSize(size); ok {
+			cpu, mem = c, m
+			cpuUnlim, memUnlim = c == 0, m == 0
+		}
+	} else if c, m, ok := host.ParseSize(size); ok {
+		cpu, mem = c, m
 	}
 	created, err := r.h.Create(r.ctx, host.CreateSpec{
 		Name: name, AgentID: r.opt.AgentID, Image: r.opt.Image,
 		Region: region, CPU: cpu, MemoryMiB: mem,
+		CPUUnlimited: cpuUnlim, MemoryUnlimited: memUnlim,
 		Idle: idle, HTTPPort: host.DefaultHTTPPort,
 		ControlURL: r.opt.PublicURL, Bootstrap: boot,
 		Tags: []string{host.InstanceTag(inst), host.ReplaceTag(r.row.ID)},
@@ -1004,29 +1014,41 @@ func machineReplaceName(agentName, agentID string) string {
 	return host.MachineName(agentName, agentID) + "-r" + hex.EncodeToString(b[:])
 }
 
+// HostResolver selects the AgentHost responsible for one replacement row.
+type HostResolver func(ctx context.Context, userID, agentID string) host.AgentHost
+
 // Recover rolls back a replace that stopped before the switch, and finishes
 // one that stopped after it. A missing host leaves the rows for the next start.
 func Recover(ctx context.Context, st *store.Store, h host.AgentHost) error {
 	if st == nil || h == nil {
 		return nil
 	}
+	resolve := func(context.Context, string, string) host.AgentHost { return h }
 	rows, err := st.RunningReplacements(ctx)
 	if err != nil {
 		return err
 	}
-	if err := recoverRows(ctx, st, h, rows); err != nil {
+	if err := recoverRowsWith(ctx, st, resolve, rows); err != nil {
 		return err
 	}
-	if err := RetryCleanups(ctx, st, h); err != nil {
+	if err := RetryCleanupsWith(ctx, st, resolve); err != nil {
 		return err
 	}
-	return RetryDeletes(ctx, st, h)
+	return RetryDeletesWith(ctx, st, resolve)
 }
 
 // RecoverStale is the periodic pass. A row still being heartbeated is left alone.
 // A cleanup that already failed is retried even when the row is fresh.
 func RecoverStale(ctx context.Context, st *store.Store, h host.AgentHost, stale time.Duration) error {
 	if st == nil || h == nil {
+		return nil
+	}
+	return RecoverStaleWith(ctx, st, func(context.Context, string, string) host.AgentHost { return h }, stale)
+}
+
+// RecoverStaleWith runs RecoverStale resolving each agent's host dynamically.
+func RecoverStaleWith(ctx context.Context, st *store.Store, resolve HostResolver, stale time.Duration) error {
+	if st == nil || resolve == nil {
 		return nil
 	}
 	if stale <= 0 {
@@ -1042,17 +1064,21 @@ func RecoverStale(ctx context.Context, st *store.Store, h host.AgentHost, stale 
 			due = append(due, row)
 		}
 	}
-	if err := recoverRows(ctx, st, h, due); err != nil {
+	if err := recoverRowsWith(ctx, st, resolve, due); err != nil {
 		return err
 	}
-	if err := RetryCleanups(ctx, st, h); err != nil {
+	if err := RetryCleanupsWith(ctx, st, resolve); err != nil {
 		return err
 	}
-	return RetryDeletes(ctx, st, h)
+	return RetryDeletesWith(ctx, st, resolve)
 }
 
-func recoverRows(ctx context.Context, st *store.Store, h host.AgentHost, rows []store.Replacement) error {
+func recoverRowsWith(ctx context.Context, st *store.Store, resolve HostResolver, rows []store.Replacement) error {
 	for _, row := range rows {
+		h := resolve(ctx, row.UserID, row.AgentID)
+		if h == nil {
+			continue
+		}
 		if row.Step == "switched" || row.Step == "delete" {
 			if err := finishDelete(ctx, st, h, row); err != nil {
 				return err
@@ -1085,11 +1111,23 @@ func RetryDeletes(ctx context.Context, st *store.Store, h host.AgentHost) error 
 	if st == nil || h == nil {
 		return nil
 	}
+	return RetryDeletesWith(ctx, st, func(context.Context, string, string) host.AgentHost { return h })
+}
+
+// RetryDeletesWith retries pending deletes resolving each agent's host dynamically.
+func RetryDeletesWith(ctx context.Context, st *store.Store, resolve HostResolver) error {
+	if st == nil || resolve == nil {
+		return nil
+	}
 	rows, err := st.PendingDeletes(ctx)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
+		h := resolve(ctx, row.UserID, row.AgentID)
+		if h == nil {
+			continue
+		}
 		ok, gone := deleteMachine(ctx, h, row.OldMicro, row.AgentID, "")
 		if ok || gone {
 			_ = st.ClearDeletePending(ctx, row.UserID, row.ID)
@@ -1167,6 +1205,14 @@ func RetryCleanups(ctx context.Context, st *store.Store, h host.AgentHost) error
 	if st == nil || h == nil {
 		return nil
 	}
+	return RetryCleanupsWith(ctx, st, func(context.Context, string, string) host.AgentHost { return h })
+}
+
+// RetryCleanupsWith retries failed replace cleanups resolving each agent's host dynamically.
+func RetryCleanupsWith(ctx context.Context, st *store.Store, resolve HostResolver) error {
+	if st == nil || resolve == nil {
+		return nil
+	}
 	expired, err := st.ExpiredCleanups(ctx)
 	if err != nil {
 		return err
@@ -1182,6 +1228,10 @@ func RetryCleanups(ctx context.Context, st *store.Store, h host.AgentHost) error
 		return err
 	}
 	for _, row := range due {
+		h := resolve(ctx, row.UserID, row.AgentID)
+		if h == nil {
+			continue
+		}
 		ok, gone := removeNewMachine(ctx, h, row.NewMicro, row.AgentID, host.ReplaceTag(row.ID))
 		if ok || gone {
 			_ = st.ClearCleanup(ctx, row.UserID, row.ID)

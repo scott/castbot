@@ -60,6 +60,8 @@ type Server struct {
 	machine      host.AgentHost
 	image        string
 	controlURL   string
+	defaultHost  string
+	hosts        map[string]hostBinding
 	publicURL    string
 	publicURLSet bool
 	dataDir      string
@@ -351,17 +353,111 @@ func (s *Server) SetPublicURL(raw string) {
 	s.mu.Unlock()
 }
 
-// SetHost attaches a machine host. image is the one shared runtime image.
-// controlURL is the https control plane address written into the machine.
-// If SetPublicURL has not been called, publicURL defaults to controlURL.
-// Call this before serving.
+type hostBinding struct {
+	kind       string
+	host       host.AgentHost
+	image      string
+	controlURL string
+}
+
+func hostKindOf(h host.AgentHost) string {
+	if mp, ok := h.(host.MetaProvider); ok {
+		if k, valid := store.NormalizeHostKind(mp.HostMeta().Kind); valid && k != "" {
+			return k
+		}
+	}
+	return store.HostKindMicroVM
+}
+
+func hostMetaOf(h host.AgentHost) host.HostInfo {
+	if mp, ok := h.(host.MetaProvider); ok {
+		meta := mp.HostMeta()
+		if meta.Kind == "" {
+			meta.Kind = store.HostKindMicroVM
+		}
+		if meta.RegionLabel == "" {
+			if meta.Kind == store.HostKindDocker {
+				meta.RegionLabel = "Docker"
+			} else {
+				meta.RegionLabel = host.DefaultRegion
+			}
+		}
+		return meta
+	}
+	return host.HostInfo{
+		Kind:        store.HostKindMicroVM,
+		RegionLabel: host.DefaultRegion,
+		ShowPricing: true,
+	}
+}
+
+// SetHost attaches a single machine host, replacing any previously attached hosts.
+// image is the shared runtime image. controlURL is the https control plane
+// address written into the machine. If SetPublicURL has not been called,
+// publicURL defaults to controlURL. Call this before serving.
 func (s *Server) SetHost(h host.AgentHost, image, controlURL string) {
 	s.mu.Lock()
+	img := strings.TrimSpace(image)
+	ctrl := strings.TrimRight(strings.TrimSpace(controlURL), "/")
 	s.machine = h
-	s.image = strings.TrimSpace(image)
-	s.controlURL = strings.TrimRight(strings.TrimSpace(controlURL), "/")
+	s.image = img
+	s.controlURL = ctrl
+	if h == nil {
+		s.defaultHost = ""
+		s.hosts = nil
+	} else {
+		kind := hostKindOf(h)
+		s.defaultHost = kind
+		s.hosts = map[string]hostBinding{
+			kind: {kind: kind, host: h, image: img, controlURL: ctrl},
+		}
+	}
 	if !s.publicURLSet {
-		s.publicURL = s.controlURL
+		s.publicURL = ctrl
+	}
+	s.mu.Unlock()
+}
+
+// AddHost registers an additional machine host backend ("microvm" or "docker")
+// without replacing other attached backends. The first attached host becomes
+// the default unless SetDefaultHostKind is called.
+func (s *Server) AddHost(h host.AgentHost, image, controlURL string) {
+	if h == nil {
+		return
+	}
+	s.mu.Lock()
+	img := strings.TrimSpace(image)
+	ctrl := strings.TrimRight(strings.TrimSpace(controlURL), "/")
+	kind := hostKindOf(h)
+	if s.hosts == nil {
+		s.hosts = map[string]hostBinding{}
+	}
+	s.hosts[kind] = hostBinding{kind: kind, host: h, image: img, controlURL: ctrl}
+	if s.machine == nil || s.defaultHost == "" || s.defaultHost == kind {
+		s.machine = h
+		s.image = img
+		s.controlURL = ctrl
+		s.defaultHost = kind
+	}
+	if !s.publicURLSet && (s.publicURL == "" || kind == store.HostKindMicroVM) {
+		s.publicURL = ctrl
+	}
+	s.mu.Unlock()
+}
+
+// SetDefaultHostKind selects which attached backend is the default for new
+// agents when a caller does not specify one.
+func (s *Server) SetDefaultHostKind(rawKind string) {
+	kind, ok := store.NormalizeHostKind(rawKind)
+	if !ok || kind == "" {
+		return
+	}
+	s.mu.Lock()
+	if b, found := s.hosts[kind]; found && b.host != nil {
+		s.defaultHost = kind
+		s.machine = b.host
+		s.image = b.image
+		s.controlURL = b.controlURL
 	}
 	s.mu.Unlock()
 }
@@ -402,55 +498,197 @@ func (s *Server) hostConfig() (host.AgentHost, string, string) {
 	return s.machine, s.image, s.controlURL
 }
 
-func (s *Server) hostMeta() host.HostInfo {
+func (s *Server) hostConfigFor(rawKind string) (host.AgentHost, string, string) {
+	kind, ok := store.NormalizeHostKind(rawKind)
+	if !ok {
+		return nil, "", ""
+	}
 	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
-	if mp, ok := h.(host.MetaProvider); ok {
-		meta := mp.HostMeta()
-		if meta.Kind == "" {
-			meta.Kind = "microvm"
+	defer s.mu.Unlock()
+	if kind == "" {
+		return s.machine, s.image, s.controlURL
+	}
+	if b, found := s.hosts[kind]; found && b.host != nil {
+		return b.host, b.image, b.controlURL
+	}
+	return nil, "", ""
+}
+
+func (s *Server) hostConfigForAgent(agent store.Agent) (host.AgentHost, string, string) {
+	return s.hostConfigFor(agent.HostKind)
+}
+
+func (s *Server) hostConfigForVM(agent store.Agent, vm store.VM) (host.AgentHost, string, string) {
+	if vm.HostKind != "" {
+		return s.hostConfigFor(vm.HostKind)
+	}
+	return s.hostConfigFor(agent.HostKind)
+}
+
+func (s *Server) hostConfigForAgentID(ctx context.Context, userID, agentID string) (host.AgentHost, string, string) {
+	if vm, err := s.store.LiveVM(ctx, userID, agentID); err == nil && vm.HostKind != "" {
+		return s.hostConfigFor(vm.HostKind)
+	}
+	if agent, err := s.store.GetAgent(ctx, userID, agentID); err == nil && agent.HostKind != "" {
+		return s.hostConfigFor(agent.HostKind)
+	}
+	return s.hostConfig()
+}
+
+func (s *Server) defaultHostKind() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.defaultHost != "" {
+		return s.defaultHost
+	}
+	if s.machine != nil {
+		return hostKindOf(s.machine)
+	}
+	return store.HostKindMicroVM
+}
+
+func (s *Server) agentHostKind(agent store.Agent, vm *store.VM) string {
+	if vm != nil && vm.HostKind != "" {
+		return vm.HostKind
+	}
+	if agent.HostKind != "" {
+		return agent.HostKind
+	}
+	return s.defaultHostKind()
+}
+
+func (s *Server) allHosts() []hostBinding {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.hosts) == 0 {
+		if s.machine == nil {
+			return nil
 		}
-		if meta.RegionLabel == "" {
-			meta.RegionLabel = host.DefaultRegion
+		return []hostBinding{{kind: hostKindOf(s.machine), host: s.machine, image: s.image, controlURL: s.controlURL}}
+	}
+	out := make([]hostBinding, 0, len(s.hosts))
+	for _, kind := range []string{store.HostKindMicroVM, store.HostKindDocker} {
+		if b, ok := s.hosts[kind]; ok && b.host != nil {
+			out = append(out, b)
 		}
-		return meta
+	}
+	return out
+}
+
+func (s *Server) availableHosts() []hostBinding {
+	all := s.allHosts()
+	out := make([]hostBinding, 0, len(all))
+	for _, b := range all {
+		if b.host != nil && b.image != "" && b.controlURL != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (s *Server) hasAnyHost() bool {
+	return len(s.allHosts()) > 0
+}
+
+func (s *Server) hasConfiguredHost() bool {
+	return len(s.availableHosts()) > 0
+}
+
+func (s *Server) hasHostKind(rawKind string) bool {
+	h, img, ctrl := s.hostConfigFor(rawKind)
+	return h != nil && img != "" && ctrl != ""
+}
+
+func (s *Server) hasMultipleHosts() bool {
+	return len(s.availableHosts()) > 1
+}
+
+func (s *Server) hostMeta() host.HostInfo {
+	return s.hostMetaFor("")
+}
+
+func (s *Server) hostMetaFor(rawKind string) host.HostInfo {
+	kind, ok := store.NormalizeHostKind(rawKind)
+	if !ok {
+		return host.HostInfo{Kind: store.HostKindMicroVM, RegionLabel: host.DefaultRegion, ShowPricing: true}
+	}
+	if kind == "" {
+		s.mu.Lock()
+		h := s.machine
+		s.mu.Unlock()
+		return hostMetaOf(h)
+	}
+	if h, _, _ := s.hostConfigFor(kind); h != nil {
+		return hostMetaOf(h)
+	}
+	if kind == store.HostKindDocker {
+		return host.HostInfo{
+			Kind:             store.HostKindDocker,
+			RegionLabel:      "Docker",
+			ShowPricing:      false,
+			FlexibleSizing:   true,
+			CanResizeInPlace: true,
+		}
 	}
 	return host.HostInfo{
-		Kind:        "microvm",
+		Kind:        store.HostKindMicroVM,
 		RegionLabel: host.DefaultRegion,
 		ShowPricing: true,
 	}
 }
 
 func (s *Server) refreshCopy() string {
-	if s.hostMeta().Kind == "docker" {
+	return s.refreshCopyFor("")
+}
+
+func (s *Server) refreshCopyFor(kind string) string {
+	if s.hostMetaFor(kind).Kind == store.HostKindDocker {
 		return "Checks the container with Docker. This does not wake it."
 	}
 	return refreshChecked
 }
 
 func (s *Server) machineStateCopy() string {
-	if s.hostMeta().Kind == "docker" {
+	return s.machineStateCopyFor("")
+}
+
+func (s *Server) machineStateCopyFor(kind string) string {
+	if s.hostMetaFor(kind).Kind == store.HostKindDocker {
 		return "State from Docker. Checking it does not wake the machine."
 	}
 	return "State from the cloud API. Checking it does not wake the machine."
 }
 
 func (s *Server) supportsBrowser(size string) bool {
-	return host.SupportsBrowserFor(size, s.hostMeta().HostMemoryMiB)
+	return s.supportsBrowserFor("", size)
+}
+
+func (s *Server) supportsBrowserFor(kind, size string) bool {
+	return host.SupportsBrowserFor(size, s.hostMetaFor(kind).HostMemoryMiB)
 }
 
 func (s *Server) supportsDesktop(size string) bool {
-	return host.SupportsDesktopFor(size, s.hostMeta().HostMemoryMiB)
+	return s.supportsDesktopFor("", size)
+}
+
+func (s *Server) supportsDesktopFor(kind, size string) bool {
+	return host.SupportsDesktopFor(size, s.hostMetaFor(kind).HostMemoryMiB)
 }
 
 func (s *Server) isBrowserOnly(size string) bool {
-	return s.supportsBrowser(size) && !s.supportsDesktop(size)
+	return s.isBrowserOnlyFor("", size)
+}
+
+func (s *Server) isBrowserOnlyFor(kind, size string) bool {
+	return s.supportsBrowserFor(kind, size) && !s.supportsDesktopFor(kind, size)
 }
 
 func (s *Server) defaultNewAgentSize() string {
-	if s.hostMeta().FlexibleSizing {
+	return s.defaultNewAgentSizeFor("")
+}
+
+func (s *Server) defaultNewAgentSizeFor(kind string) string {
+	if s.hostMetaFor(kind).FlexibleSizing {
 		return host.UnlimitedSize
 	}
 	return createSize
@@ -1214,6 +1452,12 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 		if p.HostCapacity == "" {
 			p.HostCapacity = hostCapacityText(meta)
 		}
+	}
+	p.HasMultipleHosts = s.hasMultipleHosts()
+	p.HasMicroVMHost = s.hasHostKind(store.HostKindMicroVM)
+	p.HasDockerHost = s.hasHostKind(store.HostKindDocker)
+	if p.HasDockerHost && p.DockerCapacity == "" {
+		p.DockerCapacity = hostCapacityText(s.hostMetaFor(store.HostKindDocker))
 	}
 	buf := getRenderBuf()
 	defer putRenderBuf(buf)

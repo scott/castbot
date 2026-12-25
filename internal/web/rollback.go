@@ -65,7 +65,7 @@ func (s *Server) postRollback(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusConflict, "This agent is already on that runtime.\n")
 		return
 	}
-	h, _, publicURL := s.hostConfig()
+	h, _, publicURL := s.hostConfigForVM(agent, live)
 	if h == nil || publicURL == "" || rb.Image == "" {
 		writeText(w, http.StatusBadRequest, "No machine host is configured.\n")
 		return

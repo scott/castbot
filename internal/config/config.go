@@ -246,10 +246,10 @@ func LoadFile(path string) (Config, error) {
 		hostBackend = strings.ToLower(strings.TrimSpace(v))
 	}
 	switch hostBackend {
-	case "", "digitalocean", "docker":
+	case "", "digitalocean", "docker", "both":
 		cfg.HostBackend = hostBackend
 	default:
-		return Config{}, errors.New("CASTBOT_HOST must be digitalocean or docker")
+		return Config{}, errors.New("CASTBOT_HOST must be digitalocean, docker, or both")
 	}
 
 	cfg.DockerSocket = strings.TrimSpace(vals["CASTBOT_DOCKER_SOCKET"])
@@ -353,13 +353,29 @@ func (c Config) RejectDevEcho() error {
 	}
 }
 
-// EffectiveHostBackend returns the active host backend name ("digitalocean" or "docker").
+// EffectiveHostBackend returns the active host backend mode ("digitalocean", "docker", or "both").
 // An empty HostBackend defaults to "digitalocean" for backwards compatibility.
 func (c Config) EffectiveHostBackend() string {
-	if strings.EqualFold(strings.TrimSpace(c.HostBackend), "docker") {
+	switch strings.ToLower(strings.TrimSpace(c.HostBackend)) {
+	case "docker":
 		return "docker"
+	case "both":
+		return "both"
+	default:
+		return "digitalocean"
 	}
-	return "digitalocean"
+}
+
+// WantsMicroVM reports whether the DigitalOcean MicroVM host backend is enabled.
+func (c Config) WantsMicroVM() bool {
+	b := c.EffectiveHostBackend()
+	return b == "digitalocean" || b == "both"
+}
+
+// WantsDocker reports whether the local Docker host backend is enabled.
+func (c Config) WantsDocker() bool {
+	b := c.EffectiveHostBackend()
+	return b == "docker" || b == "both"
 }
 
 // EffectiveDockerControlAddr returns the bind address for the internal castlet TLS listener.

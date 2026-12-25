@@ -69,7 +69,11 @@ func listMachines(ctx context.Context, st *store.Store, image string, out io.Wri
 			continue
 		}
 		tag := replace.ImageTag(vm.Image)
-		line := agent.Name + "  " + vm.State + "  " + tag
+		line := agent.Name + "  "
+		if vm.HostKind != "" {
+			line += vm.HostKind + "  "
+		}
+		line += vm.State + "  " + tag
 		if target != "" && tag != target {
 			line += "  update available"
 		}
@@ -124,24 +128,64 @@ func adminReplace(args []string) int {
 		fmt.Fprintln(os.Stderr, "The name did not match.")
 		return 1
 	}
-	if cfg.MachineToken == "" || cfg.Image == "" || cfg.PublicURL == "" {
-		fmt.Fprintln(os.Stderr, "No machine host is configured.")
-		return 1
-	}
-	m, err := newMachineHost(host.Options{Token: cfg.MachineToken})
+	vm, _ := st.LiveVM(ctx, agent.UserID, agent.ID)
+	m, controlURL, cleanup, err := adminHostForAgent(cfg, agent, vm)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "machine host did not start")
+		fmt.Fprintln(os.Stderr, err.Error())
 		return 1
 	}
+	defer cleanup()
 	return runReplace(ctx, st, m, replace.Options{
 		UserID: agent.UserID, AgentID: agent.ID,
 		ActorKind: "cli", ActorID: "cli", Actor: "cli",
-		Image: cfg.Image, PublicURL: cfg.PublicURL, NoCopy: *noCopy,
+		Image: cfg.Image, PublicURL: controlURL, NoCopy: *noCopy,
 		DataDir: dataDir(cfg.DBPath),
 		Progress: func(title string) {
 			fmt.Fprintln(os.Stdout, title)
 		},
 	}, os.Stdout)
+}
+
+func adminHostForAgent(cfg config.Config, agent store.Agent, vm store.VM) (host.AgentHost, string, func(), error) {
+	noop := func() {}
+	kind := vm.HostKind
+	if kind == "" {
+		kind = agent.HostKind
+	}
+	if kind == "" && cfg.EffectiveHostBackend() == "docker" {
+		kind = store.HostKindDocker
+	}
+	if kind == store.HostKindDocker {
+		if cfg.Image == "" {
+			return nil, "", noop, errors.New("No machine host is configured.")
+		}
+		caDir := dataDir(cfg.DBPath)
+		if caDir == "" {
+			caDir = "."
+		}
+		caFile := caDir + "/docker-ca/ca.pem"
+		hostAddr := cfg.EffectiveDockerHostAddr()
+		dh, err := host.NewDocker(host.DockerOptions{
+			Host:              cfg.DockerSocket,
+			Network:           cfg.DockerNetwork,
+			CAFile:            caFile,
+			HostAddr:          dockerExtraHost(hostAddr),
+			PauseMode:         cfg.DockerPauseMode,
+			IdleSweepInterval: -1,
+		})
+		if err != nil {
+			return nil, "", noop, errors.New("machine host did not start")
+		}
+		return dh, dockerControlURL(hostAddr, cfg.DockerControlPort), func() { _ = dh.Close() }, nil
+	}
+	if cfg.MachineToken == "" || cfg.Image == "" || cfg.PublicURL == "" {
+		return nil, "", noop, errors.New("No machine host is configured.")
+	}
+	m, err := newMachineHost(host.Options{Token: cfg.MachineToken})
+	if err != nil {
+		return nil, "", noop, errors.New("machine host did not start")
+	}
+	return m, cfg.PublicURL, noop, nil
 }
 
 func printPlan(ctx context.Context, st *store.Store, agent store.Agent, image string, out io.Writer) int {
@@ -276,19 +320,17 @@ func adminRollback(args []string) int {
 		fmt.Fprintln(os.Stderr, "The name did not match.")
 		return 1
 	}
-	if cfg.MachineToken == "" || cfg.PublicURL == "" {
-		fmt.Fprintln(os.Stderr, "No machine host is configured.")
-		return 1
-	}
-	m, err := newMachineHost(host.Options{Token: cfg.MachineToken})
+	vm, _ := st.LiveVM(ctx, agent.UserID, agent.ID)
+	m, controlURL, cleanup, err := adminHostForAgent(cfg, agent, vm)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "machine host did not start")
+		fmt.Fprintln(os.Stderr, err.Error())
 		return 1
 	}
+	defer cleanup()
 	return runReplace(ctx, st, m, replace.Options{
 		UserID: agent.UserID, AgentID: agent.ID,
 		ActorKind: "cli", ActorID: "cli", Actor: "cli",
-		Image: rb.Image, PublicURL: cfg.PublicURL,
+		Image: rb.Image, PublicURL: controlURL,
 		DataDir: dataDir(cfg.DBPath),
 		Progress: func(title string) {
 			fmt.Fprintln(os.Stdout, title)

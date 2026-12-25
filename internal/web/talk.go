@@ -386,10 +386,7 @@ func (s *Server) prepareSpecialist(ctx context.Context, userID string, batch sto
 // when the account is already at its machine cap. A live machine uses the
 // same wake path as a human send. A missing host is the dev stand-in.
 func (s *Server) blockSpecialist(ctx context.Context, userID, agentID string) (string, bool) {
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
-	if h == nil {
+	if !s.hasAnyHost() {
 		return "", false
 	}
 	_, err := s.store.LiveVM(ctx, userID, agentID)

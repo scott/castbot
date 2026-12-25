@@ -50,7 +50,7 @@ func (s *Server) bootBudget() time.Duration {
 }
 
 func (s *Server) launchNewAgent(ctx context.Context, userID string, agent store.Agent) error {
-	h, image, publicURL := s.hostConfig()
+	h, image, publicURL := s.hostConfigForAgent(agent)
 	if h == nil || image == "" || publicURL == "" {
 		return errNoHost
 	}
@@ -62,8 +62,12 @@ func (s *Server) launchNewAgent(ctx context.Context, userID string, agent store.
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if _, err := s.store.BeginVM(ctx, userID, agent.ID, host.MachineName(agent.Name, agent.ID), image); err != nil {
+	kind := hostKindOf(h)
+	if _, err := s.store.BeginVMOnHost(ctx, userID, agent.ID, host.MachineName(agent.Name, agent.ID), image, kind); err != nil {
 		return err
+	}
+	if agent.HostKind == "" {
+		agent.HostKind = kind
 	}
 	s.noteVM(ctx, userID, agent.ID, "", store.EventCreateRequested, 0)
 	s.prov.Add(1)
@@ -437,7 +441,7 @@ func (s *Server) retryBoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if vm, err := s.store.LiveVM(r.Context(), user.ID, agent.ID); err == nil {
-		h, _, _ := s.hostConfig()
+		h, _, _ := s.hostConfigForVM(agent, vm)
 		if h != nil && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
 			s.deleteQuiet(h, vm.MicroVMID)
 		}

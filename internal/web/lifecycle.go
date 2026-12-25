@@ -71,7 +71,12 @@ func (s *Server) kickProbe(userID, agentID string) {
 		if !ok {
 			return
 		}
-		h, _, _ := s.hostConfig()
+		var h host.AgentHost
+		if vm.HostKind != "" {
+			h, _, _ = s.hostConfigFor(vm.HostKind)
+		} else {
+			h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+		}
 		if h == nil {
 			return
 		}
@@ -249,13 +254,8 @@ func reconcileKind(err error) string {
 // reconcileOnce copies a paused list result onto rows that still say running.
 // One list call covers every row. It does not call Status, Wake, or the guest.
 func (s *Server) reconcileOnce(ctx context.Context) error {
-	s.mu.Lock()
-	h := s.machine
-	s.mu.Unlock()
-	lister, ok := h.(interface {
-		List(context.Context) ([]host.Machine, error)
-	})
-	if !ok || h == nil {
+	bindings := s.allHosts()
+	if len(bindings) == 0 {
 		return nil
 	}
 	rows, err := s.store.RunningVMs(ctx)
@@ -265,28 +265,56 @@ func (s *Server) reconcileOnce(ctx context.Context) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	listed, err := lister.List(ctx)
-	if err != nil {
-		return err
-	}
-	byID := map[string]host.Machine{}
-	for _, vm := range listed {
-		if vm.ID != "" {
-			byID[vm.ID] = vm
-		}
-	}
+	defaultKind := s.defaultHostKind()
+	byKind := map[string][]store.VM{}
 	for _, row := range rows {
-		got, ok := byID[row.MicroVMID]
-		if !ok || got.State != "paused" {
+		kind := row.HostKind
+		if kind == "" {
+			kind = defaultKind
+		}
+		byKind[kind] = append(byKind[kind], row)
+	}
+	var firstErr error
+	for _, b := range bindings {
+		kindRows := byKind[b.kind]
+		if len(kindRows) == 0 {
 			continue
 		}
-		changed, err := s.store.MarkPausedIfUnchanged(ctx, row.UserID, row.AgentID, row.MicroVMID, row.StateGen, got.Endpoint)
+		lister, ok := b.host.(interface {
+			List(context.Context) ([]host.Machine, error)
+		})
+		if !ok || b.host == nil {
+			continue
+		}
+		listed, err := lister.List(ctx)
 		if err != nil {
-			return err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		if changed {
-			s.noteVM(ctx, row.UserID, row.AgentID, row.MicroVMID, store.EventPauseObserved, 0)
+		byID := map[string]host.Machine{}
+		for _, vm := range listed {
+			if vm.ID != "" {
+				byID[vm.ID] = vm
+			}
 		}
+		for _, row := range kindRows {
+			got, ok := byID[row.MicroVMID]
+			if !ok || got.State != "paused" {
+				continue
+			}
+			changed, err := s.store.MarkPausedIfUnchanged(ctx, row.UserID, row.AgentID, row.MicroVMID, row.StateGen, got.Endpoint)
+			if err != nil {
+				return err
+			}
+			if changed {
+				s.noteVM(ctx, row.UserID, row.AgentID, row.MicroVMID, store.EventPauseObserved, 0)
+			}
+		}
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 	for _, row := range rows {
 		s.maybeGreet(ctx, row.UserID, row.AgentID)
