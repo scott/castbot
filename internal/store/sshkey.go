@@ -119,7 +119,7 @@ func (s *Store) SetConnectionSSHRemote(ctx context.Context, userID, connection, 
 		return err
 	}
 	var current string
-	err = s.db.QueryRowContext(ctx, `SELECT fingerprint FROM connection_ssh_keys WHERE user_id = ? AND workspace_id = ? AND connection = ?`, userID, user.WorkspaceID, connection).Scan(&current)
+	err = s.readDB().QueryRowContext(ctx, `SELECT fingerprint FROM connection_ssh_keys WHERE user_id = ? AND workspace_id = ? AND connection = ?`, userID, user.WorkspaceID, connection).Scan(&current)
 	if err != nil {
 		return scanErr(err)
 	}
@@ -145,7 +145,7 @@ func (s *Store) ConnectionSSHKey(ctx context.Context, userID, connection string)
 		return ConnectionSSHKey{}, err
 	}
 	var row ConnectionSSHKey
-	err = s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, connection, public_key, fingerprint, remote_id, created_at FROM connection_ssh_keys WHERE user_id = ? AND workspace_id = ? AND connection = ?`,
+	err = s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, connection, public_key, fingerprint, remote_id, created_at FROM connection_ssh_keys WHERE user_id = ? AND workspace_id = ? AND connection = ?`,
 		userID, user.WorkspaceID, connection).Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Connection, &row.PublicKey, &row.Fingerprint, &row.RemoteID, &row.CreatedAt)
 	if err != nil {
 		return ConnectionSSHKey{}, scanErr(err)
@@ -171,7 +171,7 @@ func (s *Store) SSHKeySeed(ctx context.Context, userID, connection string) (stri
 		return "", ErrNotFound
 	}
 	var kind string
-	if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
 		return "", scanErr(err)
 	}
 	if kind != connectKind {

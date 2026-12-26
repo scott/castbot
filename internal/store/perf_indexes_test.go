@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/scott/castbot/internal/auth"
 )
 
 func TestMigrateV51IndexesAndQueryPlans(t *testing.T) {
@@ -350,5 +353,227 @@ func TestListSharedOpenRunsScoping(t *testing.T) {
 	}
 	if len(otherGot) != 0 {
 		t.Fatalf("non-grantee saw shared open runs: %#v", otherGot)
+	}
+}
+
+func TestMigrateV58IndexesNoResurrectionAndPlans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v58.db")
+	opt := Options{Argon: auth.Params{Time: 1, Memory: 8 * 1024, Threads: 1, KeyLen: 32}}
+	s1, err := Open(path, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Re-open the same database file to verify dropped redundant indexes are NOT resurrected.
+	s, err := Open(path, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 58`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("schema_migrations v58: n=%d err=%v", n, err)
+	}
+	dropped := []string{
+		"idx_conn_settings_user",
+		"idx_conn_policy_user",
+		"idx_file_cache_user",
+		"idx_sessions_user",
+		"idx_routines_user",
+		"idx_agent_dispatches_batch",
+		"idx_cli_tokens_user",
+		"idx_chat_routes_user",
+		"idx_files_user",
+		"idx_bundles_user",
+		"idx_notification_deliveries_due",
+	}
+	for _, idx := range dropped {
+		cols, err := s.indexColumns(idx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cols) != 0 {
+			t.Fatalf("redundant index %s was resurrected on reopen: %v", idx, cols)
+		}
+	}
+
+	ctx := context.Background()
+	v58Plans := []struct {
+		name    string
+		query   string
+		args    []any
+		wantIdx string
+	}{
+		{
+			name:    "BackfillDecisionToolMessages",
+			query:   `SELECT m.id FROM messages m WHERE m.user_id = ? AND m.journal_seq = ? AND m.journal_seq IS NOT NULL`,
+			args:    []any{"u1", 5},
+			wantIdx: "idx_messages_user_journal_seq",
+		},
+		{
+			name:    "ConsumeToolApprovalV58",
+			query:   `SELECT a.id FROM approvals a WHERE a.user_id = ? AND a.tool = ? AND a.status = 'approved' AND a.origin = 'web' AND a.decided_at >= ? ORDER BY a.decided_at DESC LIMIT 1`,
+			args:    []any{"u1", "bash", "2026-01-01T00:00:00Z"},
+			wantIdx: "idx_approvals_user_tool_decided",
+		},
+		{
+			name:    "ReplaceBlockApprovals",
+			query:   `SELECT EXISTS(SELECT 1 FROM approvals a WHERE a.user_id = ? AND (a.status = 'pending' OR (a.sent = 0 AND a.status IN ('approved', 'denied'))) AND a.run_id IN (SELECT id FROM runs WHERE user_id = ? AND agent_id = ?))`,
+			args:    []any{"u1", "u1", "a1"},
+			wantIdx: "idx_approvals_user_open_web",
+		},
+		{
+			name:    "ListPendingApprovalsV58",
+			query:   `SELECT a.id FROM approvals a WHERE a.user_id = ? AND a.status = 'pending' AND a.origin = 'web' ORDER BY a.created_at, a.id`,
+			args:    []any{"u1"},
+			wantIdx: "idx_approvals_user_pending_created",
+		},
+		{
+			name:    "SecretAuditV58",
+			query:   `SELECT id FROM audit_log WHERE user_id = ? AND target = ? ORDER BY id DESC`,
+			args:    []any{"u1", "secret:1"},
+			wantIdx: "idx_audit_user_target_id",
+		},
+		{
+			name:    "ListOpenRunsV58",
+			query:   `SELECT r.id FROM runs r WHERE r.user_id = ? AND r.status IN ('queued', 'streaming', 'waiting_approval') ORDER BY r.started_at, r.rowid`,
+			args:    []any{"u1"},
+			wantIdx: "idx_runs_open_user_started",
+		},
+		{
+			name:    "ListThreadsByAgentV58",
+			query:   `SELECT id FROM threads WHERE user_id = ? AND agent_id = ? ORDER BY created_at`,
+			args:    []any{"u1", "a1"},
+			wantIdx: "idx_threads_user_agent_created",
+		},
+		{
+			name:    "PageCardsByUserPageV58",
+			query:   `SELECT id FROM page_cards WHERE user_id = ? AND page_id = ?`,
+			args:    []any{"u1", "p1"},
+			wantIdx: "idx_page_cards_user_page",
+		},
+		{
+			name:    "ResolvePendingSecretRequestsV58",
+			query:   `SELECT id FROM secret_requests WHERE user_id = ? AND connection = ? AND status = 'pending' ORDER BY created_at, id`,
+			args:    []any{"u1", "github"},
+			wantIdx: "idx_secret_req_pending_conn",
+		},
+		{
+			name:    "UploadUsageV58",
+			query:   `SELECT COALESCE(SUM(size), 0) FROM files WHERE user_id = ? AND workspace_id = ? AND source = 'upload' AND status IN ('stored', 'held', 'copied')`,
+			args:    []any{"u1", "w1"},
+			wantIdx: "idx_files_user_ws_upload_size",
+		},
+		{
+			name:    "ListNotificationDeliveriesV58",
+			query:   `SELECT id FROM notification_deliveries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20`,
+			args:    []any{"u1"},
+			wantIdx: "idx_notification_deliveries_user_v58",
+		},
+	}
+	for _, tc := range v58Plans {
+		rows, err := s.readDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+		if err != nil {
+			t.Fatalf("%s explain failed: %v", tc.name, err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		joined := strings.Join(plan, " | ")
+		if !strings.Contains(joined, tc.wantIdx) {
+			t.Errorf("%s did not use %s: %s", tc.name, tc.wantIdx, joined)
+		}
+	}
+}
+
+func TestV58BatchMethodsScoping(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	uA := makeUser(t, s, "v58-a@example.com", "User A")
+	uB := makeUser(t, s, "v58-b@example.com", "User B")
+	secA, err := s.CreateSection(ctx, uA.ID, "Agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentA, _, err := s.CreateAgent(ctx, uA.ID, AgentInput{SectionID: secA.ID, Name: "BotA", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// CountWorkspaceKnowledge isolates workspaces.
+	if _, err := s.SaveWorkspaceKnowledge(ctx, uA.ID, "", "note-a", "Note A", "body", "tag"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.CountWorkspaceKnowledge(ctx, uA.ID); err != nil || n != 1 {
+		t.Fatalf("uA knowledge count = %d, err = %v", n, err)
+	}
+	if n, err := s.CountWorkspaceKnowledge(ctx, uB.ID); err != nil || n != 0 {
+		t.Fatalf("uB knowledge count = %d, err = %v", n, err)
+	}
+
+	// ListAllSecretGrants isolates users.
+	testKey := make([]byte, 32)
+	for i := range testKey {
+		testKey[i] = byte(i + 1)
+	}
+	if err := s.SetSecretsKey(testKey); err != nil {
+		t.Fatal(err)
+	}
+	sec, err := s.CreateSecret(ctx, uA.ID, SecretInput{Name: "MY_API_KEY", Value: "demo-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GrantSecret(ctx, uA.ID, agentA.ID, sec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if gA, err := s.ListAllSecretGrants(ctx, uA.ID); err != nil || len(gA[sec.ID]) != 1 || gA[sec.ID][0] != agentA.ID {
+		t.Fatalf("uA grants = %v err = %v", gA, err)
+	}
+	if gB, err := s.ListAllSecretGrants(ctx, uB.ID); err != nil || len(gB) != 0 {
+		t.Fatalf("uB saw uA grants = %v err = %v", gB, err)
+	}
+
+	// ConnectionSwitches isolates users.
+	if err := s.SetConnectionSwitch(ctx, uA.ID, "github", true); err != nil {
+		t.Fatal(err)
+	}
+	swA, err := s.ConnectionSwitches(ctx, uA.ID)
+	if err != nil || !swA["github"] {
+		t.Fatalf("uA switches = %v err = %v", swA, err)
+	}
+	swB, err := s.ConnectionSwitches(ctx, uB.ID)
+	if err != nil || swB["github"] {
+		t.Fatalf("uB saw uA github switch = %v err = %v", swB, err)
+	}
+
+	// StewardOwnerForAgent isolates workspaces and identifies member bots.
+	memberA := acceptMember(t, s, uA, "v58-member@example.com", "Member A")
+	secM, err := s.SystemSection(ctx, memberA.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberBot, _, err := s.CreateAgent(ctx, memberA.ID, AgentInput{SectionID: secM.ID, Name: "MemberBot", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acct, ok := s.StewardOwnerForAgent(ctx, uA, agentA.ID); ok || acct.ID != uA.ID {
+		t.Fatalf("own bot steward = (%s, %v), want false", acct.ID, ok)
+	}
+	if acct, ok := s.StewardOwnerForAgent(ctx, uA, memberBot.ID); !ok || acct.ID != memberA.ID {
+		t.Fatalf("member bot steward = (%s, %v), want (%s, true)", acct.ID, ok, memberA.ID)
+	}
+	if acct, ok := s.StewardOwnerForAgent(ctx, uB, memberBot.ID); ok {
+		t.Fatalf("cross-workspace owner got steward access to %s", acct.ID)
 	}
 }

@@ -19,9 +19,6 @@ func (s *Store) migrateV23() error {
 )`); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_conn_settings_user ON connection_settings(user_id)`); err != nil {
-		return err
-	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS connection_policies (
   user_id TEXT NOT NULL,
   workspace_id TEXT NOT NULL,
@@ -33,11 +30,34 @@ func (s *Store) migrateV23() error {
 )`); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_conn_policy_user ON connection_policies(user_id, connection)`); err != nil {
-		return err
-	}
 	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (23) ON CONFLICT(version) DO NOTHING`)
 	return err
+}
+
+// ConnectionSwitches returns the account switch state for every panel connection
+// in a single query, applying connect.DefaultOn for rows not yet stored.
+func (s *Store) ConnectionSwitches(ctx context.Context, userID string) (map[string]bool, error) {
+	panels := connect.Panels()
+	out := make(map[string]bool, len(panels))
+	for _, p := range panels {
+		out[p.ID] = connect.DefaultOn(p.ID)
+	}
+	rows, err := s.readDB().QueryContext(ctx, `SELECT connection, connected FROM connection_settings WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var conn string
+		var on int
+		if err := rows.Scan(&conn, &on); err != nil {
+			return nil, err
+		}
+		if _, ok := connect.PanelLookup(conn); ok {
+			out[conn] = on == 1
+		}
+	}
+	return out, rows.Err()
 }
 
 // ConnectionSwitchedOn reports the account switch.
@@ -47,7 +67,7 @@ func (s *Store) ConnectionSwitchedOn(ctx context.Context, userID, connection str
 		return false, ErrInvalid
 	}
 	var on int
-	err := s.db.QueryRowContext(ctx, `SELECT connected FROM connection_settings WHERE user_id = ? AND connection = ?`, userID, connection).Scan(&on)
+	err := s.readDB().QueryRowContext(ctx, `SELECT connected FROM connection_settings WHERE user_id = ? AND connection = ?`, userID, connection).Scan(&on)
 	if errors.Is(err, sql.ErrNoRows) {
 		return connect.DefaultOn(connection), nil
 	}
@@ -83,7 +103,7 @@ func (s *Store) ConnectionLevels(ctx context.Context, userID, connection string)
 	if _, ok := connect.PanelLookup(connection); !ok {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT tool, level FROM connection_policies WHERE user_id = ? AND connection = ? ORDER BY tool`, userID, connection)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT tool, level FROM connection_policies WHERE user_id = ? AND connection = ? ORDER BY tool`, userID, connection)
 	if err != nil {
 		return nil, err
 	}

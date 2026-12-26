@@ -22,7 +22,7 @@ func (s *Store) AgentVisionSnapshots(ctx context.Context, userID, agentID string
 		return false, err
 	}
 	var on int
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(vision_snapshots, 0) FROM agents
+	err = s.readDB().QueryRowContext(ctx, `SELECT COALESCE(vision_snapshots, 0) FROM agents
 WHERE id = ? AND user_id = ? AND workspace_id = ? AND deleted_at IS NULL`,
 		agent.ID, userID, agent.WorkspaceID).Scan(&on)
 	if err != nil {

@@ -104,7 +104,7 @@ func (s *Store) ActiveRollback(ctx context.Context, userID, agentID string) (Run
 		return RuntimeRollback{}, err
 	}
 	var out RuntimeRollback
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, agent_id, image, expires_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, user_id, agent_id, image, expires_at
 FROM runtime_rollbacks
 WHERE user_id = ? AND agent_id = ? AND used_at IS NULL AND expires_at > ?
 ORDER BY created_at DESC LIMIT 1`, userID, agentID, s.stamp(s.Now())).Scan(

@@ -172,7 +172,7 @@ func (s *Store) SaveConnectionSecret(ctx context.Context, userID, connection, va
 	cur, err := s.SecretByName(ctx, userID, name)
 	if err == nil {
 		var kind string
-		if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, cur.ID, userID).Scan(&kind); err != nil {
+		if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, cur.ID, userID).Scan(&kind); err != nil {
 			return Secret{}, err
 		}
 		if kind != connectKind {
@@ -218,7 +218,7 @@ func (s *Store) ConnectionSecret(ctx context.Context, userID, connection string)
 		return Secret{}, err
 	}
 	var kind string
-	if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
 		return Secret{}, err
 	}
 	if kind != connectKind {
@@ -316,7 +316,7 @@ func (s *Store) ConnectionEnabled(ctx context.Context, userID, agentID, connecti
 		return false, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM connection_grants WHERE user_id = ? AND agent_id = ? AND connection = ? AND enabled = 1 AND revoked_at IS NULL`, userID, agentID, connection).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM connection_grants WHERE user_id = ? AND agent_id = ? AND connection = ? AND enabled = 1 AND revoked_at IS NULL`, userID, agentID, connection).Scan(&n)
 	if err != nil {
 		return false, err
 	}
@@ -328,7 +328,7 @@ func (s *Store) EnabledConnections(ctx context.Context, userID, agentID string) 
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT connection FROM connection_grants WHERE user_id = ? AND agent_id = ? AND enabled = 1 AND revoked_at IS NULL ORDER BY connection`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT connection FROM connection_grants WHERE user_id = ? AND agent_id = ? AND enabled = 1 AND revoked_at IS NULL ORDER BY connection`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -410,19 +410,19 @@ func (s *Store) CreateSecretRequest(ctx context.Context, userID, agentID, thread
 // CountSecretRequests counts cards opened since the given time.
 func (s *Store) CountSecretRequests(ctx context.Context, userID, agentID, connection string, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM secret_requests WHERE user_id = ? AND agent_id = ? AND connection = ? AND created_at >= ?`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM secret_requests WHERE user_id = ? AND agent_id = ? AND connection = ? AND created_at >= ?`,
 		userID, agentID, connection, s.stamp(since.UTC())).Scan(&n)
 	return n, err
 }
 
 func (s *Store) pendingSecret(ctx context.Context, userID, agentID, connection string) (SecretRequest, error) {
-	row := s.db.QueryRowContext(ctx, secretSelect+` WHERE user_id = ? AND agent_id = ? AND connection = ? AND status = 'pending'`, userID, agentID, connection)
+	row := s.readDB().QueryRowContext(ctx, secretSelect+` WHERE user_id = ? AND agent_id = ? AND connection = ? AND status = 'pending'`, userID, agentID, connection)
 	return scanSecretRequest(row)
 }
 
 // GetSecretRequest returns one card owned by the caller.
 func (s *Store) GetSecretRequest(ctx context.Context, userID, id string) (SecretRequest, error) {
-	return scanSecretRequest(s.db.QueryRowContext(ctx, secretSelect+` WHERE user_id = ? AND id = ?`, userID, id))
+	return scanSecretRequest(s.readDB().QueryRowContext(ctx, secretSelect+` WHERE user_id = ? AND id = ?`, userID, id))
 }
 
 // ListSecretRequests returns recent cards for one agent, oldest first.
@@ -430,7 +430,7 @@ func (s *Store) ListSecretRequests(ctx context.Context, userID, agentID string, 
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, secretSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
+	rows, err := s.readDB().QueryContext(ctx, secretSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +545,7 @@ func (s *Store) CreateConnectApproval(ctx context.Context, userID, agentID, thre
 
 // GetConnectApproval returns one host approval.
 func (s *Store) GetConnectApproval(ctx context.Context, userID, id string) (ConnectApproval, error) {
-	return scanConnectApproval(s.db.QueryRowContext(ctx, connectApprSelect+` WHERE user_id = ? AND id = ?`, userID, id))
+	return scanConnectApproval(s.readDB().QueryRowContext(ctx, connectApprSelect+` WHERE user_id = ? AND id = ?`, userID, id))
 }
 
 // ListConnectApprovals returns cards still useful to show.
@@ -553,7 +553,7 @@ func (s *Store) ListConnectApprovals(ctx context.Context, userID, agentID string
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, connectApprSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
+	rows, err := s.readDB().QueryContext(ctx, connectApprSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
 	if err != nil {
 		return nil, err
 	}

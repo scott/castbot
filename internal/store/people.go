@@ -49,6 +49,26 @@ func BotsSectionName(display string) string {
 	return name
 }
 
+// StewardOwnerForAgent checks whether agentID belongs to an active workspace
+// member under owner, avoiding redundant GetUser and GetAgent roundtrips when
+// the owner already owns the agent (the common case in requireUser).
+func (s *Store) StewardOwnerForAgent(ctx context.Context, owner User, agentID string) (User, bool) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" || owner.Role != "owner" || owner.Disabled {
+		return owner, false
+	}
+	var ownerID string
+	err := s.readDB().QueryRowContext(ctx, `SELECT user_id FROM agents WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`, agentID, owner.WorkspaceID).Scan(&ownerID)
+	if err != nil || ownerID == owner.ID {
+		return owner, false
+	}
+	member, err := s.GetUser(ctx, ownerID)
+	if err != nil || member.Disabled || member.Role != "member" || member.WorkspaceID != owner.WorkspaceID {
+		return owner, false
+	}
+	return member, true
+}
+
 // StewardAccount is the account that owns an agent the caller may manage.
 // The caller owns it, or the caller is an owner and a member of the same
 // workspace created it. Another owner, a disabled account, and another
@@ -75,7 +95,7 @@ func (s *Store) StewardAccount(ctx context.Context, callerID, agentID string) (U
 		return User{}, Agent{}, ErrNotFound
 	}
 	var ownerID string
-	err = s.db.QueryRowContext(ctx, `
+	err = s.readDB().QueryRowContext(ctx, `
 		SELECT a.user_id FROM agents a
 		JOIN users u ON u.id = a.user_id AND u.workspace_id = a.workspace_id
 		WHERE a.id = ? AND a.workspace_id = ? AND a.deleted_at IS NULL
@@ -109,7 +129,7 @@ func (s *Store) StewardRun(ctx context.Context, callerID, runID string) (User, R
 		return User{}, Run{}, ErrNotFound
 	}
 	var ownerID string
-	err = s.db.QueryRowContext(ctx, `SELECT user_id FROM runs WHERE id = ? AND workspace_id = ?`, runID, caller.WorkspaceID).Scan(&ownerID)
+	err = s.readDB().QueryRowContext(ctx, `SELECT user_id FROM runs WHERE id = ? AND workspace_id = ?`, runID, caller.WorkspaceID).Scan(&ownerID)
 	if err != nil {
 		return User{}, Run{}, scanErr(err)
 	}
@@ -549,7 +569,7 @@ func (s *Store) WorkspaceAgents(ctx context.Context, actorID string) ([]Agent, e
 	if actor.Role != "owner" || actor.Disabled {
 		return nil, ErrNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, agentSelect+`
+	rows, err := s.readDB().QueryContext(ctx, agentSelect+`
 		JOIN users u ON u.id = a.user_id AND u.workspace_id = a.workspace_id AND u.disabled_at IS NULL
 		WHERE a.workspace_id = ? AND a.deleted_at IS NULL
 		ORDER BY a.name, a.created_at`, actor.WorkspaceID)
@@ -566,7 +586,7 @@ func (s *Store) MemberAccess(ctx context.Context, actorID, memberID string) ([]s
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id FROM agent_shares WHERE member_id = ? AND workspace_id = ? ORDER BY created_at, agent_id`, member.ID, actor.WorkspaceID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id FROM agent_shares WHERE member_id = ? AND workspace_id = ? ORDER BY created_at, agent_id`, member.ID, actor.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -635,7 +655,7 @@ func (s *Store) SetMemberAccess(ctx context.Context, actorID, memberID string, a
 		agent, ok := byID[id]
 		if !ok {
 			var ownerID string
-			qerr := s.db.QueryRowContext(ctx, `SELECT user_id FROM agents WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`, id, actor.WorkspaceID).Scan(&ownerID)
+			qerr := s.readDB().QueryRowContext(ctx, `SELECT user_id FROM agents WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`, id, actor.WorkspaceID).Scan(&ownerID)
 			if qerr == sql.ErrNoRows {
 				changes = append(changes, shareChange{dropID: id})
 				continue
@@ -766,7 +786,7 @@ func (s *Store) pendingByEmail(ctx context.Context, actorID, email string) (Invi
 		return Invite{}, err
 	}
 	var row Invite
-	err = s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at, kind FROM invites WHERE workspace_id = ? AND email = ? AND accepted_user_id = '' AND kind = 'reset'`,
+	err = s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at, kind FROM invites WHERE workspace_id = ? AND email = ? AND accepted_user_id = '' AND kind = 'reset'`,
 		actor.WorkspaceID, normalizeEmail(email)).Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Email, &row.DisplayName, &row.ExpiresAt, &row.CreatedAt, &row.Kind)
 	if err != nil {
 		return Invite{}, scanErr(err)

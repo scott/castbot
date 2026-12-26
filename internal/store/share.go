@@ -233,7 +233,7 @@ func (s *Store) ListShares(ctx context.Context, ownerID, agentID string) ([]Agen
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, member_id, user_id, workspace_id, created_at FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, agent.UserID, agent.WorkspaceID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id, member_id, user_id, workspace_id, created_at FROM agent_shares WHERE agent_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, member_id`, agent.ID, agent.UserID, agent.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +258,7 @@ func (s *Store) ListSharedAgents(ctx context.Context, callerID string) ([]Shared
 	if _, err := s.GetUser(ctx, callerID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.workspace_id, a.user_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.created_at,
+	rows, err := s.readDB().QueryContext(ctx, `SELECT a.id, a.workspace_id, a.user_id, a.name, a.title, a.description, a.can_delegate, a.avatar_color, a.model, a.avatar_path, a.status, a.activity, a.unread, a.approvals, a.idle_timeout, a.size, a.created_at,
   COALESCE(p.section_id, ''), COALESCE(p.pinned, 0), COALESCE(p.pinned_at, ''), COALESCE(p.last_used_at, ''), s.created_at
 FROM agent_shares s
 JOIN agents a ON a.id = s.agent_id AND a.user_id = s.user_id AND a.workspace_id = s.workspace_id AND a.deleted_at IS NULL
@@ -341,7 +341,7 @@ func (s *Store) TeamAccess(ctx context.Context, callerID, agentID string) (User,
 		return User{}, Agent{}, ErrNotFound
 	}
 	var ownerID string
-	err = s.db.QueryRowContext(ctx, `SELECT a.user_id
+	err = s.readDB().QueryRowContext(ctx, `SELECT a.user_id
 FROM agent_shares s
 JOIN agents a ON a.id = s.agent_id AND a.user_id = s.user_id AND a.workspace_id = s.workspace_id AND a.deleted_at IS NULL
 JOIN users owner ON owner.id = a.user_id AND owner.workspace_id = s.workspace_id AND owner.disabled_at IS NULL
@@ -380,7 +380,7 @@ func (s *Store) TeamRun(ctx context.Context, callerID, runID string) (User, Agen
 	}
 	var run Run
 	var routine, finished sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE id = ?`, runID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, thread_id, agent_id, user_id, routine_run_id, status, stream_offset, started_at, finished_at, error FROM runs WHERE id = ?`, runID).
 		Scan(&run.ID, &run.WorkspaceID, &run.ThreadID, &run.AgentID, &run.UserID, &routine, &run.Status, &run.StreamOffset, &run.StartedAt, &finished, &run.Error)
 	if err != nil {
 		return User{}, Agent{}, Run{}, scanErr(err)

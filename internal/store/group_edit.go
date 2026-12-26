@@ -72,7 +72,7 @@ func (s *Store) ListGroupCards(ctx context.Context, userID string) ([]GroupCard,
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.kind, COALESCE(t.agent_id, ''), t.title, t.cast_session_id, t.created_at,
+	rows, err := s.readDB().QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.kind, COALESCE(t.agent_id, ''), t.title, t.cast_session_id, t.created_at,
   CASE WHEN p.thread_id IS NULL THEN 0 ELSE 1 END,
   COALESCE(p.pinned_at, ''),
   CASE WHEN sec.id IS NULL THEN '' ELSE pl.section_id END
@@ -163,7 +163,7 @@ func (s *Store) ToggleFold(ctx context.Context, userID, sectionKey string) (bool
 		}
 	}
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM section_folds WHERE user_id = ? AND section_key = ?`, userID, sectionKey).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM section_folds WHERE user_id = ? AND section_key = ?`, userID, sectionKey).Scan(&n); err != nil {
 		return false, err
 	}
 	if n > 0 {
@@ -197,7 +197,7 @@ func (s *Store) FoldedSections(ctx context.Context, userID string) (map[string]b
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT section_key FROM section_folds WHERE user_id = ?`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT section_key FROM section_folds WHERE user_id = ?`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +492,7 @@ func (s *Store) TakeGroupConfirm(ctx context.Context, userID, threadID, confirmI
 // GroupPrompt is the hidden copy that started a group run.
 func (s *Store) GroupPrompt(ctx context.Context, userID, runID string) (Message, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM messages WHERE user_id = ? AND run_id = ? AND author_kind = 'user' ORDER BY rowid LIMIT 1`, userID, runID).Scan(&id)
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM messages WHERE user_id = ? AND run_id = ? AND author_kind = 'user' ORDER BY rowid LIMIT 1`, userID, runID).Scan(&id)
 	if err != nil {
 		return Message{}, scanErr(err)
 	}
@@ -502,7 +502,7 @@ func (s *Store) GroupPrompt(ctx context.Context, userID, runID string) (Message,
 // GroupTurnBefore is the visible person post that a hidden prompt copied.
 func (s *Store) GroupTurnBefore(ctx context.Context, userID, threadID string, prompt Message) (Message, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM messages
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM messages
 WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND origin = 'web' AND body_md = ?
 AND rowid < (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)
 ORDER BY rowid DESC LIMIT 1`, userID, threadID, prompt.Body, prompt.ID, userID).Scan(&id)
@@ -548,7 +548,7 @@ func (s *Store) ConcealGroupPass(ctx context.Context, userID, runID string) (boo
 		return false, prompt.ID, nil
 	}
 	var msgID, body string
-	err = s.db.QueryRowContext(ctx, `SELECT id, body_md FROM messages WHERE user_id = ? AND run_id = ? AND author_kind = 'agent' ORDER BY rowid DESC LIMIT 1`, userID, runID).Scan(&msgID, &body)
+	err = s.readDB().QueryRowContext(ctx, `SELECT id, body_md FROM messages WHERE user_id = ? AND run_id = ? AND author_kind = 'agent' ORDER BY rowid DESC LIMIT 1`, userID, runID).Scan(&msgID, &body)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return false, prompt.ID, nil
@@ -569,7 +569,7 @@ func (s *Store) ConcealGroupPass(ctx context.Context, userID, runID string) (boo
 func (s *Store) GroupTurnAgents(ctx context.Context, userID, threadID, humanID string) (posted, open map[string]bool, err error) {
 	posted = map[string]bool{}
 	open = map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT author_id FROM messages
+	rows, err := s.readDB().QueryContext(ctx, `SELECT author_id FROM messages
 WHERE user_id = ? AND thread_id = ? AND author_kind = 'agent'
 AND origin NOT IN ('mention', 'look', 'pass', 'setup', 'relay', 'notice')
 AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, threadID, humanID, userID)
@@ -587,7 +587,7 @@ AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, 
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	openRows, err := s.db.QueryContext(ctx, `SELECT agent_id FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, userID, threadID)
+	openRows, err := s.readDB().QueryContext(ctx, `SELECT agent_id FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, userID, threadID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -605,7 +605,7 @@ AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, 
 // GroupHasVisibleAfter reports a visible agent post inserted after messageID.
 func (s *Store) GroupHasVisibleAfter(ctx context.Context, userID, threadID, messageID string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages
 WHERE user_id = ? AND thread_id = ? AND author_kind = 'agent'
 AND origin NOT IN ('mention', 'look', 'pass', 'setup', 'relay', 'notice')
 AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, threadID, messageID, userID).Scan(&n)

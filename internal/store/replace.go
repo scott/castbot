@@ -267,8 +267,8 @@ func replaceBlock(ctx context.Context, q queryRower, userID, agentID string, vm 
 	}
 	var approvals int
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approvals a
-JOIN runs r ON r.id = a.run_id AND r.user_id = a.user_id
-WHERE a.user_id = ? AND r.agent_id = ? AND (a.status = 'pending' OR (a.sent = 0 AND a.status IN ('approved', 'denied'))))`, userID, agentID).Scan(&approvals)
+WHERE a.user_id = ? AND (a.status = 'pending' OR (a.sent = 0 AND a.status IN ('approved', 'denied')))
+  AND a.run_id IN (SELECT id FROM runs WHERE user_id = ? AND agent_id = ?))`, userID, userID, agentID).Scan(&approvals)
 	if err != nil {
 		return "The machine record could not be read."
 	}
@@ -313,7 +313,7 @@ const replSelect = `SELECT id, workspace_id, user_id, agent_id, state, step, err
 
 // GetReplacement returns one replacement owned by the caller.
 func (s *Store) GetReplacement(ctx context.Context, userID, id string) (Replacement, error) {
-	return scanReplacement(s.db.QueryRowContext(ctx, replSelect+` WHERE id = ? AND user_id = ?`, id, userID))
+	return scanReplacement(s.readDB().QueryRowContext(ctx, replSelect+` WHERE id = ? AND user_id = ?`, id, userID))
 }
 
 // ActiveReplacement returns the caller's in-progress replace, if any.
@@ -321,7 +321,7 @@ func (s *Store) ActiveReplacement(ctx context.Context, userID, agentID string) (
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return Replacement{}, err
 	}
-	return scanReplacement(s.db.QueryRowContext(ctx, replSelect+` WHERE user_id = ? AND agent_id = ? AND state = 'running'`, userID, agentID))
+	return scanReplacement(s.readDB().QueryRowContext(ctx, replSelect+` WHERE user_id = ? AND agent_id = ? AND state = 'running'`, userID, agentID))
 }
 
 // LatestReplacement returns the caller's newest replacement, including a finished one.
@@ -329,13 +329,13 @@ func (s *Store) LatestReplacement(ctx context.Context, userID, agentID string) (
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return Replacement{}, err
 	}
-	return scanReplacement(s.db.QueryRowContext(ctx, replSelect+` WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, userID, agentID))
+	return scanReplacement(s.readDB().QueryRowContext(ctx, replSelect+` WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, userID, agentID))
 }
 
 // RunningReplacements lists every in-progress replace in this database.
 // Startup recovery uses it. It is not a user handler and it returns no tokens.
 func (s *Store) RunningReplacements(ctx context.Context) ([]Replacement, error) {
-	rows, err := s.db.QueryContext(ctx, replSelect+` WHERE state = 'running' ORDER BY created_at`)
+	rows, err := s.readDB().QueryContext(ctx, replSelect+` WHERE state = 'running' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func (s *Store) RunningReplacements(ctx context.Context) ([]Replacement, error) 
 
 // PendingDeletes lists succeeded replaces whose old machine is still not deleted.
 func (s *Store) PendingDeletes(ctx context.Context) ([]Replacement, error) {
-	rows, err := s.db.QueryContext(ctx, replSelect+` WHERE state = 'succeeded' AND delete_pending = 1 ORDER BY created_at`)
+	rows, err := s.readDB().QueryContext(ctx, replSelect+` WHERE state = 'succeeded' AND delete_pending = 1 ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +517,7 @@ func (s *Store) ClearCleanup(ctx context.Context, userID, id string) error {
 // BumpCleanupWait doubles the wait after a failed delete, up to one hour.
 func (s *Store) BumpCleanupWait(ctx context.Context, userID, id string) error {
 	var wait int
-	err := s.db.QueryRowContext(ctx, `SELECT cleanup_wait_ms FROM vm_replacements WHERE id = ? AND user_id = ? AND cleanup_pending = 1`, id, userID).Scan(&wait)
+	err := s.readDB().QueryRowContext(ctx, `SELECT cleanup_wait_ms FROM vm_replacements WHERE id = ? AND user_id = ? AND cleanup_pending = 1`, id, userID).Scan(&wait)
 	if err != nil {
 		return scanErr(err)
 	}
@@ -540,7 +540,7 @@ func (s *Store) BumpCleanupWait(ctx context.Context, userID, id string) error {
 // DueCleanups lists leftover machines whose retry time has arrived and that are still inside 24 hours.
 func (s *Store) DueCleanups(ctx context.Context) ([]Replacement, error) {
 	now := s.Now()
-	rows, err := s.db.QueryContext(ctx, replSelect+` WHERE cleanup_pending = 1 AND cleanup_alerted = 0 AND cleanup_after <= ? AND cleanup_since > ? ORDER BY cleanup_since`,
+	rows, err := s.readDB().QueryContext(ctx, replSelect+` WHERE cleanup_pending = 1 AND cleanup_alerted = 0 AND cleanup_after <= ? AND cleanup_since > ? ORDER BY cleanup_since`,
 		s.stamp(now), s.stamp(now.Add(-24*time.Hour)))
 	if err != nil {
 		return nil, err
@@ -559,7 +559,7 @@ func (s *Store) DueCleanups(ctx context.Context) ([]Replacement, error) {
 
 // ExpiredCleanups lists leftover machines whose 24 hour retry window has ended and that have not been reported.
 func (s *Store) ExpiredCleanups(ctx context.Context) ([]Replacement, error) {
-	rows, err := s.db.QueryContext(ctx, replSelect+` WHERE cleanup_pending = 1 AND cleanup_alerted = 0 AND cleanup_since != '' AND cleanup_since <= ? ORDER BY cleanup_since`,
+	rows, err := s.readDB().QueryContext(ctx, replSelect+` WHERE cleanup_pending = 1 AND cleanup_alerted = 0 AND cleanup_since != '' AND cleanup_since <= ? ORDER BY cleanup_since`,
 		s.stamp(s.Now().Add(-24*time.Hour)))
 	if err != nil {
 		return nil, err
@@ -625,7 +625,7 @@ func (s *Store) TouchReplacement(ctx context.Context, userID, id string) error {
 // CleanupPending reports a pre-switch replace whose new machine still needs to be deleted.
 func (s *Store) CleanupPending(ctx context.Context, userID, agentID string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vm_replacements WHERE user_id = ? AND agent_id = ? AND cleanup_pending = 1`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM vm_replacements WHERE user_id = ? AND agent_id = ? AND cleanup_pending = 1`,
 		userID, agentID).Scan(&n)
 	return n > 0, err
 }
@@ -781,7 +781,7 @@ func (s *Store) ClearDeletePending(ctx context.Context, userID, id string) error
 
 func (s *Store) stageReplacementToken(ctx context.Context, userID, agentID, vmID, plain string) error {
 	var replID, workspace string
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id FROM vm_replacements
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id FROM vm_replacements
 WHERE user_id = ? AND agent_id = ? AND new_vm_id = ? AND state = 'running'`, userID, agentID, vmID).Scan(&replID, &workspace)
 	if err != nil {
 		return scanErr(err)
@@ -802,7 +802,7 @@ ON CONFLICT(replacement_id) DO UPDATE SET token = excluded.token`,
 // Callers must not log it.
 func (s *Store) ReplacementToken(ctx context.Context, userID, id string) (string, error) {
 	var token string
-	err := s.db.QueryRowContext(ctx, `SELECT token FROM vm_replacement_tokens WHERE replacement_id = ? AND user_id = ?`, id, userID).Scan(&token)
+	err := s.readDB().QueryRowContext(ctx, `SELECT token FROM vm_replacement_tokens WHERE replacement_id = ? AND user_id = ?`, id, userID).Scan(&token)
 	if err != nil {
 		return "", scanErr(err)
 	}
@@ -873,7 +873,7 @@ func (s *Store) AgentByIDOrSlug(ctx context.Context, key string) (Agent, error) 
 		return Agent{}, ErrNotFound
 	}
 	var userID, id string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, id FROM agents WHERE id = ? AND deleted_at IS NULL`, key).Scan(&userID, &id)
+	err := s.readDB().QueryRowContext(ctx, `SELECT user_id, id FROM agents WHERE id = ? AND deleted_at IS NULL`, key).Scan(&userID, &id)
 	if err == nil {
 		return s.GetAgent(ctx, userID, id)
 	}
@@ -907,7 +907,7 @@ func (s *Store) BundleVersions(ctx context.Context, userID, agentID string) (cur
 	if _, err = s.GetAgent(ctx, userID, agentID); err != nil {
 		return "", "", err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(bundle_version, ''), COALESCE(pending_bundle, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&current, &pending)
+	err = s.readDB().QueryRowContext(ctx, `SELECT COALESCE(bundle_version, ''), COALESCE(pending_bundle, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&current, &pending)
 	if err != nil {
 		return "", "", scanErr(err)
 	}
@@ -917,7 +917,7 @@ func (s *Store) BundleVersions(ctx context.Context, userID, agentID string) (cur
 // LiveMachines lists every live machine in this database. The admin list uses it.
 // It returns no tokens.
 func (s *Store) LiveMachines(ctx context.Context) ([]VM, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, '')
 FROM agent_vms WHERE deleted_at IS NULL ORDER BY created_at`)
 	if err != nil {
 		return nil, err
@@ -958,7 +958,7 @@ func (s *Store) CountAgentRows(ctx context.Context, userID, agentID string) (map
 			args = []any{userID, userID, agentID}
 		}
 		var n int
-		if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		if err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
 			return nil, err
 		}
 		out[name] = n
@@ -971,7 +971,7 @@ func (s *Store) AuditActions(ctx context.Context, userID, agentID string) ([]str
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT action FROM audit_log WHERE user_id = ? AND target = ? ORDER BY id`, userID, "agent:"+agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT action FROM audit_log WHERE user_id = ? AND target = ? ORDER BY id`, userID, "agent:"+agentID)
 	if err != nil {
 		return nil, err
 	}

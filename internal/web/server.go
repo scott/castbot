@@ -1183,7 +1183,7 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (store.User
 	// on the request for the sidebar.
 	if user.Role == "owner" {
 		if id := r.PathValue("id"); id != "" && strings.Contains(r.URL.Path, "/agents/") && !strings.HasPrefix(r.URL.Path, "/api/") {
-			if acct, _, err := s.store.StewardAccount(r.Context(), user.ID, id); err == nil && acct.ID != user.ID {
+			if acct, ok := s.store.StewardOwnerForAgent(r.Context(), user, id); ok {
 				user = acct
 			}
 		}

@@ -183,18 +183,18 @@ func (s *Store) CreateSecretDelete(ctx context.Context, userID, agentID, threadI
 // CountSecretDeletes counts delete cards opened since the given time.
 func (s *Store) CountSecretDeletes(ctx context.Context, userID, agentID, name string, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM secret_deletes WHERE user_id = ? AND agent_id = ? AND name = ? AND created_at >= ?`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM secret_deletes WHERE user_id = ? AND agent_id = ? AND name = ? AND created_at >= ?`,
 		userID, agentID, name, s.stamp(since.UTC())).Scan(&n)
 	return n, err
 }
 
 func (s *Store) pendingSecretDelete(ctx context.Context, userID, agentID, name string) (SecretDelete, error) {
-	return scanSecretDelete(s.db.QueryRowContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND agent_id = ? AND name = ? AND status = 'pending'`, userID, agentID, name))
+	return scanSecretDelete(s.readDB().QueryRowContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND agent_id = ? AND name = ? AND status = 'pending'`, userID, agentID, name))
 }
 
 // GetSecretDelete returns one delete card owned by the caller.
 func (s *Store) GetSecretDelete(ctx context.Context, userID, id string) (SecretDelete, error) {
-	return scanSecretDelete(s.db.QueryRowContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND id = ?`, userID, id))
+	return scanSecretDelete(s.readDB().QueryRowContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND id = ?`, userID, id))
 }
 
 // ListSecretDeletes returns recent delete cards for one agent, oldest first.
@@ -202,7 +202,7 @@ func (s *Store) ListSecretDeletes(ctx context.Context, userID, agentID string, s
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
+	rows, err := s.readDB().QueryContext(ctx, secretDeleteSelect+` WHERE user_id = ? AND agent_id = ? AND created_at >= ? ORDER BY created_at, id`, userID, agentID, s.stamp(since.UTC()))
 	if err != nil {
 		return nil, err
 	}

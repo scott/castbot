@@ -31,7 +31,7 @@ func (s *Store) TouchAgentUse(ctx context.Context, userID, agentID string) error
 		return nil
 	}
 	var have int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&have); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&have); err != nil {
 		return err
 	}
 	if have == 0 {
@@ -45,7 +45,7 @@ func (s *Store) TouchAgentUse(ctx context.Context, userID, agentID string) error
 // created_at wins, then the highest id. No live agent is ErrNotFound.
 func (s *Store) PreferredAgent(ctx context.Context, userID string) (Agent, error) {
 	var a Agent
-	err := s.db.QueryRowContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.deleted_at IS NULL ORDER BY a.last_used_at DESC, a.created_at DESC, a.id DESC LIMIT 1`, userID).Scan(agentScan(&a)...)
+	err := s.readDB().QueryRowContext(ctx, agentSelect+` WHERE a.user_id = ? AND a.deleted_at IS NULL ORDER BY a.last_used_at DESC, a.created_at DESC, a.id DESC LIMIT 1`, userID).Scan(agentScan(&a)...)
 	if err != nil {
 		return Agent{}, scanErr(err)
 	}

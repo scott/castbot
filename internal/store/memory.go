@@ -240,6 +240,20 @@ func (s *Store) activeWorkspaceUser(ctx context.Context, userID string) (User, e
 	return u, nil
 }
 
+// CountWorkspaceKnowledge returns the number of active shared knowledge notes
+// visible to userID's workspace without fetching note bodies.
+func (s *Store) CountWorkspaceKnowledge(ctx context.Context, userID string) (int, error) {
+	u, err := s.activeWorkspaceUser(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge WHERE workspace_id = ? AND deleted_at IS NULL`, u.WorkspaceID).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // ListWorkspaceKnowledge lists active shared knowledge notes visible to userID's workspace.
 func (s *Store) ListWorkspaceKnowledge(ctx context.Context, userID string) ([]WorkspaceKnowledge, error) {
 	u, err := s.activeWorkspaceUser(ctx, userID)
@@ -379,7 +393,7 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 	if id != "" {
 		var ownerID string
 		var rev int
-		err := s.db.QueryRowContext(ctx, `
+		err := s.readDB().QueryRowContext(ctx, `
 			SELECT user_id, revision
 			FROM workspace_knowledge
 			WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,
@@ -410,7 +424,7 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 	}
 
 	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge WHERE workspace_id = ? AND deleted_at IS NULL`, u.WorkspaceID).Scan(&count); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge WHERE workspace_id = ? AND deleted_at IS NULL`, u.WorkspaceID).Scan(&count); err != nil {
 		return WorkspaceKnowledge{}, err
 	}
 	if count >= MaxKnowledgePerSpace {
@@ -442,7 +456,7 @@ func (s *Store) DeleteWorkspaceKnowledge(ctx context.Context, userID, id string)
 		return err
 	}
 	var ownerID string
-	err = s.db.QueryRowContext(ctx, `
+	err = s.readDB().QueryRowContext(ctx, `
 		SELECT user_id
 		FROM workspace_knowledge
 		WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,

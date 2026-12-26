@@ -141,3 +141,45 @@ func TestAddrStaysOnLoopback(t *testing.T) {
 		t.Fatalf("addr %s", Addr())
 	}
 }
+
+func TestDesktopGotoBlocksSSRFAddresses(t *testing.T) {
+	s := NewSession()
+	d := &fakeDriver{}
+	s.UseDriver(d)
+	s.SetMemory(func() int { return 16384 })
+	s.SetProfile(t.TempDir())
+	s.SetDownloads(t.TempDir())
+	if text, isErr := s.Call(context.Background(), ToolOpen, nil); isErr || text != Opened {
+		t.Fatalf("open %s %v", text, isErr)
+	}
+	blocked := []string{
+		"http://127.0.0.1:8090/status",
+		"http://localhost:8080/",
+		"http://foo.localhost/",
+		"http://[::1]:8090/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://169.254.169.254/metadata/v1/",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://host.docker.internal:11434/",
+		"http://10.0.0.1/",
+		"http://172.16.0.1/",
+		"http://192.168.1.1/",
+		"http://100.64.0.1/",
+		"http://0.0.0.0/",
+		"http://0x7f000001/",
+		"http://2130706433/",
+		"http://127.1/",
+		"http://0177.0.0.1/",
+		"http://service.internal/",
+		"http://printer.local/",
+	}
+	for _, raw := range blocked {
+		text, isErr := s.Call(context.Background(), ToolGoto, map[string]any{"url": raw})
+		if !isErr || text != BadURL {
+			t.Errorf("ToolGoto %q -> (%q, %v), want BadURL error", raw, text, isErr)
+		}
+	}
+	if text, isErr := s.Call(context.Background(), ToolGoto, map[string]any{"url": "https://1.1.1.1/"}); isErr || text != "Opened https://1.1.1.1/" {
+		t.Fatalf("public IP rejected: %q %v", text, isErr)
+	}
+}

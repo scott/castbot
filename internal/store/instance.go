@@ -20,7 +20,7 @@ func (s *Store) ensureInstance() error {
 // Callers use it only to tag machines this process creates.
 func (s *Store) InstanceID(ctx context.Context) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM instance WHERE singleton = 1`).Scan(&id)
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM instance WHERE singleton = 1`).Scan(&id)
 	if err != nil {
 		return "", scanErr(err)
 	}

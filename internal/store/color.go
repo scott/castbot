@@ -52,7 +52,7 @@ func (s *Store) NextAgentColor(ctx context.Context, userID string) (string, erro
 }
 
 func (s *Store) colorCounts(ctx context.Context, userID string) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT avatar_color, COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL GROUP BY avatar_color`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT avatar_color, COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL GROUP BY avatar_color`, userID)
 	if err != nil {
 		return nil, err
 	}

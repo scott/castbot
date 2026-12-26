@@ -124,7 +124,7 @@ func (s *Store) CreateUser(ctx context.Context, in NewUser) (User, error) {
 // CountUsers returns how many accounts exist. The first-user command uses it.
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n, err
 }
 
@@ -152,6 +152,57 @@ func (s *Store) GetUser(ctx context.Context, userID string) (User, error) {
 		u.Timezone = "America/Denver"
 	}
 	return u, nil
+}
+
+// GetUsersByIDs loads a batch of users by id in a single query.
+func (s *Store) GetUsersByIDs(ctx context.Context, ids []string) (map[string]User, error) {
+	if len(ids) == 0 {
+		return map[string]User{}, nil
+	}
+	seen := make(map[string]struct{}, len(ids))
+	args := make([]any, 0, len(ids))
+	var b strings.Builder
+	b.WriteString(`SELECT u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at
+FROM users u JOIN workspaces w ON w.id = u.workspace_id
+WHERE u.id IN (`)
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if len(args) > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		return map[string]User{}, nil
+	}
+	b.WriteByte(')')
+	rows, err := s.readDB().QueryContext(ctx, b.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]User, len(args))
+	for rows.Next() {
+		var u User
+		var disabled sql.NullString
+		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.WorkspaceName, &u.Email, &u.DisplayName, &u.Role, &u.Theme, &u.Timezone, &u.PasswordChangedAt, &u.CreatedAt, &disabled); err != nil {
+			return nil, err
+		}
+		u.Disabled = disabled.Valid && disabled.String != ""
+		if u.Timezone == "" {
+			u.Timezone = "America/Denver"
+		}
+		out[u.ID] = u
+	}
+	return out, rows.Err()
 }
 
 // UpdateName changes the caller's display name.
@@ -248,7 +299,7 @@ func normalizeEmail(email string) string {
 
 func (s *Store) credential(ctx context.Context, userID, kind string) (string, error) {
 	var data string
-	err := s.db.QueryRowContext(ctx, `SELECT data FROM credentials WHERE user_id = ? AND kind = ?`, userID, kind).Scan(&data)
+	err := s.readDB().QueryRowContext(ctx, `SELECT data FROM credentials WHERE user_id = ? AND kind = ?`, userID, kind).Scan(&data)
 	return data, scanErr(err)
 }
 
@@ -256,7 +307,7 @@ func (s *Store) userByEmail(ctx context.Context, email string) (User, string, st
 	var u User
 	var disabled sql.NullString
 	var pass, totp string
-	err := s.db.QueryRowContext(ctx, `
+	err := s.readDB().QueryRowContext(ctx, `
 		SELECT u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at,
 		       COALESCE(p.data, ''), COALESCE(t.data, '')
 		FROM users u

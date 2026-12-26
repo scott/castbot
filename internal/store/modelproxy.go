@@ -26,7 +26,7 @@ func (s *Store) ModelProxy(ctx context.Context, userID, agentID, vmID string) (b
 		args = append(args, vmID)
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&n)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

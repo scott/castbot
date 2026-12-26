@@ -104,7 +104,7 @@ func (s *Store) ListSpendCaps(ctx context.Context, userID string) ([]SpendCap, e
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, workspace_id, scope, agent_id, window, cap_micro, updated_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT user_id, workspace_id, scope, agent_id, window, cap_micro, updated_at
 FROM spend_caps
 WHERE user_id = ? AND workspace_id = ?
 ORDER BY scope, agent_id, window`, userID, user.WorkspaceID)
@@ -122,7 +122,7 @@ func (s *Store) AgentSpendCaps(ctx context.Context, userID, agentID string) ([]S
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, workspace_id, scope, agent_id, window, cap_micro, updated_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT user_id, workspace_id, scope, agent_id, window, cap_micro, updated_at
 FROM spend_caps
 WHERE user_id = ? AND workspace_id = ?
   AND ((scope = 'account' AND agent_id = '') OR (scope = 'agent' AND agent_id = ?))

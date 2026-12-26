@@ -166,22 +166,27 @@ func (s *Server) vaultSummary(ctx context.Context, user store.User) (vaultView, 
 	}
 	loc := userLocation(user.Timezone)
 	v := vaultView{Summary: vaultSummary{Show: true, SecretLine: "No secrets yet"}}
-	rows, err := s.store.ListSecrets(ctx, user.ID, "*")
+	allSecrets, err := s.store.ListSecrets(ctx, user.ID, "")
 	if err != nil {
 		return vaultView{}, err
 	}
+	grants, err := s.store.ListAllSecretGrants(ctx, user.ID)
+	if err != nil {
+		return vaultView{}, err
+	}
+	envCount := 0
 	granted := map[string]struct{}{}
-	for _, row := range rows {
-		ids, err := s.store.GrantAgentIDs(ctx, user.ID, row.ID)
-		if err != nil {
-			return vaultView{}, err
+	for _, row := range allSecrets {
+		if row.Provider != "" || row.Kind != "env" {
+			continue
 		}
-		for _, id := range ids {
+		envCount++
+		for _, id := range grants[row.ID] {
 			granted[id] = struct{}{}
 		}
 	}
-	if len(rows) > 0 {
-		v.Summary.SecretLine = countPhrase(len(rows), "secret", "secrets") + ", given to " + countPhrase(len(granted), "agent", "agents")
+	if envCount > 0 {
+		v.Summary.SecretLine = countPhrase(envCount, "secret", "secrets") + ", given to " + countPhrase(len(granted), "agent", "agents")
 	}
 	slots := modelSlots()
 	if len(slots) > 0 {
@@ -190,17 +195,11 @@ func (s *Server) vaultSummary(ctx context.Context, user store.User) (vaultView, 
 		v.Summary.AddHref = "/settings/secrets/keys/" + slots[0].ID
 	}
 	for _, slot := range slots {
-		key, ok, err := s.slotKey(ctx, user.ID, slot)
-		if err != nil {
-			return vaultView{}, err
-		}
+		key, ok := slotKeyFrom(allSecrets, slot)
 		if !ok {
 			continue
 		}
-		users, err := s.agentsUsingSlot(ctx, user.ID, slot)
-		if err != nil {
-			return vaultView{}, err
-		}
+		users := agentsUsingSlotFrom(agents, slot)
 		label := strings.TrimSpace(key.Label)
 		if label == "" {
 			label = strings.TrimSpace(key.Name)
@@ -219,16 +218,10 @@ func (s *Server) vaultSummary(ctx context.Context, user store.User) (vaultView, 
 		}
 		break
 	}
-	_ = agents
 	return v, nil
 }
 
-// slotKey is the newest vault row for a slot, or an env-backed stand-in with an empty id.
-func (s *Server) slotKey(ctx context.Context, userID string, slot keySlot) (store.Secret, bool, error) {
-	rows, err := s.store.ListSecrets(ctx, userID, "")
-	if err != nil {
-		return store.Secret{}, false, err
-	}
+func slotKeyFrom(rows []store.Secret, slot keySlot) (store.Secret, bool) {
 	var found *store.Secret
 	for i := range rows {
 		if rows[i].Provider != slot.ID && rows[i].Provider != slot.Manifest {
@@ -240,12 +233,22 @@ func (s *Server) slotKey(ctx context.Context, userID string, slot keySlot) (stor
 		}
 	}
 	if found != nil {
-		return *found, true, nil
+		return *found, true
 	}
 	if strings.TrimSpace(providerEnv(slot.Manifest)) != "" {
-		return store.Secret{Name: slot.Env, Label: serverKeyLabel, Provider: slot.ID}, true, nil
+		return store.Secret{Name: slot.Env, Label: serverKeyLabel, Provider: slot.ID}, true
 	}
-	return store.Secret{}, false, nil
+	return store.Secret{}, false
+}
+
+// slotKey is the newest vault row for a slot, or an env-backed stand-in with an empty id.
+func (s *Server) slotKey(ctx context.Context, userID string, slot keySlot) (store.Secret, bool, error) {
+	rows, err := s.store.ListSecrets(ctx, userID, "")
+	if err != nil {
+		return store.Secret{}, false, err
+	}
+	sec, ok := slotKeyFrom(rows, slot)
+	return sec, ok, nil
 }
 
 func (s *Server) agentMap(ctx context.Context, userID string) ([]store.Agent, map[string]store.Agent, error) {
@@ -339,18 +342,16 @@ func (s *Server) listView(r *http.Request, user store.User, form vaultForm, high
 	if err != nil {
 		return vaultView{}, err
 	}
+	grants, err := s.store.ListAllSecretGrants(ctx, user.ID)
+	if err != nil {
+		return vaultView{}, err
+	}
 	for _, slot := range modelSlots() {
 		key := vaultKey{Slot: slot.ID, Title: slot.Title, Letter: slot.Letter, Href: "/settings/secrets/keys/" + slot.ID}
-		sec, ok, err := s.slotKey(ctx, user.ID, slot)
+		sec, ok := slotKeyFrom(rows, slot)
 		effectiveID := ""
-		if err != nil {
-			return vaultView{}, err
-		}
 		if ok {
-			users, err := s.agentsUsingSlot(ctx, user.ID, slot)
-			if err != nil {
-				return vaultView{}, err
-			}
+			users := agentsUsingSlotFrom(agents, slot)
 			names := make([]string, len(users))
 			for i := range users {
 				names[i] = users[i].Name
@@ -400,11 +401,7 @@ func (s *Server) listView(r *http.Request, user store.User, form vaultForm, high
 		if sec.Provider != "" {
 			continue
 		}
-		ids, err := s.store.GrantAgentIDs(ctx, user.ID, sec.ID)
-		if err != nil {
-			return vaultView{}, err
-		}
-		got := s.namesOf(agents, ids)
+		got := s.namesOf(agents, grants[sec.ID])
 		names := make([]string, len(got))
 		for i := range got {
 			names[i] = got[i].Name
@@ -419,11 +416,7 @@ func (s *Server) listView(r *http.Request, user store.User, form vaultForm, high
 			Href: "/settings/secrets/item/" + sec.ID, Avatars: avatars(got, 3),
 			Unused: len(got) == 0, HL: sec.ID == highlight,
 		}
-		kind, err := s.store.SecretKind(ctx, user.ID, sec.ID)
-		if err != nil {
-			return vaultView{}, err
-		}
-		if kind == "connection" {
+		if sec.Kind == "connection" {
 			row.When = "Connection · " + when
 			row.Unused = false
 		} else if _, ok := connect.ProviderEnv(sec.Name); ok {

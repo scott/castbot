@@ -115,7 +115,7 @@ func (s *Store) GetChallenge(ctx context.Context, id string) (Challenge, error) 
 	var c Challenge
 	var remember int
 	var exp string
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, remember, expires_at FROM login_challenges WHERE id = ?`, id).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, remember, expires_at FROM login_challenges WHERE id = ?`, id).
 		Scan(&c.ID, &c.WorkspaceID, &c.UserID, &c.Email, &remember, &exp)
 	if err != nil {
 		return Challenge{}, scanErr(err)
@@ -258,7 +258,7 @@ func (s *Store) TrustedDevice(ctx context.Context, token, userID string) (bool, 
 		return false, nil
 	}
 	var hash, exp, owner string
-	err := s.db.QueryRowContext(ctx, `SELECT secret_hash, expires_at, user_id FROM trusted_devices WHERE id = ?`, id).Scan(&hash, &exp, &owner)
+	err := s.readDB().QueryRowContext(ctx, `SELECT secret_hash, expires_at, user_id FROM trusted_devices WHERE id = ?`, id).Scan(&hash, &exp, &owner)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

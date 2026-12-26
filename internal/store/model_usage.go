@@ -163,6 +163,46 @@ WHERE user_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ?`
 	return total, nil
 }
 
+// ModelSpendCapsSnapshot holds account and agent daily/monthly spend totals
+// computed in a single query for per-call budget enforcement.
+type ModelSpendCapsSnapshot struct {
+	AccountDaily   int64
+	AccountMonthly int64
+	AgentDaily     int64
+	AgentMonthly   int64
+}
+
+// ModelSpendCapsBatch computes account and agent daily/monthly spend in microdollars
+// in a single conditional-SUM query against idx_model_usage_user_cover.
+func (s *Store) ModelSpendCapsBatch(ctx context.Context, userID, workspaceID, agentID string, dayFrom, monthFrom, to time.Time) (ModelSpendCapsSnapshot, error) {
+	if !to.After(monthFrom) && !to.After(dayFrom) {
+		return ModelSpendCapsSnapshot{}, nil
+	}
+	earliest := monthFrom
+	if dayFrom.Before(earliest) {
+		earliest = dayFrom
+	}
+	dayStamp := s.stamp(dayFrom)
+	monthStamp := s.stamp(monthFrom)
+	var snap ModelSpendCapsSnapshot
+	err := s.readDB().QueryRowContext(ctx, `SELECT
+  COALESCE(SUM(CASE WHEN created_at >= ? THEN cost_micro ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN created_at >= ? THEN cost_micro ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN agent_id = ? AND created_at >= ? THEN cost_micro ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN agent_id = ? AND created_at >= ? THEN cost_micro ELSE 0 END), 0)
+FROM model_usage
+WHERE user_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ?`,
+		dayStamp, monthStamp,
+		agentID, dayStamp,
+		agentID, monthStamp,
+		userID, workspaceID, s.stamp(earliest), s.stamp(to),
+	).Scan(&snap.AccountDaily, &snap.AccountMonthly, &snap.AgentDaily, &snap.AgentMonthly)
+	if err != nil {
+		return ModelSpendCapsSnapshot{}, err
+	}
+	return snap, nil
+}
+
 func (s *Store) usageScopeWorkspace(ctx context.Context, userID, agentID string) (string, error) {
 	if agentID != "" {
 		agent, err := s.GetAgent(ctx, userID, agentID)

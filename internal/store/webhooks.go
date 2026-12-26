@@ -130,9 +130,6 @@ SELECT id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enable
 	if _, err := tx.Exec(`ALTER TABLE routines_v45 RENAME TO routines`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_routines_user ON routines(user_id, agent_id)`); err != nil {
-		return err
-	}
 	return tx.Commit()
 }
 
@@ -339,7 +336,7 @@ func (s *Store) GetRoutineWebhook(ctx context.Context, userID, routineID string)
 	if _, err := s.GetRoutine(ctx, userID, routineID); err != nil {
 		return RoutineWebhook{}, err
 	}
-	row := s.db.QueryRowContext(ctx, routineWebhookSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' LIMIT 1`, userID, routineID)
+	row := s.readDB().QueryRowContext(ctx, routineWebhookSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' LIMIT 1`, userID, routineID)
 	wh, _, _, err := scanRoutineWebhook(row)
 	return wh, err
 }
@@ -368,7 +365,7 @@ func (s *Store) UpdateRoutineWebhook(ctx context.Context, userID, routineID stri
 		return RoutineWebhook{}, ErrInvalid
 	}
 	cur, curCT, curNonce, err := scanRoutineWebhook(
-		s.db.QueryRowContext(ctx, routineWebhookSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' LIMIT 1`, userID, routineID),
+		s.readDB().QueryRowContext(ctx, routineWebhookSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' LIMIT 1`, userID, routineID),
 	)
 	if err != nil {
 		return RoutineWebhook{}, err
@@ -429,7 +426,7 @@ func (s *Store) LookupWebhookByToken(ctx context.Context, rawToken string) (Rout
 	if rawToken == "" || len(rawToken) > 256 {
 		return RoutineWebhook{}, "", ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT w.id, w.workspace_id, w.user_id, w.routine_id, w.sig_header, w.sig_format, w.signing_secret_ct, w.signing_secret_nonce, w.rate_limit_per_min, w.created_at, w.rotated_at, w.last_triggered_at, w.trigger_count, w.revoked_at
+	row := s.readDB().QueryRowContext(ctx, `SELECT w.id, w.workspace_id, w.user_id, w.routine_id, w.sig_header, w.sig_format, w.signing_secret_ct, w.signing_secret_nonce, w.rate_limit_per_min, w.created_at, w.rotated_at, w.last_triggered_at, w.trigger_count, w.revoked_at
 FROM routine_webhooks w
 JOIN routines r ON r.id = w.routine_id AND r.user_id = w.user_id
 WHERE w.token_hash = ? AND w.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind IN ('webhook', 'both')

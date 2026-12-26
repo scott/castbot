@@ -1472,11 +1472,12 @@ func (s *Server) nameHumanLines(ctx context.Context, kind string, msgs []store.M
 	if len(ids) < 2 {
 		return
 	}
-	names := map[string]string{}
+	users, _ := s.store.GetUsersByIDs(ctx, ids)
+	names := make(map[string]string, len(ids))
 	for _, id := range ids {
 		names[id] = "Former member"
-		if name := s.personName(ctx, id); name != "" {
-			names[id] = name
+		if u, ok := users[id]; ok && strings.TrimSpace(u.DisplayName) != "" {
+			names[id] = strings.TrimSpace(u.DisplayName)
 		}
 	}
 	for i, m := range msgs {

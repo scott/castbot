@@ -135,7 +135,7 @@ func (s *Store) KeptYAML(ctx context.Context, userID, agentID string) (string, e
 		return "", err
 	}
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT kept_yaml FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&raw)
+	err := s.readDB().QueryRowContext(ctx, `SELECT kept_yaml FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&raw)
 	if err != nil {
 		return "", scanErr(err)
 	}
@@ -190,7 +190,7 @@ func (s *Store) ImportDraft(ctx context.Context, userID, agentID, id string) (st
 		return "", ErrNotFound
 	}
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT kept_yaml FROM import_drafts WHERE id = ? AND user_id = ? AND agent_id = ? AND expires_at > ?`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT kept_yaml FROM import_drafts WHERE id = ? AND user_id = ? AND agent_id = ? AND expires_at > ?`,
 		id, userID, agentID, s.stamp(s.Now())).Scan(&raw)
 	if err != nil {
 		return "", scanErr(err)
@@ -210,7 +210,7 @@ func (s *Store) PendingBundle(ctx context.Context, userID, agentID string) (stri
 		return "", err
 	}
 	var version string
-	err := s.db.QueryRowContext(ctx, `SELECT pending_bundle FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&version)
+	err := s.readDB().QueryRowContext(ctx, `SELECT pending_bundle FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&version)
 	if err != nil {
 		return "", scanErr(err)
 	}
@@ -224,7 +224,7 @@ func (s *Store) LatestBundle(ctx context.Context, userID, agentID string) (Agent
 	}
 	var b AgentBundle
 	var extras string
-	err := s.db.QueryRowContext(ctx, `SELECT agent_id, version, workspace_id, user_id, sha256, agent_yaml, instructions_md, created_at, extras_json
+	err := s.readDB().QueryRowContext(ctx, `SELECT agent_id, version, workspace_id, user_id, sha256, agent_yaml, instructions_md, created_at, extras_json
 FROM agent_bundles WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC, version DESC LIMIT 1`, userID, agentID).
 		Scan(&b.AgentID, &b.Version, &b.WorkspaceID, &b.UserID, &b.SHA256, &b.YAML, &b.Instructions, &b.CreatedAt, &extras)
 	if err != nil {

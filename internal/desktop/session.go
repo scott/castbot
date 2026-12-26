@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/scott/castbot/internal/connect"
 )
 
 const typeCap = 4000
@@ -45,16 +48,17 @@ type Driver interface {
 // Session is the computer for one agent. Tool calls and the owner's
 // pointer share one lock, so a tool cannot click while the person holds it.
 type Session struct {
-	mu          sync.Mutex
-	driver      Driver
-	mem         func() int
-	profile     string
-	downloads   string
-	launchToken string
-	mode        string
-	opened      bool
-	held        bool
-	why         string
+	mu           sync.Mutex
+	driver       Driver
+	mem          func() int
+	profile      string
+	downloads    string
+	launchToken  string
+	mode         string
+	opened       bool
+	held         bool
+	allowPrivate bool
+	why          string
 }
 
 // NewSession reads the machine size from MemTotal and starts no browser.
@@ -150,7 +154,7 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (s
 	switch name {
 	case ToolGoto:
 		raw, _ := args["url"].(string)
-		clean, ok := cleanURL(raw)
+		clean, ok := cleanURLWithPolicy(raw, s.allowPrivate)
 		if !ok {
 			return BadURL, true
 		}
@@ -435,9 +439,35 @@ func blocksWhileHeld(name string) bool {
 	}
 }
 
+var blockedGotoHosts = map[string]bool{
+	"localhost":                  true,
+	"localhost.localdomain":      true,
+	"ip6-localhost":              true,
+	"ip6-loopback":               true,
+	"metadata.google.internal":   true,
+	"metadata.goog":              true,
+	"host.docker.internal":       true,
+	"gateway.docker.internal":    true,
+	"kubernetes.default.svc":     true,
+	"instance-data":              true,
+	"instance-data.ec2.internal": true,
+}
+
+var blockedGotoSuffixes = []string{
+	".localhost",
+	".local",
+	".internal",
+	".localdomain",
+	".home.arpa",
+}
+
 func cleanURL(raw string) (string, bool) {
+	return cleanURLWithPolicy(raw, false)
+}
+
+func cleanURLWithPolicy(raw string, allowPrivate bool) (string, bool) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > 2000 {
+	if raw == "" || len(raw) > 2000 || strings.ContainsAny(raw, "\x00\r\n") {
 		return "", false
 	}
 	u, err := url.Parse(raw)
@@ -447,7 +477,63 @@ func cleanURL(raw string) (string, bool) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", false
 	}
+	if !allowPrivate && !isPublicGotoHost(u.Hostname()) {
+		return "", false
+	}
 	return u.String(), true
+}
+
+func isPublicGotoHost(rawHost string) bool {
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(rawHost)), ".")
+	if host == "" {
+		return false
+	}
+	if blockedGotoHosts[host] {
+		return false
+	}
+	for _, suf := range blockedGotoSuffixes {
+		if strings.HasSuffix(host, suf) {
+			return false
+		}
+	}
+	bare := host
+	if idx := strings.IndexByte(bare, '%'); idx >= 0 {
+		bare = bare[:idx]
+	}
+	if addr, err := netip.ParseAddr(bare); err == nil {
+		addr = addr.Unmap()
+		return connect.PublicIP(addr.AsSlice())
+	}
+	if looksNumericHost(host) {
+		return false
+	}
+	return true
+}
+
+func looksNumericHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" {
+			return false
+		}
+		if strings.HasPrefix(label, "0x") && len(label) > 2 {
+			for i := 2; i < len(label); i++ {
+				c := label[i]
+				if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+					return false
+				}
+			}
+			continue
+		}
+		for i := 0; i < len(label); i++ {
+			if label[i] < '0' || label[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func allowedKey(key string) bool {

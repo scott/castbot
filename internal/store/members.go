@@ -94,7 +94,7 @@ func (s *Store) CreateInvite(ctx context.Context, ownerID, email, name string) (
 		return Invite{}, "", ErrNotFound
 	}
 	var existing string
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&existing)
+	err = s.readDB().QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&existing)
 	if err == nil {
 		return Invite{}, "", ErrConflict
 	}
@@ -149,7 +149,7 @@ func (s *Store) CreateInvite(ctx context.Context, ownerID, email, name string) (
 
 func (s *Store) inviteByEmail(ctx context.Context, ownerID, email string) (Invite, error) {
 	var row Invite
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND email = ? AND accepted_user_id = ''`, ownerID, email).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND email = ? AND accepted_user_id = ''`, ownerID, email).
 		Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Email, &row.DisplayName, &row.ExpiresAt, &row.CreatedAt)
 	if err != nil {
 		return Invite{}, scanErr(err)
@@ -162,7 +162,7 @@ func (s *Store) ListInvites(ctx context.Context, userID string) ([]Invite, error
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND accepted_user_id = '' AND kind = 'join' ORDER BY created_at`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at FROM invites WHERE user_id = ? AND accepted_user_id = '' AND kind = 'join' ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func (s *Store) PeekInvite(ctx context.Context, token string) (Invite, error) {
 		return Invite{}, ErrNotFound
 	}
 	var row Invite
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at, kind FROM invites WHERE token_hash = ? AND accepted_user_id = '' AND expires_at > ?`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, email, display_name, expires_at, created_at, kind FROM invites WHERE token_hash = ? AND accepted_user_id = '' AND expires_at > ?`,
 		tokenHash(token), s.stamp(s.Now())).Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.Email, &row.DisplayName, &row.ExpiresAt, &row.CreatedAt, &row.Kind)
 	if err != nil {
 		return Invite{}, scanErr(err)
@@ -306,7 +306,7 @@ func (s *Store) WorkspaceOwner(ctx context.Context, userID string) (User, error)
 		return caller, nil
 	}
 	var id string
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE workspace_id = ? AND role = 'owner' AND disabled_at IS NULL ORDER BY created_at LIMIT 1`, caller.WorkspaceID).Scan(&id)
+	err = s.readDB().QueryRowContext(ctx, `SELECT id FROM users WHERE workspace_id = ? AND role = 'owner' AND disabled_at IS NULL ORDER BY created_at LIMIT 1`, caller.WorkspaceID).Scan(&id)
 	if err != nil {
 		return User{}, scanErr(err)
 	}
@@ -319,7 +319,7 @@ func (s *Store) ListMembers(ctx context.Context, userID string) ([]User, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 		SELECT u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at
 		FROM users u JOIN workspaces w ON w.id = u.workspace_id
 		WHERE u.workspace_id = ? AND u.disabled_at IS NULL
@@ -445,7 +445,7 @@ func (s *Store) ListGroups(ctx context.Context, userID string) ([]Thread, error)
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.kind, COALESCE(t.agent_id, ''), t.title, t.cast_session_id, t.created_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.kind, COALESCE(t.agent_id, ''), t.title, t.cast_session_id, t.created_at
 FROM threads t
 JOIN thread_members m ON m.thread_id = t.id AND m.member_id = ? AND m.workspace_id = t.workspace_id
 JOIN users u ON u.id = ? AND u.workspace_id = t.workspace_id AND u.disabled_at IS NULL
@@ -466,7 +466,7 @@ func (s *Store) GroupAccess(ctx context.Context, userID, threadID string) (Threa
 		return Thread{}, ErrNotFound
 	}
 	var ownerID string
-	err := s.db.QueryRowContext(ctx, `SELECT t.user_id FROM threads t
+	err := s.readDB().QueryRowContext(ctx, `SELECT t.user_id FROM threads t
 JOIN thread_members m ON m.thread_id = t.id AND m.member_id = ? AND m.workspace_id = t.workspace_id
 JOIN users u ON u.id = ? AND u.workspace_id = t.workspace_id AND u.disabled_at IS NULL
 WHERE t.id = ? AND t.kind = 'group'`, userID, userID, threadID).Scan(&ownerID)
@@ -482,19 +482,23 @@ func (s *Store) GroupAgents(ctx context.Context, userID, threadID string) ([]Age
 	if err != nil {
 		return nil, err
 	}
-	ids, err := s.Participants(ctx, th.UserID, th.ID)
+	rows, err := s.readDB().QueryContext(ctx, agentSelect+`
+JOIN thread_participants tp ON tp.agent_id = a.id AND tp.user_id = a.user_id
+WHERE tp.user_id = ? AND tp.thread_id = ? AND a.deleted_at IS NULL
+ORDER BY tp.agent_id`, th.UserID, th.ID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var out []Agent
-	for _, id := range ids {
-		agent, err := s.GetAgent(ctx, th.UserID, id)
-		if err != nil {
+	for rows.Next() {
+		var a Agent
+		if err := rows.Scan(agentScan(&a)...); err != nil {
 			return nil, err
 		}
-		out = append(out, agent)
+		out = append(out, a)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // GroupHumans lists the people on a group the caller can open.
@@ -503,34 +507,33 @@ func (s *Store) GroupHumans(ctx context.Context, userID, threadID string) ([]Use
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT member_id FROM thread_members WHERE thread_id = ? AND user_id = ? AND workspace_id = ? ORDER BY member_id`, th.ID, th.UserID, th.WorkspaceID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT u.id, u.workspace_id, w.name, u.email, u.display_name, u.role, u.theme, u.timezone, u.password_changed_at, u.created_at, u.disabled_at
+FROM thread_members tm
+JOIN users u ON u.id = tm.member_id
+JOIN workspaces w ON w.id = u.workspace_id
+WHERE tm.thread_id = ? AND tm.user_id = ? AND tm.workspace_id = ?
+ORDER BY tm.member_id`, th.ID, th.UserID, th.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	var out []User
-	for _, id := range ids {
-		u, err := s.GetUser(ctx, id)
-		if err != nil {
+	for rows.Next() {
+		var u User
+		var disabled sql.NullString
+		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.WorkspaceName, &u.Email, &u.DisplayName, &u.Role, &u.Theme, &u.Timezone, &u.PasswordChangedAt, &u.CreatedAt, &disabled); err != nil {
 			return nil, err
 		}
 		if u.WorkspaceID != th.WorkspaceID {
 			return nil, ErrNotFound
 		}
+		u.Disabled = disabled.Valid && disabled.String != ""
+		if u.Timezone == "" {
+			u.Timezone = "America/Denver"
+		}
 		out = append(out, u)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // CreateGroupMessage stores a human post on a shared group.
@@ -563,7 +566,7 @@ func (s *Store) GroupOpen(ctx context.Context, userID, threadID string) (bool, e
 		return false, err
 	}
 	var n int
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, th.UserID, th.ID).Scan(&n)
+	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, th.UserID, th.ID).Scan(&n)
 	return n > 0, err
 }
 

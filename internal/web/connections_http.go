@@ -302,12 +302,14 @@ func (s *Server) renderConnections(w http.ResponseWriter, r *http.Request, user 
 }
 
 func (s *Server) connectionCards(ctx context.Context, userID string) ([]connCard, error) {
-	var cards []connCard
-	for _, panel := range connect.Panels() {
-		on, err := s.store.ConnectionSwitchedOn(ctx, userID, panel.ID)
-		if err != nil {
-			return nil, err
-		}
+	switches, err := s.store.ConnectionSwitches(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	panels := connect.Panels()
+	cards := make([]connCard, 0, len(panels))
+	for _, panel := range panels {
+		on := switches[panel.ID]
 		status, action := "Not connected", "Connect"
 		if on {
 			status, action = "Connected", "Configure"

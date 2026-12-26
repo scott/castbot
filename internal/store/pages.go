@@ -393,7 +393,7 @@ func (s *Store) AddPageCard(ctx context.Context, userID, messageID, pageID strin
 		return err
 	}
 	var workspaceID string
-	err = s.db.QueryRowContext(ctx, `SELECT workspace_id FROM messages WHERE id = ? AND user_id = ? AND workspace_id = ?`,
+	err = s.readDB().QueryRowContext(ctx, `SELECT workspace_id FROM messages WHERE id = ? AND user_id = ? AND workspace_id = ?`,
 		messageID, userID, row.WorkspaceID).Scan(&workspaceID)
 	if err != nil {
 		return scanErr(err)
@@ -451,7 +451,7 @@ func (s *Store) pageCardsBatch(ctx context.Context, viewerID, workspaceID string
 		holders[i] = "?"
 		args = append(args, id)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.message_id, c.page_id, c.revision, p.title, p.token, p.visibility, p.revision, COALESCE(w.name, '')
+	rows, err := s.readDB().QueryContext(ctx, `SELECT c.message_id, c.page_id, c.revision, p.title, p.token, p.visibility, p.revision, COALESCE(w.name, '')
 FROM page_cards c
 JOIN pages p ON p.id = c.page_id AND p.workspace_id = c.workspace_id
 LEFT JOIN workspaces w ON w.id = p.workspace_id
@@ -499,7 +499,7 @@ func (s *Store) PageGrants(ctx context.Context, userID, pageID string) ([]PageGr
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, grantee_kind, grantee_id FROM page_grants WHERE page_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, id`,
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, page_id, grantee_kind, grantee_id FROM page_grants WHERE page_id = ? AND user_id = ? AND workspace_id = ? ORDER BY created_at, id`,
 		page.ID, page.UserID, page.WorkspaceID)
 	if err != nil {
 		return nil, err
@@ -597,14 +597,15 @@ func (s *Store) PageRequiresSignIn(ctx context.Context, token string) (bool, err
 	if !pageTokenShape(token) {
 		return false, nil
 	}
-	row, _, err := s.loadLivePage(ctx, token)
-	if errors.Is(err, ErrNotFound) {
+	var vis string
+	err := s.readDB().QueryRowContext(ctx, `SELECT visibility FROM pages WHERE deleted_at IS NULL AND token = ?`, token).Scan(&vis)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return row.Visibility != PageLink, nil
+	return vis != PageLink, nil
 }
 
 // PageByLink reads a page that was shared with anyone who has the token.
@@ -650,10 +651,19 @@ func pageDocErr(err error) error {
 }
 
 func (s *Store) ownedPage(ctx context.Context, userID, agentID, key string) (Page, error) {
-	row, _, err := s.loadLivePage(ctx, key)
-	if err != nil {
-		return Page{}, err
+	if !pageTokenShape(key) && !pageIDShape(key) {
+		return Page{}, ErrNotFound
 	}
+	var row Page
+	var allowActions int
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, token, title, visibility, allow_member_actions, revision, created_at, updated_at
+FROM pages WHERE deleted_at IS NULL AND (token = ? OR id = ?)`, key, key).Scan(
+		&row.ID, &row.WorkspaceID, &row.UserID, &row.AgentID, &row.Token, &row.Title, &row.Visibility, &allowActions, &row.Revision, &row.CreatedAt, &row.UpdatedAt,
+	)
+	if err != nil {
+		return Page{}, scanErr(err)
+	}
+	row.AllowMemberActions = allowActions != 0
 	if row.UserID != userID {
 		return Page{}, ErrNotFound
 	}
@@ -665,7 +675,7 @@ func (s *Store) ownedPage(ctx context.Context, userID, agentID, key string) (Pag
 
 func (s *Store) pageByID(ctx context.Context, userID, id string) (Page, error) {
 	var row Page
-	err := s.db.QueryRowContext(ctx, pageSelect+` WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID).Scan(pageScan(&row)...)
+	err := s.readDB().QueryRowContext(ctx, pageSelect+` WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID).Scan(pageScan(&row)...)
 	if err != nil {
 		return Page{}, scanErr(err)
 	}
@@ -677,7 +687,7 @@ func (s *Store) loadLivePage(ctx context.Context, key string) (Page, bool, error
 		return Page{}, false, ErrNotFound
 	}
 	var row Page
-	err := s.db.QueryRowContext(ctx, pageSelect+` WHERE deleted_at IS NULL AND (token = ? OR id = ?)`, key, key).Scan(pageScan(&row)...)
+	err := s.readDB().QueryRowContext(ctx, pageSelect+` WHERE deleted_at IS NULL AND (token = ? OR id = ?)`, key, key).Scan(pageScan(&row)...)
 	if err != nil {
 		return Page{}, false, scanErr(err)
 	}
@@ -686,7 +696,7 @@ func (s *Store) loadLivePage(ctx context.Context, key string) (Page, bool, error
 
 func (s *Store) pageGranted(ctx context.Context, row Page, kind, grantee string) (bool, error) {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM page_grants WHERE page_id = ? AND workspace_id = ? AND user_id = ? AND grantee_kind = ? AND grantee_id = ?`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT 1 FROM page_grants WHERE page_id = ? AND workspace_id = ? AND user_id = ? AND grantee_kind = ? AND grantee_id = ?`,
 		row.ID, row.WorkspaceID, row.UserID, kind, grantee).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -698,7 +708,7 @@ func (s *Store) pageGranted(ctx context.Context, row Page, kind, grantee string)
 }
 
 func (s *Store) listPages(ctx context.Context, query string, args ...any) ([]Page, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.readDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -817,7 +827,7 @@ func (s *Store) PageShareableAgents(ctx context.Context, userID string) ([]Agent
 	if caller.Role == "owner" {
 		isOwner = 1
 	}
-	rows, err := s.db.QueryContext(ctx, agentSelect+`
+	rows, err := s.readDB().QueryContext(ctx, agentSelect+`
 		JOIN users u ON u.id = a.user_id AND u.workspace_id = a.workspace_id
 		WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND u.disabled_at IS NULL
 		  AND (

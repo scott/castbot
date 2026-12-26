@@ -76,8 +76,20 @@ func (s *Server) postSharedMessage(w http.ResponseWriter, r *http.Request, user 
 		for i := range views {
 			views[i].ShowDay = false
 		}
-		if thread, err := s.store.ListMessages(r.Context(), owner.ID, dm.ID); err == nil {
-			s.nameFeedLines(r.Context(), thread, []store.Message{msg}, views)
+		if authors, err := s.store.DistinctThreadUserAuthors(r.Context(), owner.ID, dm.ID); err == nil && len(authors) > 1 {
+			users, _ := s.store.GetUsersByIDs(r.Context(), authors)
+			names := make(map[string]string, len(authors))
+			for _, id := range authors {
+				names[id] = "Former member"
+				if u, ok := users[id]; ok && strings.TrimSpace(u.DisplayName) != "" {
+					names[id] = strings.TrimSpace(u.DisplayName)
+				}
+			}
+			for i, m := range []store.Message{msg} {
+				if m.AuthorKind == "user" {
+					views[i].Name = names[m.AuthorID]
+				}
+			}
 		}
 		s.render(w, http.StatusOK, "turn", page{
 			CSRF:     from(r).CSRF,
@@ -156,9 +168,10 @@ func (s *Server) chatFeed(w http.ResponseWriter, r *http.Request) {
 			views[i].ShowDay = false
 		}
 		if authors, err := s.store.DistinctThreadUserAuthors(r.Context(), owner.ID, dm.ID); err == nil && len(authors) > 1 {
-			names := map[string]string{}
+			users, _ := s.store.GetUsersByIDs(r.Context(), authors)
+			names := make(map[string]string, len(authors))
 			for _, id := range authors {
-				if u, uerr := s.store.GetUser(r.Context(), id); uerr == nil {
+				if u, ok := users[id]; ok {
 					names[id] = strings.TrimSpace(u.DisplayName)
 				}
 			}

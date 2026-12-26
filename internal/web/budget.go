@@ -92,18 +92,22 @@ func (s *Server) checkModelBudget(ctx context.Context, userID string, agent stor
 	dStart := dayStart(now, loc)
 	mStart := monthStart(now, loc)
 
+	snap, err := s.store.ModelSpendCapsBatch(ctx, userID, user.WorkspaceID, agent.ID, dStart, mStart, to)
+	if err != nil {
+		return &budgetBlock{Message: "Spend cap check failed. Try again shortly."}
+	}
+
 	for _, capRow := range caps {
-		from := mStart
-		if capRow.Window == store.CapWindowDaily {
-			from = dStart
-		}
-		targetAgent := ""
-		if capRow.Scope == store.CapScopeAgent {
-			targetAgent = agent.ID
-		}
-		spent, err := s.store.ModelSpendIn(ctx, userID, targetAgent, from, to)
-		if err != nil {
-			return &budgetBlock{Message: "Spend cap check failed. Try again shortly."}
+		var spent int64
+		switch {
+		case capRow.Scope == store.CapScopeAgent && capRow.Window == store.CapWindowDaily:
+			spent = snap.AgentDaily
+		case capRow.Scope == store.CapScopeAgent:
+			spent = snap.AgentMonthly
+		case capRow.Window == store.CapWindowDaily:
+			spent = snap.AccountDaily
+		default:
+			spent = snap.AccountMonthly
 		}
 		if spent >= capRow.CapMicro {
 			msg := budgetMessage(capRow.Scope, capRow.Window)
