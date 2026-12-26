@@ -84,9 +84,16 @@ func newEgress(t *testing.T, fn http.HandlerFunc) (*Supervisor, *egressHit) {
 
 func localReq(method, target, body string) *http.Request {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Host = "127.0.0.1:8090"
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("Authorization", "Bearer "+fixtureValue)
 	req.Header.Set("X-Castbot-Approval", "approve-1")
+	if method == http.MethodPost {
+		switch target {
+		case "/http", "/mcp", "/secret-request", "/agents", "/desktop-handback", "/desktop-call":
+			req.Header.Set("Content-Type", "application/json")
+		}
+	}
 	return req
 }
 

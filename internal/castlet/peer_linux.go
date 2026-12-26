@@ -46,6 +46,25 @@ func (s *Supervisor) runtimePeer(r *http.Request) bool {
 	return ok && uid == runtimeUID
 }
 
+// isDesktopPeer reports whether the TCP loopback caller is the isolated desktop account.
+func isDesktopPeer(r *http.Request) bool {
+	uid, ok := socketUID(r)
+	if !ok {
+		return false
+	}
+	desktopUID, ok := tooliso.DesktopUID()
+	return ok && uid == desktopUID
+}
+
+// egressRuntimePeer enforces runtimePeer on real TCP connections while allowing
+// direct in-memory httptest.NewRecorder calls that have no local socket address.
+func (s *Supervisor) egressRuntimePeer(r *http.Request) bool {
+	if r.Context().Value(http.LocalAddrContextKey) == nil {
+		return true
+	}
+	return s.runtimePeer(r)
+}
+
 func socketUID(r *http.Request) (int, bool) {
 	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	if !ok || local == nil {
