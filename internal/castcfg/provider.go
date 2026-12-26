@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Inference is the provider a saved model id belongs to.
@@ -21,8 +22,8 @@ func InferenceFor(model string) (Inference, bool) {
 	if model == "" {
 		return Inference{}, false
 	}
-	var list []provider
-	if err := json.Unmarshal(manifestJSON, &list); err != nil {
+	list := manifestProviders()
+	if len(list) == 0 {
 		return Inference{}, false
 	}
 	var best Inference
@@ -204,12 +205,38 @@ func providerMark(key string) string {
 	}
 }
 
+var (
+	manifestOnce      sync.Once
+	cachedProviders   []provider
+	cachedOmitTempREs map[string][]*regexp.Regexp
+)
+
+func loadManifestOnce() {
+	manifestOnce.Do(func() {
+		var list []provider
+		if err := json.Unmarshal(manifestJSON, &list); err != nil {
+			return
+		}
+		cachedProviders = list
+		cachedOmitTempREs = make(map[string][]*regexp.Regexp, len(list))
+		for _, p := range list {
+			if len(p.OmitTemperatureModels) == 0 {
+				continue
+			}
+			res := make([]*regexp.Regexp, 0, len(p.OmitTemperatureModels))
+			for _, pat := range p.OmitTemperatureModels {
+				if re, err := regexp.Compile(pat); err == nil {
+					res = append(res, re)
+				}
+			}
+			cachedOmitTempREs[p.Key] = res
+		}
+	})
+}
+
 func manifestProviders() []provider {
-	var list []provider
-	if err := json.Unmarshal(manifestJSON, &list); err != nil {
-		return nil
-	}
-	return list
+	loadManifestOnce()
+	return cachedProviders
 }
 
 // ModelProxyHeader is sent by a castlet that calls models through the host.
@@ -307,20 +334,11 @@ func OmitTemperature(model string) bool {
 	if !ok {
 		return false
 	}
-	for _, p := range manifestProviders() {
-		if p.Key != key {
-			continue
+	loadManifestOnce()
+	for _, re := range cachedOmitTempREs[key] {
+		if re.MatchString(apiModel) || re.MatchString(model) {
+			return true
 		}
-		for _, pat := range p.OmitTemperatureModels {
-			re, err := regexp.Compile(pat)
-			if err != nil {
-				continue
-			}
-			if re.MatchString(apiModel) || re.MatchString(model) {
-				return true
-			}
-		}
-		return false
 	}
 	return false
 }

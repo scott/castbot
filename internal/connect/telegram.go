@@ -219,22 +219,21 @@ func telegramCall(ctx context.Context, token, method string, payload any) ([]byt
 	req.Host = telegramHost
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	tr := &http.Transport{
-		Proxy:               nil,
-		DisableKeepAlives:   true,
-		IdleConnTimeout:     10 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-		ForceAttemptHTTP2:   false,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: telegramRoots, ServerName: telegramHost},
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, splitErr := net.SplitHostPort(addr)
-			if splitErr != nil {
-				return nil, ErrAllow
-			}
-			return telegramTCP(ctx, host, port)
-		},
+	var tr *http.Transport
+	if telegramRoots == nil {
+		tr = sharedTelegramTransport
+	} else {
+		tr = &http.Transport{
+			Proxy:               nil,
+			DisableKeepAlives:   true,
+			IdleConnTimeout:     10 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			ForceAttemptHTTP2:   false,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: telegramRoots, ServerName: telegramHost},
+			DialContext:         dialTelegramAPI,
+		}
+		defer tr.CloseIdleConnections()
 	}
-	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -513,29 +512,34 @@ func telegramManageWebhook(ctx context.Context, baseURL, token, method string, p
 	if dial != nil && dial.Roots != nil {
 		roots = dial.Roots
 	}
-	tr := &http.Transport{
-		Proxy:               nil,
-		DisableKeepAlives:   true,
-		IdleConnTimeout:     10 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-		ForceAttemptHTTP2:   false,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: serverName},
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, splitErr := net.SplitHostPort(addr)
-			if splitErr != nil {
-				return nil, ErrAllow
-			}
-			if dial != nil && dial.DialContext != nil {
-				return dial.DialContext(ctx, network, addr)
-			}
-			if customBase {
-				var d net.Dialer
-				return d.DialContext(ctx, network, addr)
-			}
-			return telegramTCP(ctx, host, port)
-		},
+	var tr *http.Transport
+	if !customBase && roots == nil && (dial == nil || dial.DialContext == nil) {
+		tr = sharedTelegramTransport
+	} else {
+		tr = &http.Transport{
+			Proxy:               nil,
+			DisableKeepAlives:   true,
+			IdleConnTimeout:     10 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			ForceAttemptHTTP2:   false,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: serverName},
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				host, port, splitErr := net.SplitHostPort(addr)
+				if splitErr != nil {
+					return nil, ErrAllow
+				}
+				if dial != nil && dial.DialContext != nil {
+					return dial.DialContext(ctx, network, addr)
+				}
+				if customBase {
+					var d net.Dialer
+					return d.DialContext(ctx, network, addr)
+				}
+				return telegramTCP(ctx, host, port)
+			},
+		}
+		defer tr.CloseIdleConnections()
 	}
-	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -581,4 +585,23 @@ func telegramManageWebhook(ctx context.Context, baseURL, token, method string, p
 		return errors.New("telegram " + method + ": " + desc)
 	}
 	return ErrUpstream
+}
+
+func dialTelegramAPI(ctx context.Context, _, addr string) (net.Conn, error) {
+	host, port, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		return nil, ErrAllow
+	}
+	return telegramTCP(ctx, host, port)
+}
+
+var sharedTelegramTransport = &http.Transport{
+	Proxy:               nil,
+	MaxIdleConns:        32,
+	MaxIdleConnsPerHost: 16,
+	IdleConnTimeout:     60 * time.Second,
+	TLSHandshakeTimeout: 10 * time.Second,
+	ForceAttemptHTTP2:   true,
+	TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, ServerName: telegramHost},
+	DialContext:         dialTelegramAPI,
 }

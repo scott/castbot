@@ -184,6 +184,15 @@ func (s *Server) PollEmailTriggers(ctx context.Context) {
 	if err != nil || len(triggers) == 0 {
 		return
 	}
+	type inboxCacheKey struct {
+		userID string
+		label  string
+	}
+	type inboxCacheVal struct {
+		msgs []connect.GoogleInboxMessage
+		err  error
+	}
+	inboxCache := map[inboxCacheKey]inboxCacheVal{}
 	for _, tr := range triggers {
 		if ctx.Err() != nil {
 			return
@@ -191,7 +200,14 @@ func (s *Server) PollEmailTriggers(ctx context.Context) {
 		if !emailTriggerConfigured(tr) {
 			continue
 		}
-		msgs, err := s.fetchGoogleInbox(ctx, tr.UserID, tr.GmailLabel, 10)
+		key := inboxCacheKey{userID: tr.UserID, label: tr.GmailLabel}
+		cached, ok := inboxCache[key]
+		if !ok {
+			msgs, err := s.fetchGoogleInbox(ctx, tr.UserID, tr.GmailLabel, 10)
+			cached = inboxCacheVal{msgs: msgs, err: err}
+			inboxCache[key] = cached
+		}
+		msgs, err := cached.msgs, cached.err
 		if err != nil || len(msgs) == 0 {
 			continue
 		}

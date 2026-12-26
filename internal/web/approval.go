@@ -78,11 +78,20 @@ func (s *Server) approvalTimeout() time.Duration {
 
 func (s *Server) expireLoop() {
 	s.recoverDecisions(s.base, 0)
+	if left, err := s.store.ListRestartDenials(s.base); err == nil {
+		if len(left) == 0 {
+			s.restartDenialsDone.Store(true)
+		} else {
+			s.postDenials(s.base, left, false)
+		}
+	}
 	_, _ = s.store.SweepOrphanCLIDecisions(s.base)
 	_ = s.store.DropStaleCreateDrafts(s.base)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	lastHousekeep := time.Now()
+	lastFollowUp := time.Now()
+	lastApprovalVer := s.approvalVersion()
 	for {
 		select {
 		case <-s.base.Done():
@@ -102,7 +111,12 @@ func (s *Server) expireLoop() {
 				_ = s.store.DropStaleCreateDrafts(s.base)
 				lastHousekeep = time.Now()
 			}
-			s.kickApprovalFollowUp(expired)
+			curVer := s.approvalVersion()
+			if len(expired) > 0 || !s.restartDenialsDone.Load() || curVer != lastApprovalVer || time.Since(lastFollowUp) >= 5*time.Second {
+				lastApprovalVer = curVer
+				lastFollowUp = time.Now()
+				s.kickApprovalFollowUp(expired)
+			}
 		}
 	}
 }
@@ -129,8 +143,14 @@ func (s *Server) kickApprovalFollowUp(expired []store.Approval) {
 			s.sweepMu.Unlock()
 		}()
 		s.postDenials(s.base, expired, true)
-		if left, err := s.store.ListRestartDenials(s.base); err == nil {
-			s.postDenials(s.base, left, false)
+		if !s.restartDenialsDone.Load() {
+			if left, err := s.store.ListRestartDenials(s.base); err == nil {
+				if len(left) == 0 {
+					s.restartDenialsDone.Store(true)
+				} else {
+					s.postDenials(s.base, left, false)
+				}
+			}
 		}
 		s.recoverDecisions(s.base, confirmGrace)
 	}()

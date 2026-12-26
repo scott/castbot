@@ -652,9 +652,9 @@ func (s *Server) calmLive(ctx context.Context, user store.User, runRow store.Run
 func (s *Server) writeMarkdownProgress(fw *frameWriter, st *liveSend, ev store.RunEvent) error {
 	_, beforeBeats := st.fold.apply(ev)
 	answer := st.fold.answer()
-	beats := st.fold.beats()
-	full := st.fold.body()
-	if len(beats) != beforeBeats {
+	beatCount := st.fold.beatCount()
+	if beatCount != beforeBeats {
+		beats := st.fold.beats()
 		logHTML := string(beatsHTML(beats, false))
 		if st.hadClosed {
 			logHTML += `<div id="md-` + html.EscapeString(st.run.ID) + `" hx-swap-oob="innerHTML"></div>`
@@ -685,8 +685,8 @@ func (s *Server) writeMarkdownProgress(fw *frameWriter, st *liveSend, ev store.R
 		st.hadClosed = true
 	}
 	out, elapsed := s.activityNow(st)
-	immediate := len(newClosed) > 0 || ev.Kind == "tool" || st.pending || len(beats) != beforeBeats
-	if err := st.emitTailLazy(fw.w, tail, out.HideThread, strings.TrimSpace(full) != "", immediate); err != nil {
+	immediate := len(newClosed) > 0 || ev.Kind == "tool" || st.pending || beatCount != beforeBeats
+	if err := st.emitTailLazy(fw.w, tail, out.HideThread, st.fold.hasText(), immediate); err != nil {
 		return err
 	}
 	for _, blk := range newClosed {

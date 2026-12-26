@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/scott/castbot/internal/connect"
@@ -501,11 +502,49 @@ func validSlackTS(ts string) bool {
 	return digits > 0
 }
 
+var sharedChatTransports sync.Map
+
+func pooledChatTransport(allowedHost string) *http.Transport {
+	if v, ok := sharedChatTransports.Load(allowedHost); ok {
+		return v.(*http.Transport)
+	}
+	tr := &http.Transport{
+		Proxy:               nil,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   true,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, connect.ErrAllow
+			}
+			if host != allowedHost || port != "443" {
+				return nil, connect.ErrAllow
+			}
+			return connect.DialPublic(ctx, host, port)
+		},
+	}
+	actual, _ := sharedChatTransports.LoadOrStore(allowedHost, tr)
+	return actual.(*http.Transport)
+}
+
 func (s *Server) chatOutboundClient(allowedHost string, customBase bool) (*http.Client, func()) {
 	if custom := s.customChatHTTPClient(); custom != nil {
 		return custom, nil
 	}
 	dial := s.dial()
+	if !customBase && (dial == nil || (dial.Roots == nil && dial.DialContext == nil)) {
+		return &http.Client{
+			Timeout:   chatOutboundTimeout,
+			Transport: pooledChatTransport(allowedHost),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errChatRedirect
+			},
+		}, nil
+	}
 	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
 	if dial != nil && dial.Roots != nil {
 		tlsConf.RootCAs = dial.Roots

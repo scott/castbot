@@ -54,7 +54,7 @@ type runFold struct {
 
 func (f *runFold) apply(ev store.RunEvent) (before string, beats int) {
 	before = f.sp.Answer()
-	beats = len(f.sp.Beats())
+	beats = f.sp.BeatCount()
 	switch ev.Kind {
 	case "text":
 		var payload struct {
@@ -76,9 +76,13 @@ func (f *runFold) apply(ev store.RunEvent) (before string, beats int) {
 
 func (f *runFold) body() string { return f.sp.Text() }
 
+func (f *runFold) hasText() bool { return f.sp.HasText() }
+
 func (f *runFold) answer() string { return f.sp.Answer() }
 
 func (f *runFold) beats() []string { return f.sp.Beats() }
+
+func (f *runFold) beatCount() int { return f.sp.BeatCount() }
 
 func (f *runFold) toolsHTML() string { return f.tools.String() }
 
@@ -137,10 +141,9 @@ func (s *Server) refreshLive(ctx context.Context, user store.User, st *liveSend)
 }
 
 func (s *Server) activityNow(st *liveSend) (activityOut, string) {
-	text := st.fold.body()
 	in := activityIn{
 		Status:          st.run.Status,
-		HasText:         strings.TrimSpace(text) != "",
+		HasText:         st.fold.hasText(),
 		PendingApproval: st.pending || st.run.Status == "waiting_approval",
 		Machine:         st.machine,
 	}

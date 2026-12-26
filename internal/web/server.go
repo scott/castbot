@@ -103,15 +103,17 @@ type Server struct {
 	recDelay      time.Duration
 	recEvery      time.Duration
 
-	approvalFor time.Duration
-	approvalVer atomic.Uint64
-	expireMu    sync.Mutex
-	sweepMu     sync.Mutex
-	sweeping    bool
-	deferMu     sync.Mutex
-	deferLogged map[string]string
-	vaultMu     sync.Mutex
-	vaultReload map[string]vaultNote
+	approvalFor        time.Duration
+	approvalVer        atomic.Uint64
+	restartDenialsDone atomic.Bool
+	emailPolling       atomic.Bool
+	expireMu           sync.Mutex
+	sweepMu            sync.Mutex
+	sweeping           bool
+	deferMu            sync.Mutex
+	deferLogged        map[string]string
+	vaultMu            sync.Mutex
+	vaultReload        map[string]vaultNote
 
 	sideMu      sync.Mutex
 	sideNew     map[string][]string

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -527,6 +528,8 @@ func removeNameNoFollow(dir, name string) error {
 	return unix.Unlinkat(int(parent.Fd()), name, 0)
 }
 
+var globRegexCache sync.Map
+
 func matchGlob(pattern, name string) bool {
 	if ok, err := filepath.Match(pattern, name); err == nil && ok {
 		return true
@@ -534,10 +537,18 @@ func matchGlob(pattern, name string) bool {
 	if !strings.Contains(pattern, "**") {
 		return false
 	}
-	re := regexp.QuoteMeta(pattern)
-	re = strings.ReplaceAll(re, `\*\*`, `.*`)
-	re = strings.ReplaceAll(re, `\*`, `[^/]*`)
-	re = strings.ReplaceAll(re, `\?`, `[^/]`)
-	matched, err := regexp.MatchString("^"+re+"$", name)
-	return err == nil && matched
+	var compiled *regexp.Regexp
+	if v, ok := globRegexCache.Load(pattern); ok {
+		compiled, _ = v.(*regexp.Regexp)
+	} else {
+		re := regexp.QuoteMeta(pattern)
+		re = strings.ReplaceAll(re, `\*\*`, `.*`)
+		re = strings.ReplaceAll(re, `\*`, `[^/]*`)
+		re = strings.ReplaceAll(re, `\?`, `[^/]`)
+		if c, err := regexp.Compile("^" + re + "$"); err == nil {
+			compiled = c
+		}
+		globRegexCache.Store(pattern, compiled)
+	}
+	return compiled != nil && compiled.MatchString(name)
 }
