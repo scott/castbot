@@ -225,22 +225,6 @@ func renderTailHTML(tail md.Block, hideThread, hasFull bool) string {
 	return inner
 }
 
-// emitTail sends the open markdown immediately on the first frame and on
-// a block, tool, or approval. Other text chunks are held so the tail is
-// swapped at most once per tailGap.
-func (st *liveSend) emitTail(w io.Writer, inner string, immediate bool) error {
-	st.heldLazy = false
-	if !immediate && !st.lastTailAt.IsZero() && time.Since(st.lastTailAt) < tailGap {
-		if inner == st.lastTail {
-			st.heldTail = ""
-		} else {
-			st.heldTail = inner
-		}
-		return nil
-	}
-	return st.sendTail(w, inner)
-}
-
 // emitTailLazy defers md.RenderTail until a frame is actually sent or flushed,
 // avoiding wasted Markdown and HTML parse passes during the tailGap window.
 func (st *liveSend) emitTailLazy(w io.Writer, tail md.Block, hideThread, hasFull, immediate bool) error {

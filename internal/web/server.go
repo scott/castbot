@@ -1445,21 +1445,51 @@ func oneIP(ip net.IP) *net.IPNet {
 	return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, name string, p page) error {
-	if p.HostKind == "" || p.HostCapacity == "" {
-		meta := s.hostMeta()
-		if p.HostKind == "" {
-			p.HostKind = meta.Kind
-		}
-		if p.HostCapacity == "" {
-			p.HostCapacity = hostCapacityText(meta)
-		}
+type renderHostSnapshot struct {
+	defaultMeta      host.HostInfo
+	dockerMeta       host.HostInfo
+	hasMultipleHosts bool
+	hasMicroVMHost   bool
+	hasDockerHost    bool
+}
+
+func (s *Server) renderHostSnapshot() renderHostSnapshot {
+	s.mu.Lock()
+	machine := s.machine
+	micro, hasMicroEntry := s.hosts[store.HostKindMicroVM]
+	docker, hasDockerEntry := s.hosts[store.HostKindDocker]
+	s.mu.Unlock()
+
+	snap := renderHostSnapshot{
+		defaultMeta: hostMetaOf(machine),
 	}
-	p.HasMultipleHosts = s.hasMultipleHosts()
-	p.HasMicroVMHost = s.hasHostKind(store.HostKindMicroVM)
-	p.HasDockerHost = s.hasHostKind(store.HostKindDocker)
+	avail := 0
+	if hasMicroEntry && micro.host != nil && micro.image != "" && micro.controlURL != "" {
+		snap.hasMicroVMHost = true
+		avail++
+	}
+	if hasDockerEntry && docker.host != nil && docker.image != "" && docker.controlURL != "" {
+		snap.hasDockerHost = true
+		snap.dockerMeta = hostMetaOf(docker.host)
+		avail++
+	}
+	snap.hasMultipleHosts = avail > 1
+	return snap
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, p page) error {
+	snap := s.renderHostSnapshot()
+	if p.HostKind == "" {
+		p.HostKind = snap.defaultMeta.Kind
+	}
+	if p.HostCapacity == "" {
+		p.HostCapacity = hostCapacityText(snap.defaultMeta)
+	}
+	p.HasMultipleHosts = snap.hasMultipleHosts
+	p.HasMicroVMHost = snap.hasMicroVMHost
+	p.HasDockerHost = snap.hasDockerHost
 	if p.HasDockerHost && p.DockerCapacity == "" {
-		p.DockerCapacity = hostCapacityText(s.hostMetaFor(store.HostKindDocker))
+		p.DockerCapacity = hostCapacityText(snap.dockerMeta)
 	}
 	buf := getRenderBuf()
 	defer putRenderBuf(buf)

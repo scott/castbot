@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,21 +101,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		formError = stillRunning
 	}
 	s.renderChat(w, r, user, id, r.URL.Query().Get("pane") == "1", "chat", http.StatusOK, formError)
-}
-
-func (s *Server) agentTab(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	tab := "machine"
-	switch {
-	case strings.HasSuffix(r.URL.Path, "/routines"):
-		tab = "agent-routines"
-	case strings.HasSuffix(r.URL.Path, "/files"):
-		tab = "agent-files"
-	}
-	s.renderChat(w, r, user, r.PathValue("id"), false, tab, http.StatusOK, "")
 }
 
 func (s *Server) renderChat(w http.ResponseWriter, r *http.Request, user store.User, id string, pane bool, tab string, status int, formError string) {
@@ -1042,17 +1028,7 @@ func (s *Server) sessionSummary(r *http.Request, user store.User, currentID stri
 }
 
 func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
+	return strconv.Itoa(n)
 }
 
 func presentMessages(msgs []store.Message, agent agentView, now time.Time, loc *time.Location) []msgView {

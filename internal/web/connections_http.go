@@ -459,6 +459,8 @@ func connectionNotice(kind string) string {
 		return "Telegram webhook registered."
 	case "tg-webhook-removed":
 		return "Telegram webhook removed."
+	case "custom-deleted":
+		return "Custom MCP server deleted."
 	default:
 		return ""
 	}

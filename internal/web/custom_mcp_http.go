@@ -151,7 +151,7 @@ func (s *Server) customMCPCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.replyCustomMCP(w, r, user, srv.Slug, "Custom MCP server added. Test and discover tools or connect when ready.", true)
+	s.replyCustomMCP(w, r, user, srv.Slug, "custom-created", true)
 }
 
 func (s *Server) customMCPShow(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +172,7 @@ func (s *Server) customMCPShow(w http.ResponseWriter, r *http.Request) {
 		Phone:        srv.Title,
 		Back:         true,
 		CustomDetail: detail,
-		Notice:       strings.TrimSpace(r.URL.Query().Get("notice")),
+		Notice:       customMCPNotice(strings.TrimSpace(r.URL.Query().Get("notice")), len(srv.Tools)),
 	}, http.StatusOK)
 }
 
@@ -259,9 +259,9 @@ func (s *Server) customMCPSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	notice := "Saved. Every agent you own uses these choices."
+	notice := "custom-saved"
 	if !srv.Connected {
-		notice = "Connected. Every agent you own can use this server."
+		notice = "custom-connected"
 	}
 	s.replyCustomMCP(w, r, user, updated.Slug, notice, true)
 }
@@ -307,11 +307,7 @@ func (s *Server) customMCPDiscover(w http.ResponseWriter, r *http.Request) {
 	if srv.Connected {
 		_ = s.projectCustomMCP(r.Context(), user)
 	}
-	notice := fmt.Sprintf("Discovered %d tools.", len(tools))
-	if len(tools) == 1 {
-		notice = "Discovered 1 tool."
-	}
-	s.replyCustomMCP(w, r, user, srv.Slug, notice, true)
+	s.replyCustomMCP(w, r, user, srv.Slug, "custom-discovered", true)
 }
 
 func (s *Server) customMCPDisconnect(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +328,7 @@ func (s *Server) customMCPDisconnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.replyCustomMCP(w, r, user, srv.Slug, "Disconnected. Tool choices stay. Every agent you own is off until you connect again.", true)
+	s.replyCustomMCP(w, r, user, srv.Slug, "custom-disconnected", true)
 }
 
 func (s *Server) customMCPDelete(w http.ResponseWriter, r *http.Request) {
@@ -353,23 +349,43 @@ func (s *Server) customMCPDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
-	s.replyCustomMCP(w, r, user, "", "Custom MCP server deleted.", false)
+	s.replyCustomMCP(w, r, user, "", "custom-deleted", false)
 }
 
-func (s *Server) replyCustomMCP(w http.ResponseWriter, r *http.Request, user store.User, slug, notice string, detail bool) {
+func customMCPNotice(kind string, toolCount int) string {
+	switch kind {
+	case "custom-created":
+		return "Custom MCP server added. Test and discover tools or connect when ready."
+	case "custom-saved":
+		return "Saved. Every agent you own uses these choices."
+	case "custom-connected":
+		return "Connected. Every agent you own can use this server."
+	case "custom-discovered":
+		if toolCount == 1 {
+			return "Discovered 1 tool."
+		}
+		return fmt.Sprintf("Discovered %d tools.", toolCount)
+	case "custom-disconnected":
+		return "Disconnected. Tool choices stay. Every agent you own is off until you connect again."
+	default:
+		return ""
+	}
+}
+
+func (s *Server) replyCustomMCP(w http.ResponseWriter, r *http.Request, user store.User, slug, noticeKey string, detail bool) {
 	if !wantsFragment(r) {
 		target := "/settings/connections"
 		if detail && slug != "" {
 			target += "/custom/" + url.PathEscape(slug)
 		}
-		if notice != "" {
-			target += "?notice=" + url.QueryEscape(notice)
+		if noticeKey != "" {
+			target += "?notice=" + url.QueryEscape(noticeKey)
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
 	push := "/settings/connections"
-	view := connPage{Phone: "Connections", Notice: notice}
+	view := connPage{Phone: "Connections", Notice: connectionNotice(noticeKey)}
 	if detail && slug != "" {
 		srv, err := s.store.GetCustomMCPServer(r.Context(), user.ID, slug)
 		if s.missing(w, err) {
@@ -380,7 +396,7 @@ func (s *Server) replyCustomMCP(w http.ResponseWriter, r *http.Request, user sto
 			http.Error(w, "Error", http.StatusInternalServerError)
 			return
 		}
-		view = connPage{Phone: srv.Title, Back: true, CustomDetail: row, Notice: notice}
+		view = connPage{Phone: srv.Title, Back: true, CustomDetail: row, Notice: customMCPNotice(noticeKey, len(srv.Tools))}
 		push += "/custom/" + url.PathEscape(slug)
 	} else {
 		cards, _ := s.connectionCards(r.Context(), user.ID)

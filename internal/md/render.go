@@ -431,23 +431,6 @@ func plainPara(raw string) string {
 	return "<p>" + html.EscapeString(text) + caret + "</p>"
 }
 
-func insertCaret(fragment string) string {
-	nodes := parseFragment(fragment)
-	if len(nodes) == 0 {
-		return caret
-	}
-	root := &nethtml.Node{Type: nethtml.ElementNode, Data: "div"}
-	for _, n := range nodes {
-		root.AppendChild(n)
-	}
-	target := lastTextHost(root)
-	if target == nil {
-		target = root
-	}
-	target.AppendChild(parseOne(caret))
-	return strings.TrimSpace(renderChildren(root))
-}
-
 func lastTextHost(n *nethtml.Node) *nethtml.Node {
 	var found *nethtml.Node
 	var walk func(*nethtml.Node)
@@ -463,14 +446,6 @@ func lastTextHost(n *nethtml.Node) *nethtml.Node {
 	}
 	walk(n)
 	return found
-}
-
-func parseOne(fragment string) *nethtml.Node {
-	nodes := parseFragment(fragment)
-	if len(nodes) == 0 {
-		return &nethtml.Node{Type: nethtml.TextNode, Data: ""}
-	}
-	return nodes[0]
 }
 
 func parseFragment(s string) []*nethtml.Node {
