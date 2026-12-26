@@ -103,6 +103,12 @@ func shootGrant(t *testing.T, browser context.Context, dir string, width, height
 		size = `&&(function(){var nodes=document.querySelectorAll("form.always button");var n=0;for(var i=0;i<nodes.length;i++){var r=nodes[i].getBoundingClientRect();if(r.width<1||r.height<1||r.bottom<=0||r.right<=0||r.top>=window.innerHeight||r.left>=window.innerWidth)continue;n++;if(r.width<44||r.height<44)return false;}return n>=1;})()`
 	}
 	pending := `(function(){var t=document.body.innerText||"";var n=document.querySelectorAll("form.always button").length;return t.indexOf("Always approve")>=0&&t.indexOf("Approve")>=0&&t.indexOf("Deny")>=0&&n>=2` + size + `;})()`
+	scrollSel := "form.always"
+	clickSel := "form.always button"
+	if width <= 760 {
+		scrollSel = "#agent-panel form.always"
+		clickSel = "#agent-panel form.always button"
+	}
 	if err := chromedp.Run(tabCtx, chromedp.Tasks{
 		network.Enable(),
 		network.SetCookie("castbot_session", token).WithURL(ts.URL).WithSecure(true).WithHTTPOnly(true).WithSameSite(network.CookieSameSiteStrict),
@@ -110,7 +116,7 @@ func shootGrant(t *testing.T, browser context.Context, dir string, width, height
 		chromedp.Navigate(page),
 		pageReady(t),
 		shotPoll(t, "always approve on the pending cards", js(pending)),
-		chromedp.Evaluate(js(`(function(){var n=document.querySelector("form.always");if(n)n.scrollIntoView({block:"center"});return true;})()`), nil),
+		chromedp.Evaluate(js(`(function(){var n=document.querySelector(`+"\""+scrollSel+"\""+`);if(n)n.scrollIntoView({block:"center"});return true;})()`), nil),
 		chromedp.Sleep(400 * time.Millisecond),
 	}); err != nil {
 		t.Fatal(err)
@@ -118,7 +124,7 @@ func shootGrant(t *testing.T, browser context.Context, dir string, width, height
 	saveShot(t, tabCtx, filepath.Join(dir, "always-pending-"+name+".png"))
 	assertNoSideScroll(t, tabCtx)
 	if err := chromedp.Run(tabCtx, chromedp.Tasks{
-		chromedp.Click(`form.always button`, chromedp.ByQuery),
+		chromedp.Click(clickSel, chromedp.ByQuery),
 		shotPoll(t, "grant cards left the chat", js(`(function(){var msgs=document.getElementById("msgs");var pane=document.getElementById("approvals-pane");if(!msgs||!pane)return false;var mt=msgs.textContent||"";var pt=pane.textContent||"";return mt.indexOf("Approved for this prompt")<0&&mt.indexOf("git status")<0&&pt.indexOf("Approved for this prompt")>=0&&pt.indexOf("git status")>=0;})()`)),
 	}); err != nil {
 		t.Fatal(err)

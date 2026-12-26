@@ -961,6 +961,10 @@ function hidePanel() {
     app.classList.remove("with-pane");
     app.classList.remove("wide-pane");
   }
+  var resizer = document.getElementById("pane-resizer");
+  if (resizer) {
+    resizer.hidden = true;
+  }
   document.body.classList.remove("p-slide");
   var main = document.querySelector(".main");
   var sb = document.querySelector(".sb");
@@ -1229,7 +1233,7 @@ function defaultPaneWidth() {
   return 400;
 }
 
-function readPaneWidth() {
+function readStoredPaneWidth() {
   var stored = 0;
   try {
     stored = parseInt(localStorage.getItem(paneKey), 10);
@@ -1237,9 +1241,13 @@ function readPaneWidth() {
     stored = 0;
   }
   if (stored >= paneMin && stored <= paneMax) {
-    return stored;
+    return bucketPaneWidth(stored);
   }
-  return defaultPaneWidth();
+  return 0;
+}
+
+function readPaneWidth() {
+  return readStoredPaneWidth() || defaultPaneWidth();
 }
 
 function bucketPaneWidth(px) {
@@ -1253,6 +1261,13 @@ function bucketPaneWidth(px) {
   return bucket;
 }
 
+function syncPaneResizerAria() {
+  var resizer = document.getElementById("pane-resizer");
+  if (resizer) {
+    resizer.setAttribute("aria-valuenow", String(readComputedPaneWidth()));
+  }
+}
+
 function clearPaneWidthClass() {
   var app = document.querySelector(".app");
   if (!app) {
@@ -1264,6 +1279,7 @@ function clearPaneWidthClass() {
       list.remove(list[i]);
     }
   }
+  syncPaneResizerAria();
 }
 
 function applyPaneWidth(px) {
@@ -1273,6 +1289,7 @@ function applyPaneWidth(px) {
   }
   clearPaneWidthClass();
   app.classList.add("pane-w-" + bucketPaneWidth(px));
+  syncPaneResizerAria();
 }
 
 function bindPaneResizer() {
@@ -1284,29 +1301,34 @@ function bindPaneResizer() {
   var phone = window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
   var open = app.classList.contains("with-pane");
   resizer.hidden = !open || phone;
-  if (resizer.__bound || phone) {
+  syncPaneResizerAria();
+  if (resizer.__bound) {
     return;
   }
   resizer.__bound = true;
   var dragging = false;
+  var moved = false;
   function stop() {
     if (!dragging) {
       return;
     }
     dragging = false;
     document.body.classList.remove("pane-drag");
-    var val = readComputedPaneWidth();
-    applyPaneWidth(val);
-    try {
-      localStorage.setItem(paneKey, String(val));
-    } catch (e) {}
     document.removeEventListener("mousemove", move);
     document.removeEventListener("mouseup", stop);
+    if (moved) {
+      var val = readComputedPaneWidth();
+      applyPaneWidth(val);
+      try {
+        localStorage.setItem(paneKey, String(val));
+      } catch (e) {}
+    }
   }
   function move(ev) {
     if (!dragging) {
       return;
     }
+    moved = true;
     var w = Math.round(window.innerWidth - ev.clientX);
     if (w < paneMin) {
       w = paneMin;
@@ -1322,29 +1344,38 @@ function bindPaneResizer() {
     }
     ev.preventDefault();
     dragging = true;
+    moved = false;
     document.body.classList.add("pane-drag");
-    move(ev);
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", stop);
+  });
+  resizer.addEventListener("dblclick", function (ev) {
+    ev.preventDefault();
+    clearPaneWidthClass();
+    try {
+      localStorage.removeItem(paneKey);
+    } catch (e) {}
   });
   resizer.addEventListener("keydown", function (ev) {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") {
       return;
     }
     ev.preventDefault();
-    var step = ev.shiftKey ? 40 : 16;
-    var next = readPaneWidth() + (ev.key === "ArrowLeft" ? step : -step);
-    if (next < paneMin) {
-      next = paneMin;
-    }
-    if (next > paneMax) {
-      next = paneMax;
-    }
+    var step = ev.shiftKey ? 40 : paneStep;
+    var next = bucketPaneWidth(readComputedPaneWidth() + (ev.key === "ArrowLeft" ? step : -step));
     applyPaneWidth(next);
     try {
       localStorage.setItem(paneKey, String(next));
     } catch (e) {}
   });
+}
+
+if (window.matchMedia && !window.__castbotPaneMQ) {
+  window.__castbotPaneMQ = true;
+  var panePhoneMQ = window.matchMedia("(max-width: 760px)");
+  if (panePhoneMQ && panePhoneMQ.addEventListener) {
+    panePhoneMQ.addEventListener("change", bindPaneResizer);
+  }
 }
 
 function readComputedPaneWidth() {
@@ -1368,7 +1399,12 @@ function syncPanelChrome(panel) {
     app.classList.toggle("with-pane", !!open);
     app.classList.toggle("wide-pane", !!(open && panel.classList.contains("wide")));
   }
-  applyPaneWidth(readPaneWidth());
+  var stored = readStoredPaneWidth();
+  if (stored) {
+    applyPaneWidth(stored);
+  } else {
+    clearPaneWidthClass();
+  }
   bindPaneResizer();
   if (open) {
     document.body.classList.add("p-slide");

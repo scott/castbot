@@ -38,6 +38,7 @@ Changing an agent's instructions, model, or settings reloads a running machine i
 - **Preview and download**: Preview text and code files in a modal, download individual files, or download the workspace as an archive.
 - **Search**: Use the sidebar search bar (`/`) to search across agent names, workspace filenames across all your agents, and CastBot documentation. Paused agents show their last cached file list without waking the machine.
 - **Collapsible sidebar**: On desktop viewports, click the collapse button in the top of the left sidebar or drag its right border left to shrink the menu to a compact icon rail showing only your bot avatars, status indicators, and badges. Drag the border right to resize or expand it back (or double-click the border to toggle). Both width and collapsed state persist in your browser, and pressing `/` expands the sidebar and focuses search.
+- **Resizable agent panel**: On desktop viewports, drag the vertical divider between the chat column and the right-hand agent panel (or focus it and use the Left/Right arrow keys) to resize the panel between 300 px and 760 px. Double-click the divider to reset to the default width. The chosen width persists in your browser across tabs, agent switches, and reloads.
 - **Low-disk protection**: If the control plane disk runs low on free space, new uploads pause automatically with a clear status banner rather than failing mid-write.
 
 ## Model context and memory

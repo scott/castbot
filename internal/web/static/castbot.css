@@ -105,11 +105,12 @@ code, .mono { font-family: var(--mono); font-size: .9em; }
 
 /* ---------- shell ---------- */
 .app { display: grid; grid-template-columns: var(--sb-w, 284px) minmax(0,1fr); min-height: 100vh; }
-.app.with-pane { grid-template-columns: var(--sb-w, 284px) minmax(0,1fr) var(--pane-split, 5px) var(--pane-w, 400px); }
-.pane-resizer { display: none; grid-column: 3; cursor: col-resize; touch-action: none; background: transparent; position: relative; z-index: 4; margin: 0 -2px; width: var(--pane-split, 5px); }
+.app.with-pane { --pane-w: var(--pane-w-user, 400px); grid-template-columns: var(--sb-w, 284px) minmax(0,1fr) var(--pane-split, 5px) min(var(--pane-w), max(300px, calc(100vw - var(--sb-w, 284px) - var(--pane-split, 5px) - 240px))); }
+.pane-resizer { display: none; grid-column: 3; cursor: col-resize; touch-action: none; background: transparent; position: relative; z-index: 4; margin: 0 -2px; width: auto; }
 .pane-resizer::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--line); transition: background .15s ease, width .15s ease; }
 .pane-resizer:hover::before, .pane-resizer:focus-visible::before, body.pane-drag .pane-resizer::before { width: 3px; background: var(--acc); }
 .app.with-pane #pane-resizer { display: block; }
+.app.with-pane #pane-resizer[hidden] { display: none; }
 body.pane-drag { cursor: col-resize; user-select: none; }
 .app.pane-w-300 { --pane-w-user: 300px; }
 .app.pane-w-320 { --pane-w-user: 320px; }
@@ -1084,7 +1085,7 @@ a.mact::after { content: ""; grid-column: 2; grid-row: 1 / span 2; justify-self:
 .empty-r p { color: var(--tx2); font-size: 14px; font-weight: 450; }
 .prompt { white-space: pre-wrap; color: var(--tx2); font-size: 14px; font-weight: 450; }
 .back { justify-self: start; }
-.app.with-pane.wide-pane { grid-template-columns: var(--sb-w, 284px) minmax(0, 1fr) var(--pane-split, 5px) var(--pane-w, 540px); }
+.app.with-pane.wide-pane { --pane-w: var(--pane-w-user, 540px); grid-template-columns: var(--sb-w, 284px) minmax(0, 1fr) var(--pane-split, 5px) min(var(--pane-w), max(300px, calc(100vw - var(--sb-w, 284px) - var(--pane-split, 5px) - 240px))); }
 .pane.routines { overflow: hidden; }
 .pane.routines .pbody { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .pane.routines .pfoot { flex: none; position: sticky; bottom: 0; z-index: 2; }
@@ -1460,7 +1461,7 @@ body.sb-drag { cursor: col-resize; user-select: none; }
   html.sb-collapsed .sb .acct { width: 44px; height: 44px; padding: 0; justify-content: center; gap: 0; }
 }
 @media (min-width: 761px) and (max-width: 1179px) {
-  .app.with-pane.wide-pane { grid-template-columns: 72px minmax(0, 1fr) var(--pane-split, 5px) minmax(280px, var(--pane-w, 540px)); }
+  .app.with-pane.wide-pane { grid-template-columns: 72px minmax(0, 1fr) var(--pane-split, 5px) minmax(280px, min(var(--pane-w, 540px), calc(100vw - 72px - var(--pane-split, 5px) - 240px))); }
   .app.with-pane.wide-pane .sb { overflow-x: hidden; }
   .app.with-pane.wide-pane .sb-top { flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 12px; border-bottom: 1px solid var(--line); }
   .app.with-pane.wide-pane .sb-top .brand { flex: none; justify-content: center; }
@@ -1489,7 +1490,7 @@ body.sb-drag { cursor: col-resize; user-select: none; }
   .app.with-pane.wide-pane .sb .acct { width: 44px; height: 44px; padding: 0; justify-content: center; gap: 0; }
 }
 @media (min-width: 761px) and (max-width: 1039px) {
-  .app.with-pane:not(.wide-pane) { grid-template-columns: 72px minmax(0, 1fr) var(--pane-split, 5px) minmax(280px, var(--pane-w, 400px)); }
+  .app.with-pane:not(.wide-pane) { grid-template-columns: 72px minmax(0, 1fr) var(--pane-split, 5px) minmax(280px, min(var(--pane-w, 400px), calc(100vw - 72px - var(--pane-split, 5px) - 240px))); }
   .app.with-pane:not(.wide-pane) .sb { overflow-x: hidden; }
   .app.with-pane:not(.wide-pane) .sb-top { flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 12px; border-bottom: 1px solid var(--line); }
   .app.with-pane:not(.wide-pane) .sb-top .brand { flex: none; justify-content: center; }
