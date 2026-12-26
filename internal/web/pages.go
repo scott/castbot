@@ -905,12 +905,16 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 		region := s.hostMetaFor(kind).RegionLabel
 		view := paintAgentWithVM(a, false, loc, region, hasHost, liveVMs)
 		row, has := open[a.ID]
-		s.decorateAgent(ctx, user.ID, &view, row, has)
+		s.decorateAgentWithVM(ctx, user.ID, &view, row, has, liveVMs)
 		by[a.SectionID] = append(by[a.SectionID], view)
 	}
 	shared, err := s.store.ListSharedAgents(ctx, user.ID)
 	if err != nil {
 		return page{}, err
+	}
+	var sharedOpen map[string]store.OpenRun
+	if len(shared) > 0 {
+		sharedOpen, _ = s.store.ListSharedOpenRuns(ctx, user.ID)
 	}
 	agentsSection := ""
 	owned := map[string]bool{}
@@ -924,7 +928,8 @@ func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) 
 	// a section keeps it. Own agents stay ahead of shared cards.
 	sharedBy := map[string][]agentView{}
 	for _, card := range shared {
-		view := s.paintSharedCard(ctx, card, false, loc)
+		row, hasOpen := sharedOpen[card.ID]
+		view := s.paintSharedCardWithRun(ctx, card, false, loc, row, hasOpen)
 		// Pin is a label, not a move into the Pinned section. An empty or
 		// foreign section stays in Agents.
 		dest := agentsSection

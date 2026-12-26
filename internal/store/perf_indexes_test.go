@@ -73,6 +73,76 @@ func TestMigrateV51IndexesAndQueryPlans(t *testing.T) {
 			query: `SELECT COALESCE(SUM(cost_micro), 0) FROM model_usage WHERE user_id = ? AND workspace_id = ? AND created_at >= ? AND created_at < ?`,
 			args:  []any{"u1", "w1", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"},
 		},
+		{
+			name:  "RoutineRunByThread",
+			query: routineRunSelect + ` WHERE user_id = ? AND thread_id = ? AND thread_id IS NOT NULL AND thread_id != ''`,
+			args:  []any{"u1", "t1"},
+		},
+		{
+			name:  "RoutineRunByRun",
+			query: routineRunSelect + ` WHERE user_id = ? AND run_id = ? AND run_id IS NOT NULL AND run_id != ''`,
+			args:  []any{"u1", "r1"},
+		},
+		{
+			name:  "LookupEmailTriggerByToken",
+			query: `SELECT t.id FROM routine_email_triggers t JOIN routines r ON r.id = t.routine_id AND r.user_id = t.user_id WHERE t.token_hash = ? AND t.token_hash != '' AND t.mode = 'webhook' AND t.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind = 'email' LIMIT 1`,
+			args:  []any{"tokhash"},
+		},
+		{
+			name:  "ClaimWebhookDedupe",
+			query: routineRunSelect + ` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? AND delivery_key != '' LIMIT 1`,
+			args:  []any{"u1", "rt1", "dk1"},
+		},
+		{
+			name:  "NextQueuedRun",
+			query: `SELECT id FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') AND status = 'queued' ORDER BY started_at, id LIMIT 1`,
+			args:  []any{"u1", "a1"},
+		},
+		{
+			name:  "AgentBySlug",
+			query: `SELECT user_id, id FROM agents WHERE cli_slug = ? AND cli_slug != '' AND deleted_at IS NULL`,
+			args:  []any{"bot-slug"},
+		},
+		{
+			name:  "BatchByDelivery",
+			query: `SELECT id FROM agent_batches WHERE user_id = ? AND delivery_message_id = ? AND delivery_message_id != ''`,
+			args:  []any{"u1", "m1"},
+		},
+		{
+			name:  "CLIThreadLookup",
+			query: `SELECT id FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ? AND cast_session_id != ''`,
+			args:  []any{"u1", "a1", "sess1"},
+		},
+		{
+			name:  "JournalDecision",
+			query: `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND request_id != '' AND kind = 'decision' AND decision != '' ORDER BY seq DESC LIMIT 1`,
+			args:  []any{"vm1", "u1", "a1", "req1"},
+		},
+		{
+			name:  "FinishRunJournalStream",
+			query: `SELECT j.seq, j.agent_vm_id FROM journal_entries j WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ? AND j.stream_id != '' ORDER BY j.seq LIMIT 1`,
+			args:  []any{"u1", "a1", "vm1", "run1"},
+		},
+		{
+			name:  "ClaimDueNotificationDeliveries",
+			query: `SELECT id FROM notification_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, created_at, id LIMIT 10`,
+			args:  []any{"2026-01-01T00:00:00Z"},
+		},
+	}
+
+	// Verify partial indexes are explicitly chosen for the fixed queries above.
+	mustUseIndex := map[string]string{
+		"RoutineRunByThread":             "idx_routine_runs_thread",
+		"RoutineRunByRun":                "idx_routine_runs_run",
+		"LookupEmailTriggerByToken":      "idx_routine_email_token",
+		"ClaimWebhookDedupe":             "idx_routine_runs_delivery",
+		"NextQueuedRun":                  "idx_runs_open_user",
+		"AgentBySlug":                    "idx_agents_slug",
+		"BatchByDelivery":                "idx_agent_batches_delivery",
+		"CLIThreadLookup":                "idx_threads_cli_session",
+		"JournalDecision":                "idx_journal_vm_request",
+		"FinishRunJournalStream":         "idx_journal_vm_stream",
+		"ClaimDueNotificationDeliveries": "idx_notification_deliveries_pending",
 	}
 
 	for _, tc := range checks {
@@ -96,6 +166,9 @@ func TestMigrateV51IndexesAndQueryPlans(t *testing.T) {
 			if strings.HasPrefix(line, "SCAN ") && line != "SCAN CONSTANT ROW" && !strings.Contains(line, "USING INDEX") && !strings.Contains(line, "USING COVERING INDEX") {
 				t.Errorf("%s did full table scan: %s", tc.name, joined)
 			}
+		}
+		if wantIdx, ok := mustUseIndex[tc.name]; ok && !strings.Contains(joined, wantIdx) {
+			t.Errorf("%s did not use expected partial index %s: %s", tc.name, wantIdx, joined)
 		}
 	}
 }
@@ -227,5 +300,55 @@ func TestPerfBatchedQueriesUserScoping(t *testing.T) {
 	}
 	if page3[0].Body != "hello from A" {
 		t.Fatalf("page3 body: %q", page3[0].Body)
+	}
+}
+
+func TestListSharedOpenRunsScoping(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner := makeUser(t, s, "share-open-owner@example.com", "Owner")
+	grantee := acceptMember(t, s, owner, "share-open-grantee@example.com", "Grantee")
+	other := acceptMember(t, s, owner, "share-open-other@example.com", "Other")
+
+	sec, err := s.CreateSection(ctx, owner.ID, "Agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, dm, err := s.CreateAgent(ctx, owner.ID, AgentInput{SectionID: sec.ID, Name: "SharedBot", Status: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareAgent(ctx, owner.ID, agent.ID, grantee.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Create an open run on the primary DM thread and another open run on a routine thread.
+	dmRun, err := s.CreateRun(ctx, owner.ID, dm.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherThread, err := s.CreateThread(ctx, owner.ID, "routine", agent.ID, "Nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, owner.ID, otherThread.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Grantee sees only the DM open run on the shared bot.
+	got, err := s.ListSharedOpenRuns(ctx, grantee.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[agent.ID].ID != dmRun.ID {
+		t.Fatalf("grantee shared open runs = %#v, want dmRun %s", got, dmRun.ID)
+	}
+
+	// Non-grantee in the same workspace sees nothing.
+	otherGot, err := s.ListSharedOpenRuns(ctx, other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(otherGot) != 0 {
+		t.Fatalf("non-grantee saw shared open runs: %#v", otherGot)
 	}
 }

@@ -229,12 +229,16 @@ func (s *Server) agentsSectionHTML(ctx context.Context, user store.User, current
 		region := s.hostMetaFor(kind).RegionLabel
 		view := paintAgentWithVM(agent, agent.ID == currentID, loc, region, hasHost, liveVMs)
 		row, has := open[agent.ID]
-		s.decorateAgent(ctx, user.ID, &view, row, has)
+		s.decorateAgentWithVM(ctx, user.ID, &view, row, has, liveVMs)
 		views = append(views, view)
 	}
 	shared, err := s.store.ListSharedAgents(ctx, user.ID)
 	if err != nil {
 		return "", err
+	}
+	var sharedOpen map[string]store.OpenRun
+	if len(shared) > 0 {
+		sharedOpen, _ = s.store.ListSharedOpenRuns(ctx, user.ID)
 	}
 	owned := map[string]bool{}
 	for _, item := range sections {
@@ -245,7 +249,8 @@ func (s *Server) agentsSectionHTML(ctx context.Context, user store.User, current
 		if card.PlaceSection != "" && owned[card.PlaceSection] && card.PlaceSection != sec.ID {
 			continue
 		}
-		view := s.paintSharedCard(ctx, card, card.ID == currentID, loc)
+		row, hasOpen := sharedOpen[card.ID]
+		view := s.paintSharedCardWithRun(ctx, card, card.ID == currentID, loc, row, hasOpen)
 		if card.PlaceSection != "" && owned[card.PlaceSection] {
 			view.PlaceID = card.PlaceSection
 		}

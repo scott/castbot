@@ -463,7 +463,7 @@ func (s *Store) LookupEmailTriggerByToken(ctx context.Context, rawToken string) 
 	tr, ct, nonce, err := scanRoutineEmailTrigger(s.db.QueryRowContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.routine_id, t.mode, t.sig_header, t.sig_format, t.signing_secret_ct, t.signing_secret_nonce, t.sender_allowlist, t.subject_prefix, t.gmail_label, t.last_seen_id, t.rate_limit_per_min, t.created_at, t.rotated_at, t.last_triggered_at, t.trigger_count, t.revoked_at
 FROM routine_email_triggers t
 JOIN routines r ON r.id = t.routine_id AND r.user_id = t.user_id
-WHERE t.token_hash = ? AND t.mode = 'webhook' AND t.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind = 'email'
+WHERE t.token_hash = ? AND t.token_hash != '' AND t.mode = 'webhook' AND t.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind = 'email'
 LIMIT 1`, tokenHash(rawToken)))
 	if err != nil {
 		return RoutineEmailTrigger{}, "", err
@@ -521,7 +521,7 @@ func (s *Store) ClaimEmailTrigger(ctx context.Context, userID, routineID, delive
 		return RoutineRun{}, false, ErrNotFound
 	}
 	if deliveryKey != "" {
-		existing, err := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? LIMIT 1`, userID, routineID, deliveryKey))
+		existing, err := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? AND delivery_key != '' LIMIT 1`, userID, routineID, deliveryKey))
 		if err == nil {
 			return existing, true, nil
 		}
@@ -564,7 +564,7 @@ ON CONFLICT(routine_id, scheduled_for) DO NOTHING`,
 			id, routine.WorkspaceID, routine.UserID, routine.ID, routine.AgentID, stamp, status, detail, RoutineSourceEmail, metaJSON, deliveryKey, s.stamp(s.Now()))
 		if err != nil {
 			if deliveryKey != "" && strings.Contains(strings.ToLower(err.Error()), "unique") {
-				existing, gerr := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? LIMIT 1`, userID, routineID, deliveryKey))
+				existing, gerr := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? AND delivery_key != '' LIMIT 1`, userID, routineID, deliveryKey))
 				if gerr == nil {
 					return existing, true, nil
 				}

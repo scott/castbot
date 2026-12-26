@@ -25,9 +25,39 @@ func runJob(userID, threadID, agentID, runID, messageID, text, sessionID string,
 // The runtime receives the newest 50 turns, or about 100 KB of role
 // plus text, whichever is smaller. Older turns are left out.
 func (s *Server) priorTurns(ctx context.Context, userID, threadID, skip string) []runtime.Turn {
-	msgs, err := s.store.ListMessages(ctx, userID, threadID)
-	if err != nil {
-		return nil
+	const pageLimit = 200
+	var msgs []store.Message
+	beforeID := ""
+	for page := 0; page < 3; page++ {
+		chunk, hasMore, err := s.store.ListMessagesPage(ctx, userID, threadID, beforeID, pageLimit)
+		if err != nil {
+			if page == 0 {
+				return nil
+			}
+			break
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		if page == 0 {
+			msgs = chunk
+		} else {
+			msgs = append(chunk, msgs...)
+		}
+		if !hasMore {
+			break
+		}
+		// Stop paging as soon as we have enough eligible turns for CapHistory.
+		eligible := 0
+		for _, m := range msgs {
+			if m.ID != skip && m.Origin != "mention" && m.Origin != "look" && m.Origin != "pass" && (m.AuthorKind == "user" || m.AuthorKind == "agent") {
+				eligible++
+			}
+		}
+		if eligible >= runtime.HistoryTurns+2 {
+			break
+		}
+		beforeID = chunk[0].ID
 	}
 	skipBody := ""
 	skipOrigin := ""
@@ -182,6 +212,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	lastApprovalVer := s.approvalVersion()
 	lastCardCheck := time.Now()
+	lastLiveRefresh := time.Now()
 	pollTimer := time.NewTimer(time.Hour)
 	if !pollTimer.Stop() {
 		select {
@@ -233,9 +264,13 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		delivered := false
 		sawPermission := false
+		sawNonText := false
 		for _, ev := range events {
 			if ev.Kind == "permission" {
 				sawPermission = true
+			}
+			if ev.Kind != "text" {
+				sawNonText = true
 			}
 			if ev.Kind != "done" && ev.Kind != "error" {
 				if err := s.writeSidebar(r.Context(), w, user, runRow, from(r).CSRF); err != nil {
@@ -273,15 +308,19 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		curApprovalVer := s.approvalVersion()
-		if sawPermission || curApprovalVer != lastApprovalVer || time.Since(lastCardCheck) >= time.Second {
+		approvalChanged := curApprovalVer != lastApprovalVer
+		if sawPermission || approvalChanged || (lastCards != "" && time.Since(lastCardCheck) >= 5*time.Second) || time.Since(lastCardCheck) >= 10*time.Second {
 			if err := s.writePartyCards(r.Context(), w, account, user, party.shared, runRow, from(r).CSRF, &lastCards, &lastPane); err != nil {
 				return
 			}
 			lastApprovalVer = curApprovalVer
 			lastCardCheck = time.Now()
 		}
-		if err := s.refreshLive(r.Context(), account, st); err != nil {
-			return
+		if len(events) == 0 || sawPermission || sawNonText || approvalChanged || time.Since(lastLiveRefresh) >= time.Second {
+			if err := s.refreshLive(r.Context(), account, st); err != nil {
+				return
+			}
+			lastLiveRefresh = time.Now()
 		}
 		flush()
 		// Status and the terminal event commit together. A list from before
@@ -801,14 +840,24 @@ func (s *Server) loadLives(r *http.Request, user store.User, threadID string, ag
 		return nil
 	}
 	last := runs[len(runs)-1]
-	secrets := s.secretCardViews(r.Context(), user, agent.ID, from(r).CSRF)
-	connects := s.connectCardViews(r.Context(), user, agent.ID, from(r).CSRF)
-	deletes := s.secretDeleteViews(r.Context(), user, agent.ID, from(r).CSRF)
+	var secrets, connects, deletes []cardView
+	loadedExtras := false
 	attached := false
 	var out []liveView
 	for _, row := range runs {
 		if s.isGreetRun(row.ID) {
 			continue
+		}
+		isOpen := row.Status == "queued" || row.Status == "streaming" || row.Status == "waiting_approval"
+		isLastFailed := row.Status == "failed" && row.ID == last.ID && row.RoutineRunID == ""
+		if !isOpen && !isLastFailed {
+			continue
+		}
+		if !loadedExtras {
+			secrets = s.secretCardViews(r.Context(), user, agent.ID, from(r).CSRF)
+			connects = s.connectCardViews(r.Context(), user, agent.ID, from(r).CSRF)
+			deletes = s.secretDeleteViews(r.Context(), user, agent.ID, from(r).CSRF)
+			loadedExtras = true
 		}
 		cards, _ := s.cardsFor(r.Context(), user, row.ID, from(r).CSRF)
 		if !attached {
@@ -816,8 +865,7 @@ func (s *Server) loadLives(r *http.Request, user store.User, threadID string, ag
 			cards = append(cards, deletes...)
 		}
 		cards = chatApprovals(cards)
-		switch row.Status {
-		case "queued", "streaming", "waiting_approval":
+		if isOpen {
 			view := s.paintLive(r.Context(), user, row, agent, from(r).CSRF)
 			view.Cards = cards
 			if !attached {
@@ -825,25 +873,22 @@ func (s *Server) loadLives(r *http.Request, user store.User, threadID string, ag
 				attached = true
 			}
 			out = append(out, view)
-		case "failed":
-			if row.ID != last.ID || row.RoutineRunID != "" {
-				continue
-			}
-			view := s.paintLive(r.Context(), user, row, agent, from(r).CSRF)
-			view.Cards = cards
-			if !attached {
-				view.SecretCards = secrets
-				attached = true
-			}
-			view.Failed = true
-			if view.Error == "" {
-				_, view.Error = s.runProgress(r, user.ID, row)
-				calm := calmFor(agent.Name, view.Error, strings.TrimSpace(view.Text) != "")
-				view.CalmTitle, view.CalmLine, view.CalmRetry, view.CalmSecond = calm.Title, calm.Line, calm.Retry, calm.Second
-				view.CalmWake = calm.Wake
-			}
-			out = append(out, view)
+			continue
 		}
+		view := s.paintLive(r.Context(), user, row, agent, from(r).CSRF)
+		view.Cards = cards
+		if !attached {
+			view.SecretCards = secrets
+			attached = true
+		}
+		view.Failed = true
+		if view.Error == "" {
+			_, view.Error = s.runProgress(r, user.ID, row)
+			calm := calmFor(agent.Name, view.Error, strings.TrimSpace(view.Text) != "")
+			view.CalmTitle, view.CalmLine, view.CalmRetry, view.CalmSecond = calm.Title, calm.Line, calm.Retry, calm.Second
+			view.CalmWake = calm.Wake
+		}
+		out = append(out, view)
 	}
 	return out
 }

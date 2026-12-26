@@ -406,13 +406,14 @@ func (s *Server) writeSecretDelete(w http.ResponseWriter, r *http.Request, user 
 }
 
 func (s *Server) secretDeleteViews(ctx context.Context, user store.User, agentID, csrf string) []cardView {
-	rows, err := s.store.ListSecretDeletes(ctx, user.ID, agentID, s.store.Now().Add(-2*time.Hour))
+	now := s.store.Now()
+	rows, err := s.store.ListSecretDeletes(ctx, user.ID, agentID, now.Add(-2*time.Hour))
 	if err != nil {
 		return nil
 	}
 	var out []cardView
 	for _, row := range rows {
-		if row.Status == "pending" {
+		if dueToExpire(row.Status, row.ExpiresAt, now) {
 			row, _ = s.store.ExpireSecretDelete(ctx, user.ID, row.ID)
 		}
 		if row.Status == "pending" || row.ResolvedAt != "" && row.Status != "expired" {

@@ -284,6 +284,48 @@ ORDER BY CASE WHEN COALESCE(p.pinned, 0) = 1 THEN 0 ELSE 1 END, CASE WHEN COALES
 	return out, rows.Err()
 }
 
+// ListSharedOpenRuns returns open runs on the primary DM thread of bots shared
+// with callerID, keyed by agent id. Replaces per-card DMThread + ListOpenRuns
+// loops when rendering the sidebar.
+func (s *Store) ListSharedOpenRuns(ctx context.Context, callerID string) (map[string]OpenRun, error) {
+	if _, err := s.GetUser(ctx, callerID); err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB().QueryContext(ctx, `SELECT r.id, r.workspace_id, r.thread_id, r.agent_id, r.user_id, r.routine_run_id, r.status, r.stream_offset, r.started_at, r.finished_at, r.error,
+  EXISTS(SELECT 1 FROM run_events e WHERE e.run_id = r.id AND e.kind = 'text'),
+  COALESCE((SELECT e.payload_json FROM run_events e WHERE e.run_id = r.id AND e.kind = 'tool' ORDER BY e.seq DESC LIMIT 1), '')
+FROM agent_shares s
+JOIN agents a ON a.id = s.agent_id AND a.user_id = s.user_id AND a.workspace_id = s.workspace_id AND a.deleted_at IS NULL
+JOIN users owner ON owner.id = a.user_id AND owner.workspace_id = s.workspace_id AND owner.disabled_at IS NULL
+JOIN users viewer ON viewer.id = ? AND viewer.workspace_id = s.workspace_id AND viewer.disabled_at IS NULL
+JOIN runs r ON r.user_id = s.user_id AND r.agent_id = s.agent_id AND r.status IN ('queued', 'streaming', 'waiting_approval')
+WHERE s.member_id = ?
+  AND r.thread_id = (
+    SELECT t.id FROM threads t
+    WHERE t.user_id = s.user_id AND t.agent_id = s.agent_id AND t.kind = 'dm'
+    ORDER BY t.created_at LIMIT 1
+  )
+ORDER BY r.started_at, r.rowid`, callerID, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]OpenRun{}
+	for rows.Next() {
+		var run OpenRun
+		var routine, finished sql.NullString
+		var has int
+		if err := rows.Scan(&run.ID, &run.WorkspaceID, &run.ThreadID, &run.AgentID, &run.UserID, &routine, &run.Status, &run.StreamOffset, &run.StartedAt, &finished, &run.Error, &has, &run.ToolPayload); err != nil {
+			return nil, err
+		}
+		run.RoutineRunID = routine.String
+		run.FinishedAt = finished.String
+		run.HasText = has != 0
+		out[run.AgentID] = run
+	}
+	return out, rows.Err()
+}
+
 // TeamAccess loads a bot shared with the caller.
 // The returned user and agent belong to the owner. A missing grant, a
 // disabled account, or a deleted bot is ErrNotFound.

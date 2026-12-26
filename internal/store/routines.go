@@ -433,7 +433,7 @@ func (s *Store) RoutineRunByThread(ctx context.Context, userID, threadID string)
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
 		return RoutineRun{}, err
 	}
-	row := s.db.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND thread_id = ?`, userID, threadID)
+	row := s.readDB().QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND thread_id = ? AND thread_id IS NOT NULL AND thread_id != ''`, userID, threadID)
 	return scanRoutineRun(row)
 }
 
@@ -444,7 +444,7 @@ func (s *Store) NextQueuedRun(ctx context.Context, userID, agentID string) (Run,
 		return Run{}, false, err
 	}
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM runs WHERE user_id = ? AND agent_id = ? AND status = 'queued' ORDER BY started_at, id LIMIT 1`, userID, agentID).Scan(&id)
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') AND status = 'queued' ORDER BY started_at, id LIMIT 1`, userID, agentID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return Run{}, false, nil
 	}
@@ -463,7 +463,7 @@ func (s *Store) RoutineRunByRun(ctx context.Context, userID, runID string) (Rout
 	if _, err := s.GetRun(ctx, userID, runID); err != nil {
 		return RoutineRun{}, err
 	}
-	row := s.db.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND run_id = ?`, userID, runID)
+	row := s.readDB().QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND run_id = ? AND run_id IS NOT NULL AND run_id != ''`, userID, runID)
 	return scanRoutineRun(row)
 }
 
@@ -779,7 +779,7 @@ func (s *Store) BeginRoutineExecution(ctx context.Context, userID, routineRunID 
 	// A streaming or waiting reply is already in progress, so the slot goes back to queued
 	// in this same transaction and no run row is inserted.
 	var executing int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('streaming', 'waiting_approval')`, rr.UserID, rr.AgentID).Scan(&executing); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') AND status IN ('streaming', 'waiting_approval')`, rr.UserID, rr.AgentID).Scan(&executing); err != nil {
 		return RoutineRun{}, Thread{}, Run{}, err
 	}
 	if executing > 0 {
@@ -852,34 +852,30 @@ func (s *Store) BeginRoutineExecution(ctx context.Context, userID, routineRunID 
 }
 
 // PromoteRoutine takes the oldest queued or held slot for an agent that is free.
+// BeginRoutineExecution performs the atomic claim under BEGIN IMMEDIATE, so this
+// read-only candidate lookup uses the concurrent read pool without a write lock.
 func (s *Store) PromoteRoutine(ctx context.Context, userID, agentID string) (RoutineRun, bool, error) {
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return RoutineRun{}, false, err
 	}
-	conn, err := s.beginImmediate(ctx)
+	var rep int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vm_replacements WHERE user_id = ? AND agent_id = ? AND state = 'running')`, userID, agentID).Scan(&rep); err == nil && rep != 0 {
+		return RoutineRun{}, false, nil
+	}
+	busyN, err := agentBusyCount(ctx, s.readDB(), userID, agentID)
 	if err != nil {
 		return RoutineRun{}, false, err
 	}
-	commit := false
-	defer func() { _ = s.endImmediate(ctx, conn, commit) }()
-	if s.replacingConn(ctx, conn, userID, agentID) {
+	if busyN > 0 {
 		return RoutineRun{}, false, nil
 	}
-	occupied, err := s.busyConn(ctx, conn, userID, agentID)
-	if err != nil {
-		return RoutineRun{}, false, err
-	}
-	if occupied {
-		return RoutineRun{}, false, nil
-	}
-	rr, err := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'held') AND finished_at IS NULL ORDER BY scheduled_for, id LIMIT 1`, userID, agentID))
+	rr, err := scanRoutineRun(s.readDB().QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'held') AND finished_at IS NULL ORDER BY scheduled_for, id LIMIT 1`, userID, agentID))
 	if err != nil {
 		if err == ErrNotFound {
 			return RoutineRun{}, false, nil
 		}
 		return RoutineRun{}, false, err
 	}
-	commit = true
 	rr.Launch = true
 	return rr, true, nil
 }
@@ -938,7 +934,7 @@ func (s *Store) FinishRoutineRun(ctx context.Context, userID, runID, status, det
 	if _, err := s.GetRun(ctx, userID, runID); err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE routine_runs SET status = ?, detail = ?, finished_at = ? WHERE user_id = ? AND run_id = ? AND finished_at IS NULL`,
+	res, err := s.db.ExecContext(ctx, `UPDATE routine_runs SET status = ?, detail = ?, finished_at = ? WHERE user_id = ? AND run_id = ? AND run_id IS NOT NULL AND run_id != '' AND finished_at IS NULL`,
 		status, detail, s.stamp(s.Now()), userID, runID)
 	if err != nil {
 		return err

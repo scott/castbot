@@ -249,7 +249,7 @@ func (s *Store) JournalDecision(ctx context.Context, userID, agentID, requestID 
 		return "", false, err
 	}
 	var decision string
-	err = s.db.QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND kind = 'decision' AND decision != '' ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID).Scan(&decision)
+	err = s.readDB().QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND request_id != '' AND kind = 'decision' AND decision != '' ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID).Scan(&decision)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -272,7 +272,7 @@ func (s *Store) JournalDecisionBetween(ctx context.Context, userID, agentID, req
 		return "", false, err
 	}
 	var decision string
-	err = s.db.QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND kind = 'decision' AND decision != '' AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID, minSeq, maxSeq).Scan(&decision)
+	err = s.readDB().QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND request_id != '' AND kind = 'decision' AND decision != '' AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID, minSeq, maxSeq).Scan(&decision)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -294,7 +294,7 @@ func (s *Store) JournalDecisionBefore(ctx context.Context, userID, agentID, requ
 		return "", false, err
 	}
 	var decision string
-	err = s.db.QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND kind = 'decision' AND decision != '' AND seq <= ? ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID, maxSeq).Scan(&decision)
+	err = s.readDB().QueryRowContext(ctx, `SELECT decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND agent_id = ? AND request_id = ? AND request_id != '' AND kind = 'decision' AND decision != '' AND seq <= ? ORDER BY seq DESC LIMIT 1`, key, userID, agentID, requestID, maxSeq).Scan(&decision)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -389,7 +389,7 @@ WHERE turn_journal_cursor.user_id = excluded.user_id`,
 func (s *Store) journalMessage(ctx context.Context, tx *sql.Tx, agent Agent, vmKey string, e JournalEntry) error {
 	if e.Kind == "decision" && strings.TrimSpace(e.Tool) == "" && e.RequestID != "" {
 		var tool string
-		err := tx.QueryRowContext(ctx, `SELECT tool FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND kind = 'permission' AND tool != '' ORDER BY seq DESC LIMIT 1`, vmKey, agent.UserID, e.RequestID).Scan(&tool)
+		err := tx.QueryRowContext(ctx, `SELECT tool FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND request_id != '' AND kind = 'permission' AND tool != '' ORDER BY seq DESC LIMIT 1`, vmKey, agent.UserID, e.RequestID).Scan(&tool)
 		if err == nil && tool != "" {
 			e.Tool = tool
 			if _, err := tx.ExecContext(ctx, `UPDATE journal_entries SET tool = ? WHERE agent_vm_id = ? AND seq = ? AND user_id = ?`, tool, vmKey, e.Seq, agent.UserID); err != nil {
@@ -415,7 +415,7 @@ func (s *Store) journalMessage(ctx context.Context, tx *sql.Tx, agent Agent, vmK
 			// empty session. Use the permission's session when it is already
 			// stored. Otherwise wait for that permission to place this row.
 			var permSession string
-			err := tx.QueryRowContext(ctx, `SELECT session_id FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND kind = 'permission' AND session_id != '' ORDER BY seq DESC LIMIT 1`, vmKey, agent.UserID, e.RequestID).Scan(&permSession)
+			err := tx.QueryRowContext(ctx, `SELECT session_id FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND request_id != '' AND kind = 'permission' AND session_id != '' ORDER BY seq DESC LIMIT 1`, vmKey, agent.UserID, e.RequestID).Scan(&permSession)
 			if err == nil {
 				session = permSession
 			} else if err != sql.ErrNoRows {
@@ -471,7 +471,7 @@ func (s *Store) backfillDecisionTool(ctx context.Context, tx *sql.Tx, agent Agen
 	if e.Kind != "permission" || strings.TrimSpace(e.Tool) == "" || e.RequestID == "" {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT seq, decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND kind = 'decision' AND tool = ''`, vmKey, agent.UserID, e.RequestID)
+	rows, err := tx.QueryContext(ctx, `SELECT seq, decision FROM journal_entries WHERE agent_vm_id = ? AND user_id = ? AND request_id = ? AND request_id != '' AND kind = 'decision' AND tool = ''`, vmKey, agent.UserID, e.RequestID)
 	if err != nil {
 		return err
 	}
@@ -597,7 +597,7 @@ func (s *Store) resolveSessionTx(ctx context.Context, tx *sql.Tx, agent Agent, s
 	if session == "" {
 		return Thread{}, false, nil
 	}
-	t, err := scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ?`,
+	t, err := scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ? AND cast_session_id != ''`,
 		agent.UserID, agent.ID, session))
 	if err == nil {
 		return t, true, nil
@@ -623,7 +623,7 @@ func scanThread(row *sql.Row) (Thread, error) {
 }
 
 func (s *Store) cliThreadTx(ctx context.Context, tx *sql.Tx, agent Agent, session string) (Thread, error) {
-	t, err := scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ?`,
+	t, err := scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ? AND cast_session_id != ''`,
 		agent.UserID, agent.ID, session))
 	if err == nil {
 		return t, nil
@@ -642,7 +642,7 @@ func (s *Store) cliThreadTx(ctx context.Context, tx *sql.Tx, agent Agent, sessio
 		if !strings.Contains(err.Error(), "UNIQUE") {
 			return Thread{}, err
 		}
-		return scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ?`,
+		return scanThread(tx.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'cli' AND cast_session_id = ? AND cast_session_id != ''`,
 			agent.UserID, agent.ID, session))
 	}
 	t = Thread{ID: id, WorkspaceID: agent.WorkspaceID, UserID: agent.UserID, Kind: "cli", AgentID: agent.ID, Title: "Cast CLI", CastSessionID: session, CreatedAt: stamp}

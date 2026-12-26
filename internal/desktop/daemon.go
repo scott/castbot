@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -170,7 +171,9 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ctx := d.hub.claim(r.Context())
+	parentCtx := d.hub.claim(r.Context())
+	ctx, cancel := context.WithCancel(parentCtx)
+	defer cancel()
 	d.hub.mu.Lock()
 	d.hub.ws = ws
 	d.hub.mu.Unlock()
@@ -188,7 +191,7 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 	}()
 	d.writeStatus(ws)
 	if os.Getenv("CASTBOT_DESKTOP_ON_VIEW") == "1" {
-		go d.openForView(ws)
+		go d.openForView(ctx, ws)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -196,6 +199,8 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 		tick := time.NewTicker(400 * time.Millisecond)
 		defer tick.Stop()
 		misses := 0
+		var lastSum [32]byte
+		haveLast := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -203,19 +208,26 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 			case <-tick.C:
 				buf, ok := d.session.Frame(ctx)
 				if !ok {
+					haveLast = false
 					misses++
 					if misses >= 8 {
 						misses = 0
 						d.session.Close()
 						d.writeStatus(ws)
-						go d.openForView(ws)
+						go d.openForView(ctx, ws)
 					}
 					continue
 				}
 				misses = 0
+				sum := sha256.Sum256(buf)
+				if haveLast && sum == lastSum {
+					continue
+				}
 				if err := ws.WriteBinary(buf); err != nil {
 					return
 				}
+				lastSum = sum
+				haveLast = true
 			}
 		}
 	}()
@@ -250,14 +262,17 @@ func (d *Daemon) live(w http.ResponseWriter, r *http.Request) {
 			d.session.Press(ctx, msg.Key, msg.Down)
 		}
 	}
+	cancel()
 	<-done
 }
 
-func (d *Daemon) openForView(ws *wsConn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+func (d *Daemon) openForView(parent context.Context, ws *wsConn) {
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
 	_, _ = d.session.Call(ctx, ToolOpen, nil)
-	d.writeStatus(ws)
+	if parent.Err() == nil {
+		d.writeStatus(ws)
+	}
 }
 
 func (d *Daemon) writeStatus(ws *wsConn) {
