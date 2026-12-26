@@ -208,7 +208,6 @@ func desktopEnv(onView bool, addr, token string) []string {
 		"TZ",
 		"CASTBOT_CHROME",
 		"CASTBOT_DESKTOP_PROFILE",
-		"CASTLET_EGRESS_URL",
 	}
 	out := make([]string, 0, len(allow)+6)
 	for _, k := range allow {
