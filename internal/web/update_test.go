@@ -595,6 +595,40 @@ func TestSettingsSaveStaysOnThePage(t *testing.T) {
 	}
 }
 
+func TestSettingsFlashOOBWrapsToastElement(t *testing.T) {
+	h := newHarness(t)
+	ip := "203.0.113.73:4000"
+	_, secret := h.account("owner-flash@example.com", "Alex Rivera", "correct-horse-1")
+	h.login("owner-flash@example.com", "correct-horse-1", secret, ip, false)
+	hx := map[string]string{"HX-Request": "true"}
+
+	code, body, _ := h.do(http.MethodGet, "/settings", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(body, `<div id="toasts"></div>`) {
+		t.Fatalf("empty #toasts container expected on settings GET (%d)", code)
+	}
+
+	code, body, _ = h.do(http.MethodPost, "/settings/account", h.form(url.Values{"name": {"Alex R"}}), ip, hx)
+	if code != http.StatusOK {
+		t.Fatalf("save name status %d", code)
+	}
+	wantNotice := `<div hx-swap-oob="beforeend:#toasts"><div class="toast flash" role="status"><span class="grow">Name saved.</span>`
+	if !strings.Contains(body, wantNotice) {
+		t.Fatalf("expected wrapped OOB flash toast, got:\n%s", body)
+	}
+	if strings.Contains(body, `class="toast flash" role="status" hx-swap-oob=`) {
+		t.Fatal("hx-swap-oob must wrap .toast.flash so htmx does not strip the toast element")
+	}
+
+	code, body, _ = h.do(http.MethodPost, "/settings/budget", h.form(url.Values{"daily_cap": {"-5"}}), ip, hx)
+	if code != http.StatusBadRequest {
+		t.Fatalf("bad budget status %d", code)
+	}
+	wantErr := `<div hx-swap-oob="beforeend:#toasts"><div class="toast flash err" role="alert"><span class="grow">Enter a dollar amount`
+	if !strings.Contains(body, wantErr) {
+		t.Fatalf("expected wrapped OOB error flash toast, got:\n%s", body)
+	}
+}
+
 func TestUpdateActionsStayOnThePage(t *testing.T) {
 	h := newHarness(t)
 	ip := "203.0.113.71:4000"

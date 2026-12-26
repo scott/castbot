@@ -1492,7 +1492,30 @@ function armPanelLinks(root) {
   }
 }
 
+function pruneFlashToasts(box) {
+  var host = box || document.getElementById("toasts");
+  if (!host) {
+    return;
+  }
+  var flashes = Array.prototype.slice.call(host.querySelectorAll(".toast.flash"));
+  var seen = Object.create(null);
+  var kept = [];
+  for (var i = flashes.length - 1; i >= 0; i--) {
+    var node = flashes[i];
+    var grow = node.querySelector(".grow");
+    var text = ((grow ? grow.textContent : node.textContent) || "").trim();
+    var key = (node.classList.contains("err") ? "err:" : "ok:") + text;
+    if (seen[key] || kept.length >= 3) {
+      node.remove();
+      continue;
+    }
+    seen[key] = true;
+    kept.push(node);
+  }
+}
+
 function armToasts(root) {
+  pruneFlashToasts(root && root.id === "toasts" ? root : null);
   var nodes = (root || document).querySelectorAll(".s19toast, .toast.flash");
   for (var i = 0; i < nodes.length; i++) {
     (function (node) {
@@ -1669,6 +1692,13 @@ document.addEventListener("search", function (ev) {
   if (ev.target && ev.target.id === "approval-filter") filterApprovals();
 });
 
+document.addEventListener("htmx:oobAfterSwap", function (ev) {
+  var t = ev.detail && ev.detail.target;
+  if (t && t.id === "toasts") {
+    armToasts(t);
+  }
+});
+
 document.addEventListener("htmx:afterSettle", function (ev) {
   var t = ev.detail && ev.detail.target;
   if (t && t.closest && t.closest(".pending")) return;
@@ -1712,6 +1742,7 @@ document.addEventListener("click", function (ev) {
   }
   var dismiss = ev.target.closest && ev.target.closest("[data-dismiss-toast]");
   if (dismiss) {
+    ev.preventDefault();
     var toast = dismiss.closest(".toast");
     if (toast) {
       toast.remove();
@@ -1927,6 +1958,15 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.body.addEventListener("htmx:beforeSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
+    var xhr = ev.detail && ev.detail.xhr;
+    if (target && (target.id === "chat-col" || target.id === "update") && xhr && (xhr.status === 400 || xhr.status === 409 || xhr.status === 422 || xhr.status === 502)) {
+      var ct = (xhr.getResponseHeader && xhr.getResponseHeader("Content-Type")) || "";
+      var body = xhr.responseText || "";
+      if (ct.indexOf("text/html") >= 0 && !/^\s*<!doctype/i.test(body) && body.indexOf("<html") < 0) {
+        ev.detail.shouldSwap = true;
+        ev.detail.isError = false;
+      }
+    }
     if (target && target.id === "msgs") {
       noteFeedCursor(ev.detail);
       trimChatFeed(ev.detail);

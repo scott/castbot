@@ -148,6 +148,4 @@
 <span id="approval-pill" hx-swap-oob="outerHTML">{{template "approvalPill" .}}</span>
 {{end}}
 
-{{define "toastList"}}
-{{range .Toasts}}<div class="toast s19toast" role="status"><span class="grow"><b>{{.AgentName}} needs your approval:</b> {{.Tool}}</span><a class="btn sm" href="{{.Href}}">Review</a><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
-{{end}}
+{{define "toastList"}}{{range .Toasts}}<div class="toast s19toast" role="status"><span class="grow"><b>{{.AgentName}} needs your approval:</b> {{.Tool}}</span><a class="btn sm" href="{{.Href}}">Review</a><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}{{end}}

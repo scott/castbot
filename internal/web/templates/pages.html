@@ -743,16 +743,9 @@
 </html>
 {{end}}
 
-{{define "flashToast"}}
-{{if and .Notice (not .InviteLink)}}<div class="toast flash" role="status"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
-{{if and .FormError (ne .FormError "confirm-sessions")}}<div class="toast flash err" role="alert"><span class="grow">{{.FormError}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
-{{end}}
+{{define "flashToast"}}{{if and .Notice (not .InviteLink)}}<div class="toast flash" role="status"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}{{if and .FormError (ne .FormError "confirm-sessions")}}<div class="toast flash err" role="alert"><span class="grow">{{.FormError}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}{{end}}
 
-{{define "flashOOB"}}
-{{if and .Notice (not .InviteLink)}}<div class="toast flash" role="status" hx-swap-oob="beforeend:#toasts"><span class="grow">{{.Notice}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
-{{if and .FormError (ne .FormError "confirm-sessions")}}<div class="toast flash err" role="alert" hx-swap-oob="beforeend:#toasts"><span class="grow">{{.FormError}}</span><button type="button" class="ibtn" data-dismiss-toast aria-label="Dismiss">{{template "xsvg" .}}</button></div>{{end}}
-{{if .AcctOOB}}<span class="nm" id="acct-name" hx-swap-oob="outerHTML">{{.User.DisplayName}}</span><span class="av me" id="acct-av" hx-swap-oob="outerHTML">{{.Initials}}</span><span class="av me xs" id="acct-av-ph" hx-swap-oob="outerHTML">{{.Initials}}</span>{{end}}
-{{end}}
+{{define "flashOOB"}}{{if or (and .Notice (not .InviteLink)) (and .FormError (ne .FormError "confirm-sessions"))}}<div hx-swap-oob="beforeend:#toasts">{{template "flashToast" .}}</div>{{end}}{{if .AcctOOB}}<span class="nm" id="acct-name" hx-swap-oob="outerHTML">{{.User.DisplayName}}</span><span class="av me" id="acct-av" hx-swap-oob="outerHTML">{{.Initials}}</span><span class="av me xs" id="acct-av-ph" hx-swap-oob="outerHTML">{{.Initials}}</span>{{end}}{{end}}
 
 {{define "settingsMainHX"}}{{template "settingsMain" .}}{{template "flashOOB" .}}{{end}}
 {{define "personMainHX"}}{{template "personMain" .}}{{template "flashOOB" .}}{{end}}
