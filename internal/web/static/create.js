@@ -103,7 +103,7 @@
     });
     document.body.addEventListener("htmx:afterSwap", function (ev) {
       var target = ev.detail && ev.detail.target;
-      if (!target) return;
+      if (!target || (target.closest && target.closest(".pending"))) return;
       if (target.id === "nmain") {
         applyChrome();
         bindChips();

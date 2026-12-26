@@ -253,15 +253,29 @@ ORDER BY created_at`, userID, agentID)
 
 // MarkAnnounced records that the path line was included in a user message.
 func (s *Store) MarkAnnounced(ctx context.Context, userID string, ids []string) error {
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, userID)
+	var b strings.Builder
+	b.WriteString(`UPDATE files SET announced = 1 WHERE user_id = ? AND id IN (`)
+	n := 0
 	for _, id := range ids {
-		if strings.TrimSpace(id) == "" {
+		id = strings.TrimSpace(id)
+		if id == "" {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE files SET announced = 1 WHERE id = ? AND user_id = ?`, id, userID); err != nil {
-			return err
+		if n > 0 {
+			b.WriteByte(',')
 		}
+		b.WriteByte('?')
+		args = append(args, id)
+		n++
 	}
-	return nil
+	if n == 0 {
+		return nil
+	}
+	b.WriteByte(')')
+	_, err := s.db.ExecContext(ctx, b.String(), args...)
+	return err
 }
 
 // ObserveWorkspace updates the listing cache from a live listing.

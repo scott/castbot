@@ -2007,11 +2007,14 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
+    if (target && target.closest && target.closest(".pending")) return;
     if (target && (target.id === "msgs" || (target.closest && target.closest("#msgs")))) {
       var poll = document.getElementById("chat-poll");
-      var next = chatPollURL();
-      if (poll && next) {
-        poll.setAttribute("hx-get", next);
+      if (poll) {
+        var next = chatPollURL();
+        if (next) {
+          poll.setAttribute("hx-get", next);
+        }
       }
     }
     if (target && target.id === "stage") {
@@ -2627,6 +2630,8 @@ document.addEventListener("htmx:responseError", onUpdateTransportError);
   initVoiceButtons(document);
   document.addEventListener("DOMContentLoaded", function () { initVoiceButtons(document); });
   document.addEventListener("htmx:afterSwap", function (ev) {
-    initVoiceButtons((ev.detail && ev.detail.target) || document);
+    var target = ev.detail && ev.detail.target;
+    if (target && target.closest && target.closest(".pending")) return;
+    initVoiceButtons(target || document);
   });
 })();

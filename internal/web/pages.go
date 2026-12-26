@@ -847,6 +847,30 @@ func (s *Server) shell(r *http.Request, user store.User) (page, error) {
 	return p, nil
 }
 
+// shellOrLite builds a lightweight page struct without sidebar queries when
+// the request is an HTMX partial swap that only renders the main pane.
+func (s *Server) shellOrLite(r *http.Request, user store.User) (page, error) {
+	if wantsFragment(r) {
+		loc := userLocation(user.Timezone)
+		return page{
+			Theme:    user.Theme,
+			CSRF:     from(r).CSRF,
+			User:     user,
+			HasUser:  true,
+			Initials: initials(user.DisplayName),
+			RoleLine: roleLine(user.Role, user.WorkspaceName),
+			PasswordOn: func() string {
+				d := monthDay(user.PasswordChangedAt, loc)
+				if d == "" {
+					return "Password is set"
+				}
+				return "Last changed " + d
+			}(),
+		}, nil
+	}
+	return s.shell(r, user)
+}
+
 func (s *Server) fillSidebar(ctx context.Context, user store.User, csrf string) (page, error) {
 	sections, err := s.store.ListSections(ctx, user.ID)
 	if err != nil {
@@ -1488,14 +1512,44 @@ func (s *Server) nameHumanLines(ctx context.Context, kind string, msgs []store.M
 	}
 }
 
+// safeRelativePath validates that raw is an origin-relative path (starting with
+// a single "/", containing no backslashes or control characters, and carrying no
+// scheme or host) and falls back to fallback otherwise.
+func safeRelativePath(raw, fallback string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return fallback
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return fallback
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return fallback
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") {
+		return fallback
+	}
+	return u.RequestURI()
+}
+
 func back(r *http.Request) string {
-	ref := r.Referer()
+	ref := strings.TrimSpace(r.Referer())
+	if ref == "" || strings.Contains(ref, "\\") {
+		return "/"
+	}
 	u, err := url.Parse(ref)
-	if err != nil || u.Path == "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+	if err != nil {
+		return "/"
+	}
+	if u.Scheme != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 		return "/"
 	}
 	if u.Host != "" && !strings.EqualFold(u.Host, r.Host) {
 		return "/"
 	}
-	return u.RequestURI()
+	return safeRelativePath(u.RequestURI(), "/")
 }

@@ -336,6 +336,7 @@ func (r *Runner) track(id, agentID string) bool {
 func (r *Runner) untrack(id string) {
 	r.mu.Lock()
 	delete(r.active, id)
+	delete(r.stopping, id)
 	r.mu.Unlock()
 }
 
@@ -646,7 +647,9 @@ func (r *Runner) read(stream runtime.Stream, job Job, offset *int, text *strings
 			continue
 		}
 		text.WriteString(parsed.Text)
-		payload, err := json.Marshal(map[string]string{"text": parsed.Text})
+		payload, err := json.Marshal(struct {
+			Text string `json:"text"`
+		}{Text: parsed.Text})
 		if err != nil {
 			return false, confirmed, held(), "", err
 		}

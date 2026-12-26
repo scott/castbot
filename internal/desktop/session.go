@@ -432,7 +432,7 @@ func (s *Session) downloadDir() string {
 
 func blocksWhileHeld(name string) bool {
 	switch name {
-	case ToolGoto, ToolClick, ToolType, ToolKey, ToolScroll:
+	case ToolGoto, ToolSnapshot, ToolClick, ToolType, ToolKey, ToolScroll:
 		return true
 	default:
 		return false

@@ -281,7 +281,7 @@ func (s *Server) replyConnection(w http.ResponseWriter, r *http.Request, user st
 }
 
 func (s *Server) renderConnections(w http.ResponseWriter, r *http.Request, user store.User, view connPage, status int) {
-	p, err := s.shell(r, user)
+	p, err := s.shellOrLite(r, user)
 	if err != nil {
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return

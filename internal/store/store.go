@@ -145,6 +145,8 @@ func Open(path string, opt Options) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	_, _ = db.Exec(`PRAGMA analysis_limit=400`)
+	_, _ = db.Exec(`PRAGMA optimize(0x10002)`)
 	roDSN, err := sqliteFileURI(path, "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)")
 	if err != nil {
 		db.Close()
@@ -158,6 +160,9 @@ func Open(path string, opt Options) (*Store, error) {
 	readers := runtime.NumCPU()
 	if readers < 4 {
 		readers = 4
+	}
+	if readers > 8 {
+		readers = 8
 	}
 	ro.SetMaxOpenConns(readers)
 	ro.SetMaxIdleConns(readers)

@@ -87,7 +87,12 @@ func (s *Store) putBundle(ctx context.Context, agent Agent, version, yaml, instr
 		extraJSON = string(buf)
 	}
 	stamp := s.stamp(s.Now())
-	_, err = s.db.ExecContext(ctx, `INSERT INTO agent_bundles(agent_id, version, workspace_id, user_id, sha256, agent_yaml, instructions_md, created_by, created_at, extras_json)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AgentBundle{}, err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_bundles(agent_id, version, workspace_id, user_id, sha256, agent_yaml, instructions_md, created_by, created_at, extras_json)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(agent_id, version) DO UPDATE SET sha256 = excluded.sha256, agent_yaml = excluded.agent_yaml, instructions_md = excluded.instructions_md, created_at = excluded.created_at, extras_json = excluded.extras_json
 WHERE agent_bundles.user_id = excluded.user_id`,
@@ -95,7 +100,10 @@ WHERE agent_bundles.user_id = excluded.user_id`,
 	if err != nil {
 		return AgentBundle{}, err
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE agents SET bundle_version = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, version, agent.ID, agent.UserID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agents SET bundle_version = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, version, agent.ID, agent.UserID); err != nil {
+		return AgentBundle{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return AgentBundle{}, err
 	}
 	return s.LatestBundle(ctx, agent.UserID, agent.ID)

@@ -166,7 +166,20 @@ func replaceImage(n *nethtml.Node) {
 	n.Parent.RemoveChild(n)
 }
 
+func needsDecorateTransform(src string) bool {
+	return strings.Contains(src, "<a") ||
+		strings.Contains(src, "<h5") ||
+		strings.Contains(src, "<h6") ||
+		strings.Contains(src, "<input") ||
+		strings.Contains(src, "<pre") ||
+		strings.Contains(src, "<table") ||
+		strings.Contains(src, "align=")
+}
+
 func decorate(src string, open, withCaret bool) string {
+	if !withCaret && !needsDecorateTransform(src) {
+		return strings.TrimSpace(src)
+	}
 	nodes := parseFragment(src)
 	if len(nodes) == 0 {
 		if withCaret {

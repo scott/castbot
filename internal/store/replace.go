@@ -780,22 +780,30 @@ func (s *Store) ClearDeletePending(ctx context.Context, userID, id string) error
 }
 
 func (s *Store) stageReplacementToken(ctx context.Context, userID, agentID, vmID, plain string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var replID, workspace string
-	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id FROM vm_replacements
+	err = tx.QueryRowContext(ctx, `SELECT id, workspace_id FROM vm_replacements
 WHERE user_id = ? AND agent_id = ? AND new_vm_id = ? AND state = 'running'`, userID, agentID, vmID).Scan(&replID, &workspace)
 	if err != nil {
 		return scanErr(err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO vm_replacement_tokens(replacement_id, workspace_id, user_id, agent_id, agent_vm_id, token)
+	_, err = tx.ExecContext(ctx, `INSERT INTO vm_replacement_tokens(replacement_id, workspace_id, user_id, agent_id, agent_vm_id, token)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(replacement_id) DO UPDATE SET token = excluded.token`,
 		replID, workspace, userID, agentID, vmID, plain)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE vm_replacements SET new_token_hash = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+	_, err = tx.ExecContext(ctx, `UPDATE vm_replacements SET new_token_hash = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
 		tokenHash(plain), s.stamp(s.Now()), replID, userID)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReplacementToken returns the staged agent token for one running replace.

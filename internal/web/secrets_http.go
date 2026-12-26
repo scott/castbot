@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -774,11 +775,8 @@ func (s *Server) vaultRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), user, "secret.revoked", sec.ID, sec.Name, agent.ID, agent.Name)
 	s.reloadOne(r.Context(), user.ID, sec.ID, agentID)
-	back := r.FormValue("back")
-	if back == "" {
-		back = "/agents/" + agentID + "?panel=secrets"
-	}
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	fallback := "/agents/" + url.PathEscape(agentID) + "?panel=secrets"
+	http.Redirect(w, r, safeRelativePath(r.FormValue("back"), fallback), http.StatusSeeOther)
 }
 
 func (s *Server) vaultCommands(w http.ResponseWriter, r *http.Request) {

@@ -606,6 +606,15 @@ func (s *Server) allowModelCall(id string, now time.Time) bool {
 		window = time.Minute
 	}
 	cut := now.Add(-window)
+	if len(s.modelHits) > 1000 {
+		for k, times := range s.modelHits {
+			if kept := trimWindow(times, cut); len(kept) == 0 {
+				delete(s.modelHits, k)
+			} else {
+				s.modelHits[k] = kept
+			}
+		}
+	}
 	prev := s.modelHits[id]
 	kept := make([]time.Time, 0, len(prev)+1)
 	for _, at := range prev {

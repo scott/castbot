@@ -73,9 +73,14 @@ func (s *Server) UploadLog() []string {
 	return append([]string(nil), s.uploadLog...)
 }
 
+const maxUploadLogEntries = 64
+
 func (s *Server) noteUpload(phase, name string) {
 	s.fileMu.Lock()
 	s.uploadLog = append(s.uploadLog, phase+" "+name)
+	if len(s.uploadLog) > maxUploadLogEntries {
+		s.uploadLog = append([]string(nil), s.uploadLog[len(s.uploadLog)-maxUploadLogEntries:]...)
+	}
 	s.fileMu.Unlock()
 }
 

@@ -204,7 +204,7 @@
         if (!document.body.contains(bubble)) return;
         updateSeq(bubble, e.lastEventId || "");
         var sink = bubble.querySelector(".stream");
-        if (sink && e.data) sink.insertAdjacentHTML("beforeend", e.data);
+        if (sink && e.data) sink.appendChild(document.createTextNode(e.data));
       });
     }
   });

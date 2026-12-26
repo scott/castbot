@@ -565,9 +565,9 @@ func (s *Store) GroupOpen(ctx context.Context, userID, threadID string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	var n int
-	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')`, th.UserID, th.ID).Scan(&n)
-	return n > 0, err
+	var has int
+	err = s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runs WHERE user_id = ? AND thread_id = ? AND status IN ('queued', 'streaming', 'waiting_approval'))`, th.UserID, th.ID).Scan(&has)
+	return has != 0, err
 }
 
 // MentionedAgents returns participants named with @Name, in the order written.

@@ -363,23 +363,23 @@ func (s *Store) OrphanCandidate(ctx context.Context, agentID string) (bool, erro
 		return false, nil
 	}
 	var live int
-	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND deleted_at IS NULL AND state NOT IN ('failed', 'deleted')`, agentID).Scan(&live)
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_vms WHERE agent_id = ? AND deleted_at IS NULL AND state NOT IN ('failed', 'deleted'))`, agentID).Scan(&live)
 	if err != nil {
 		return false, err
 	}
-	if live > 0 {
+	if live != 0 {
 		return false, nil
 	}
-	var n int
-	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND (
+	var has int
+	err = s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_vms WHERE agent_id = ? AND (
 		state IN ('failed', 'deleted')
 		OR deleted_at IS NOT NULL
 		OR (state = 'creating' AND microvm_id = 'pending')
-	)`, agentID).Scan(&n)
+	))`, agentID).Scan(&has)
 	if err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	return has != 0, nil
 }
 
 // LiveMicroIDs returns machine ids that still have a live row.
