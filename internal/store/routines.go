@@ -336,18 +336,28 @@ func (s *Store) DeleteRoutine(ctx context.Context, userID, id string) error {
 		return err
 	}
 	now := s.stamp(s.Now())
-	res, err := s.db.ExecContext(ctx, `UPDATE routines SET enabled = 0, deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, now, id, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE routines SET enabled = 0, deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, now, id, userID)
 	if err != nil {
 		return err
 	}
 	if err := rowsAffected(res); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE routine_webhooks SET revoked_at = ? WHERE user_id = ? AND routine_id = ? AND revoked_at = ''`, now, userID, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE routine_webhooks SET revoked_at = ? WHERE user_id = ? AND routine_id = ? AND revoked_at = ''`, now, userID, id); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE threads SET title = 'deleted routine' WHERE user_id = ? AND id IN (SELECT thread_id FROM routine_runs WHERE user_id = ? AND routine_id = ? AND thread_id IS NOT NULL AND thread_id != '')`, userID, userID, id)
-	return err
+	if _, err := tx.ExecContext(ctx, `UPDATE routine_email_triggers SET revoked_at = ?, token_hash = '' WHERE user_id = ? AND routine_id = ? AND revoked_at = ''`, now, userID, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE threads SET title = 'deleted routine' WHERE user_id = ? AND id IN (SELECT thread_id FROM routine_runs WHERE user_id = ? AND routine_id = ? AND thread_id IS NOT NULL AND thread_id != '')`, userID, userID, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetRoutine returns one of the caller's routines, including a deleted one.
@@ -469,10 +479,10 @@ func (s *Store) RoutineInProgress(ctx context.Context, userID, routineID string)
 	if _, err := s.GetRoutine(ctx, userID, routineID); err != nil {
 		return false, err
 	}
-	var n int
-	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM routine_runs
-WHERE user_id = ? AND routine_id = ? AND finished_at IS NULL AND status IN ('queued', 'held', 'running', 'late')`, userID, routineID).Scan(&n)
-	return n > 0, err
+	var has int
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM routine_runs
+WHERE user_id = ? AND routine_id = ? AND finished_at IS NULL AND status IN ('queued', 'held', 'running', 'late'))`, userID, routineID).Scan(&has)
+	return has != 0, err
 }
 
 // AgentBusy reports a queued, streaming, or waiting run on the agent,
@@ -1082,14 +1092,14 @@ type queryRower interface {
 }
 
 func agentBusyCount(ctx context.Context, q queryRower, userID, agentID string) (int, error) {
-	var n int
-	err := q.QueryRowContext(ctx, `SELECT (
-  SELECT COUNT(*) FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')
-) + (
-  SELECT COUNT(*) FROM routine_runs WHERE user_id = ? AND agent_id = ? AND finished_at IS NULL
+	var busy int
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+  SELECT 1 FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval')
+) OR EXISTS(
+  SELECT 1 FROM routine_runs WHERE user_id = ? AND agent_id = ? AND finished_at IS NULL
     AND status IN ('running', 'late') AND (run_id IS NULL OR run_id = '')
-)`, userID, agentID, userID, agentID).Scan(&n)
-	return n, err
+)`, userID, agentID, userID, agentID).Scan(&busy)
+	return busy, err
 }
 
 func (s *Store) busyConn(ctx context.Context, conn *sql.Conn, userID, agentID string) (bool, error) {

@@ -20,7 +20,7 @@ Agents interact with the browser through the `computer` skill (`castbot-mcp desk
 
 1. `desktop_open`: Starts the browser or desktop session if not already running.
 2. `desktop_goto`: Navigates to a public `http://` or `https://` URL (loopback, cloud metadata, private network, and `.local`/`.internal` targets are blocked). **Always asks for approval** first and shows the target address on the approval card.
-3. `desktop_snapshot`: Reads the current page as a structured list of interactive controls with refs such as `e1`, `e2`. Password fields are listed without their values.
+3. `desktop_snapshot`: Reads the current page as a structured list of interactive controls with refs such as `e1`, `e2`. Password, one-time code, payment, and secret fields are listed without their values, and `desktop_snapshot` is blocked while you hold control.
 4. `desktop_click`, `desktop_type`, `desktop_key`, `desktop_scroll`: Interact with controls by ref (allowed after `desktop_goto`, blocked while you hold control).
 5. `desktop_handback`: Hands control to you and pauses agent interaction whenever a password, one-time code, captcha, or passkey is needed.
 
@@ -30,7 +30,7 @@ Browser cookies and profile data persist under `/app/.local/share/castbot-deskto
 
 Open the **Browser** or **Computer** tab in the agent panel to view the live 1280x800 screen stream (proxied through the control plane; your browser never connects directly to the machine URL).
 
-- **Take control**: Locks out agent pointer and keyboard calls so you can click, type, and complete logins directly on the live screen. Frames and keystrokes are never written to transcripts or logs.
+- **Take control**: Locks out agent pointer, keyboard, and snapshot calls so you can click, type, and complete logins directly on the live screen. Frames and keystrokes are never written to transcripts or logs.
 - **Handback card**: When the agent calls `desktop_handback`, CastBot posts a card in the chat (`The browser is yours` or `The computer is yours`) with direct links to open the panel and click **Give back** when you are done.
 - **Do not paste passwords in chat**: Always use **Take control** to enter passwords, 2FA codes, or passkeys directly in the browser. Use masked secret cards (`request_secret`) for API keys.
 

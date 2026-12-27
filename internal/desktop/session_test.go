@@ -85,17 +85,17 @@ func TestToolProtocolAndLock(t *testing.T) {
 	if isErr || text != HandbackWait || !s.Held() {
 		t.Fatalf("handback %s %v held=%v", text, isErr, s.Held())
 	}
-	for _, name := range []string{ToolGoto, ToolClick, ToolType, ToolKey, ToolScroll} {
+	for _, name := range []string{ToolGoto, ToolSnapshot, ToolClick, ToolType, ToolKey, ToolScroll} {
 		text, isErr = s.Call(context.Background(), name, map[string]any{"url": "https://example.com", "ref": "e1", "text": "x", "key": "Enter", "dy": 10})
 		if !isErr || text != PersonHas {
 			t.Fatalf("%s while held %s %v", name, text, isErr)
 		}
 	}
+	s.SetHeld(false)
 	text, isErr = s.Call(context.Background(), ToolSnapshot, nil)
 	if isErr || !strings.Contains(text, "[e1]") {
-		t.Fatalf("snapshot while held %s %v", text, isErr)
+		t.Fatalf("snapshot after release %s %v", text, isErr)
 	}
-	s.SetHeld(false)
 	text, isErr = s.Call(context.Background(), ToolClick, map[string]any{"ref": "e1"})
 	if isErr || text != "Clicked e1." {
 		t.Fatalf("after release %s %v", text, isErr)

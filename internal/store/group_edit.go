@@ -604,12 +604,12 @@ AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, 
 
 // GroupHasVisibleAfter reports a visible agent post inserted after messageID.
 func (s *Store) GroupHasVisibleAfter(ctx context.Context, userID, threadID, messageID string) (bool, error) {
-	var n int
-	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages
+	var has int
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages
 WHERE user_id = ? AND thread_id = ? AND author_kind = 'agent'
 AND origin NOT IN ('mention', 'look', 'pass', 'setup', 'relay', 'notice')
-AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?)`, userID, threadID, messageID, userID).Scan(&n)
-	return n > 0, err
+AND rowid > (SELECT rowid FROM messages WHERE id = ? AND user_id = ?))`, userID, threadID, messageID, userID).Scan(&has)
+	return has != 0, err
 }
 
 // GroupAsk is one change requested by a post in the group.

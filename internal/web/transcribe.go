@@ -102,6 +102,15 @@ func (s *Server) allowTranscribeRate(userID string) (bool, int) {
 	if s.transcribeByUser == nil {
 		s.transcribeByUser = map[string][]time.Time{}
 	}
+	if len(s.transcribeByUser) > 1000 {
+		for k, times := range s.transcribeByUser {
+			if kept := trimWindow(times, cutoff); len(kept) == 0 {
+				delete(s.transcribeByUser, k)
+			} else {
+				s.transcribeByUser[k] = kept
+			}
+		}
+	}
 	kept := trimWindow(s.transcribeByUser[userID], cutoff)
 	if len(kept) >= transcribeRateLimit {
 		s.transcribeByUser[userID] = kept

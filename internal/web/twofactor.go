@@ -99,7 +99,7 @@ func (s *Server) twoFactorConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) twoFactorView(r *http.Request, user store.User, formError string) (page, error) {
-	p, err := s.shell(r, user)
+	p, err := s.shellOrLite(r, user)
 	if err != nil {
 		return page{}, err
 	}

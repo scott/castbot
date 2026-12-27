@@ -90,6 +90,7 @@ func (s *Server) expireLoop() {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	lastHousekeep := time.Now()
+	lastRetention := time.Now()
 	lastFollowUp := time.Now()
 	lastApprovalVer := s.approvalVersion()
 	for {
@@ -110,6 +111,10 @@ func (s *Server) expireLoop() {
 				_, _ = s.store.SweepOrphanCLIDecisions(s.base)
 				_ = s.store.DropStaleCreateDrafts(s.base)
 				lastHousekeep = time.Now()
+			}
+			if time.Since(lastRetention) >= 10*time.Minute {
+				_ = s.store.DropExpiredAuthAndTokens(s.base)
+				lastRetention = time.Now()
 			}
 			curVer := s.approvalVersion()
 			if len(expired) > 0 || !s.restartDenialsDone.Load() || curVer != lastApprovalVer || time.Since(lastFollowUp) >= 5*time.Second {

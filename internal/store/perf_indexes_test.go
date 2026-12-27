@@ -577,3 +577,52 @@ func TestV58BatchMethodsScoping(t *testing.T) {
 		t.Fatalf("cross-workspace owner got steward access to %s", acct.ID)
 	}
 }
+
+func TestDropExpiredAuthAndTokensAndSoftDeleteFTS(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.SetNow(func() time.Time { return now })
+
+	u := makeUser(t, s, "ret-user@example.com", "Retention User")
+	// Mint an expired session and an active session.
+	oldSess, err := s.CreateSession(ctx, u.ID, "ua-old", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE id = ?`, s.stamp(now.Add(-time.Hour)), oldSess.ID); err != nil {
+		t.Fatal(err)
+	}
+	liveSess, err := s.CreateSession(ctx, u.ID, "ua-live", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropExpiredAuthAndTokens(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.GetSessionWithUser(ctx, oldSess.ID); err != ErrNotFound {
+		t.Fatalf("expired session not pruned: err=%v", err)
+	}
+	if _, _, err := s.GetSessionWithUser(ctx, liveSess.ID); err != nil {
+		t.Fatalf("live session wrongly pruned: err=%v", err)
+	}
+
+	// Verify DeleteWorkspaceKnowledge removes the soft-deleted row from FTS5.
+	note, err := s.SaveWorkspaceKnowledge(ctx, u.ID, "", "runbook", "Runbook", "uniqueftskeyword123", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := s.SearchWorkspaceKnowledge(ctx, u.ID, "uniqueftskeyword123", 10); err != nil || len(hits) != 1 {
+		t.Fatalf("before delete hits=%d err=%v", len(hits), err)
+	}
+	if err := s.DeleteWorkspaceKnowledge(ctx, u.ID, note.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ftsRows int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge_fts WHERE workspace_knowledge_fts MATCH 'uniqueftskeyword123'`).Scan(&ftsRows); err != nil {
+		t.Fatal(err)
+	}
+	if ftsRows != 0 {
+		t.Fatalf("soft-deleted knowledge note still present in FTS5 index: %d rows", ftsRows)
+	}
+}

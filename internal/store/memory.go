@@ -391,9 +391,14 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 	now := s.stamp(s.Now())
 	id = strings.TrimSpace(id)
 	if id != "" {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return WorkspaceKnowledge{}, err
+		}
+		defer tx.Rollback()
 		var ownerID string
 		var rev int
-		err := s.readDB().QueryRowContext(ctx, `
+		err = tx.QueryRowContext(ctx, `
 			SELECT user_id, revision
 			FROM workspace_knowledge
 			WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,
@@ -408,7 +413,7 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 		if u.Role != "owner" && ownerID != u.ID {
 			return WorkspaceKnowledge{}, ErrKnowledgeForbidden
 		}
-		_, err = s.db.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			UPDATE workspace_knowledge
 			SET slug = ?, title = ?, body_md = ?, tags = ?, revision = revision + 1, updated_at = ?
 			WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,
@@ -420,11 +425,19 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 			}
 			return WorkspaceKnowledge{}, err
 		}
+		if err := tx.Commit(); err != nil {
+			return WorkspaceKnowledge{}, err
+		}
 		return s.GetWorkspaceKnowledge(ctx, u.ID, id)
 	}
 
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return WorkspaceKnowledge{}, err
+	}
+	defer tx.Rollback()
 	var count int
-	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge WHERE workspace_id = ? AND deleted_at IS NULL`, u.WorkspaceID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_knowledge WHERE workspace_id = ? AND deleted_at IS NULL`, u.WorkspaceID).Scan(&count); err != nil {
 		return WorkspaceKnowledge{}, err
 	}
 	if count >= MaxKnowledgePerSpace {
@@ -434,7 +447,7 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 	if err != nil {
 		return WorkspaceKnowledge{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO workspace_knowledge (id, workspace_id, user_id, slug, title, body_md, tags, revision, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 		newID, u.WorkspaceID, u.ID, slug, title, bodyMD, tags, now, now,
@@ -445,23 +458,34 @@ func (s *Store) SaveWorkspaceKnowledge(ctx context.Context, userID, id, rawSlug,
 		}
 		return WorkspaceKnowledge{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return WorkspaceKnowledge{}, err
+	}
 	return s.GetWorkspaceKnowledge(ctx, u.ID, newID)
 }
 
-// DeleteWorkspaceKnowledge soft-deletes a shared knowledge note. Only the
-// creator or a workspace owner may delete it.
+// DeleteWorkspaceKnowledge soft-deletes a shared knowledge note and removes
+// its entry from the FTS5 index so deleted notes do not pollute search ranking.
+// Only the creator or a workspace owner may delete it.
 func (s *Store) DeleteWorkspaceKnowledge(ctx context.Context, userID, id string) error {
 	u, err := s.activeWorkspaceUser(ctx, userID)
 	if err != nil {
 		return err
 	}
-	var ownerID string
-	err = s.readDB().QueryRowContext(ctx, `
-		SELECT user_id
+	id = strings.TrimSpace(id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var rowID int64
+	var ownerID, title, tags, bodyMD string
+	err = tx.QueryRowContext(ctx, `
+		SELECT rowid, user_id, title, tags, body_md
 		FROM workspace_knowledge
 		WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,
-		strings.TrimSpace(id), u.WorkspaceID,
-	).Scan(&ownerID)
+		id, u.WorkspaceID,
+	).Scan(&rowID, &ownerID, &title, &tags, &bodyMD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -472,11 +496,11 @@ func (s *Store) DeleteWorkspaceKnowledge(ctx context.Context, userID, id string)
 		return ErrKnowledgeForbidden
 	}
 	now := s.stamp(s.Now())
-	res, err := s.db.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE workspace_knowledge
 		SET deleted_at = ?, updated_at = ?
 		WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL`,
-		now, now, strings.TrimSpace(id), u.WorkspaceID,
+		now, now, id, u.WorkspaceID,
 	)
 	if err != nil {
 		return err
@@ -484,7 +508,11 @@ func (s *Store) DeleteWorkspaceKnowledge(ctx context.Context, userID, id string)
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspace_knowledge_fts(workspace_knowledge_fts, rowid, title, tags, body_md) VALUES ('delete', ?, ?, ?, ?)`,
+		rowID, title, tags, bodyMD); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func normalizeKnowledgeTags(raw string) string {

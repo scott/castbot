@@ -502,7 +502,36 @@ func (s *Store) interpret(row limitRow, now time.Time) (left int, locked bool, u
 }
 
 func (s *Store) readLimit(ctx context.Context, scope, subject string) (limitRow, error) {
-	return readLimitQ(ctx, s.db, scope, subject)
+	return readLimitQ(ctx, s.readDB(), scope, subject)
+}
+
+// DropExpiredAuthAndTokens prunes expired sessions, login challenges, trusted
+// devices, approval action tokens, and terminal notification deliveries older
+// than 30 days so background tables do not grow unboundedly.
+func (s *Store) DropExpiredAuthAndTokens(ctx context.Context) error {
+	now := s.Now()
+	nowStamp := s.stamp(now)
+	oldDelivery := s.stamp(now.AddDate(0, 0, -30))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []struct {
+		q   string
+		arg string
+	}{
+		{`DELETE FROM sessions WHERE expires_at <= ?`, nowStamp},
+		{`DELETE FROM login_challenges WHERE expires_at <= ?`, nowStamp},
+		{`DELETE FROM trusted_devices WHERE expires_at <= ?`, nowStamp},
+		{`DELETE FROM approval_action_tokens WHERE expires_at <= ?`, nowStamp},
+		{`DELETE FROM notification_deliveries WHERE status IN ('sent', 'failed', 'cancelled') AND created_at < ?`, oldDelivery},
+	} {
+		if _, err := tx.ExecContext(ctx, stmt.q, stmt.arg); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) lockState(ctx context.Context, email, ip string) (bool, time.Time, int, error) {

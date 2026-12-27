@@ -507,8 +507,16 @@ const snapshotJS = `(() => {
     if (!name) name = (el.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('alt') || '');
     name = String(name).replace(/\s+/g, ' ').trim().slice(0, 80);
     let value = '';
-    const secret = tag === 'input' && (el.type === 'password' || el.type === 'hidden');
-    if (!secret && 'value' in el && el.value) value = String(el.value).replace(/\s+/g, ' ').trim().slice(0, 80);
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    const hints = [el.getAttribute('name'), el.getAttribute('id'), el.getAttribute('aria-label'), el.getAttribute('placeholder'), name].join(' ').toLowerCase();
+    const sensitiveInput = (tag === 'input' || tag === 'textarea') && (
+      el.type === 'password' ||
+      el.type === 'hidden' ||
+      ac.indexOf('one-time-code') >= 0 ||
+      ac.indexOf('cc-') >= 0 ||
+      /(?:^|[^a-z])(otp|totp|2fa|mfa|passcode|password|pin|cvv|cvc|ssn|secret|token|card|credit|security.?code|verification.?code)(?:$|[^a-z])/.test(hints)
+    );
+    if (!sensitiveInput && 'value' in el && el.value) value = String(el.value).replace(/\s+/g, ' ').trim().slice(0, 80);
     out.push({ref, role, name, value});
   }
   return out;

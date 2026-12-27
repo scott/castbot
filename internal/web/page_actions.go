@@ -31,6 +31,15 @@ func (s *Server) allowPageActionRate(pageID, userID string) (bool, int) {
 	if s.pageActRates == nil {
 		s.pageActRates = map[string][]time.Time{}
 	}
+	if len(s.pageActRates) > 1000 {
+		for k, times := range s.pageActRates {
+			if kept := trimWindow(times, cutoff); len(kept) == 0 {
+				delete(s.pageActRates, k)
+			} else {
+				s.pageActRates[k] = kept
+			}
+		}
+	}
 	kept := trimWindow(s.pageActRates[key], cutoff)
 	if len(kept) >= pageActionRateLimit {
 		s.pageActRates[key] = kept

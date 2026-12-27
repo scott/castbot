@@ -499,16 +499,21 @@ func (s *Server) pendingPathText(r *http.Request, userID, agentID, agentName str
 }
 
 func splitUserBody(body string) (text string, lines []string, names []string) {
+	if !strings.Contains(body, " got the file at workspace/uploads/") {
+		return strings.TrimSpace(body), nil, nil
+	}
+	var b strings.Builder
+	b.Grow(len(body))
 	for _, line := range strings.Split(body, "\n") {
 		if name, ok := uploadPathName(line); ok {
 			lines = append(lines, strings.TrimSpace(line))
 			names = append(names, name)
 			continue
 		}
-		text += line + "\n"
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
-	text = strings.TrimSpace(text)
-	return text, lines, names
+	return strings.TrimSpace(b.String()), lines, names
 }
 
 func uploadPathName(line string) (string, bool) {

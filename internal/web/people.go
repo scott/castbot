@@ -189,7 +189,7 @@ func (s *Server) personView(r *http.Request, user store.User, _ store.Session, i
 	if !found || person.ID == user.ID {
 		return page{}, store.ErrNotFound
 	}
-	p, err := s.shell(r, user)
+	p, err := s.shellOrLite(r, user)
 	if err != nil {
 		return page{}, err
 	}

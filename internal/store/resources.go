@@ -220,24 +220,32 @@ func (s *Store) DeleteSection(ctx context.Context, userID, id string) error {
 	if sec.Kind != "custom" {
 		return ErrProtected
 	}
-	var n int
-	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE section_id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return ErrConflict
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM group_places WHERE user_id = ? AND section_id = ?`, userID, id); err != nil {
-		return err
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM section_folds WHERE user_id = ? AND section_key = ?`, userID, id); err != nil {
-		return err
-	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sections WHERE id = ? AND user_id = ?`, id, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return rowsAffected(res)
+	defer tx.Rollback()
+	var has int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agents WHERE section_id = ? AND user_id = ? AND deleted_at IS NULL)`, id, userID).Scan(&has); err != nil {
+		return err
+	}
+	if has != 0 {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM group_places WHERE user_id = ? AND section_id = ?`, userID, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM section_folds WHERE user_id = ? AND section_key = ?`, userID, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sections WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	if err := rowsAffected(res); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanSections(rows *sql.Rows) ([]Section, error) {
