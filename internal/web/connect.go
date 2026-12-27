@@ -1022,14 +1022,23 @@ func (s *Server) renderConnectCard(w http.ResponseWriter, r *http.Request, agent
 	_, _ = io.WriteString(w, body)
 }
 
+func dueToExpire(status, expiresAt string, now time.Time) bool {
+	if status != "pending" || expiresAt == "" {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339, expiresAt)
+	return err == nil && !now.Before(exp)
+}
+
 func (s *Server) secretCardViews(ctx context.Context, user store.User, agentID, csrf string) []cardView {
-	rows, err := s.store.ListSecretRequests(ctx, user.ID, agentID, s.store.Now().Add(-2*time.Hour))
+	now := s.store.Now()
+	rows, err := s.store.ListSecretRequests(ctx, user.ID, agentID, now.Add(-2*time.Hour))
 	if err != nil {
 		return nil
 	}
 	var out []cardView
 	for _, row := range rows {
-		if row.Status == "pending" {
+		if dueToExpire(row.Status, row.ExpiresAt, now) {
 			row, _ = s.store.ExpireSecretRequest(ctx, user.ID, row.ID)
 		}
 		if row.Status == "pending" || row.ResolvedAt != "" && row.Status != "expired" {
@@ -1040,13 +1049,14 @@ func (s *Server) secretCardViews(ctx context.Context, user store.User, agentID, 
 }
 
 func (s *Server) connectCardViews(ctx context.Context, user store.User, agentID, csrf string) []cardView {
-	rows, err := s.store.ListConnectApprovals(ctx, user.ID, agentID, s.store.Now().Add(-2*time.Hour))
+	now := s.store.Now()
+	rows, err := s.store.ListConnectApprovals(ctx, user.ID, agentID, now.Add(-2*time.Hour))
 	if err != nil {
 		return nil
 	}
 	var out []cardView
 	for _, row := range rows {
-		if row.Status == "pending" {
+		if dueToExpire(row.Status, row.ExpiresAt, now) {
 			row, _ = s.store.ExpireConnectApproval(ctx, user.ID, row.ID)
 		}
 		if row.Status == "consumed" {

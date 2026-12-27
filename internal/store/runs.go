@@ -209,7 +209,7 @@ func (s *Store) FinishRun(ctx context.Context, userID, runID, body string, offse
 	stamp := s.stamp(s.Now())
 	var msgID string
 	err = tx.QueryRowContext(ctx, `SELECT m.id FROM messages m
-JOIN journal_entries j ON j.user_id = m.user_id AND j.agent_id = ? AND j.agent_vm_id = ? AND j.seq = m.journal_seq AND j.agent_vm_id = m.agent_vm_id AND j.kind = 'reply' AND j.stream_id = ?
+JOIN journal_entries j ON j.user_id = m.user_id AND j.agent_id = ? AND j.agent_vm_id = ? AND j.seq = m.journal_seq AND j.agent_vm_id = m.agent_vm_id AND j.kind = 'reply' AND j.stream_id = ? AND j.stream_id != ''
 WHERE m.user_id = ? AND m.thread_id = ? AND m.author_kind = 'agent' AND m.journal_seq IS NOT NULL AND m.run_id IS NULL
 ORDER BY m.journal_seq LIMIT 1`,
 		run.AgentID, vmKey, run.ID, userID, run.ThreadID).Scan(&msgID)
@@ -253,7 +253,7 @@ ORDER BY m.journal_seq LIMIT 1`,
 	var jSeq int64
 	var jVMID string
 	jErr := tx.QueryRowContext(ctx, `SELECT j.seq, j.agent_vm_id FROM journal_entries j
-WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ?
+WHERE j.user_id = ? AND j.agent_id = ? AND j.agent_vm_id = ? AND j.kind = 'reply' AND j.stream_id = ? AND j.stream_id != ''
   AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.user_id = j.user_id AND other.thread_id = ? AND other.journal_seq = j.seq AND other.agent_vm_id = j.agent_vm_id)
 ORDER BY j.seq LIMIT 1`, userID, run.AgentID, vmKey, run.ID, run.ThreadID).Scan(&jSeq, &jVMID)
 	if jErr == nil {
@@ -625,7 +625,7 @@ WHERE a.user_id = ? AND r.agent_id = ? AND a.status = 'approved' AND a.origin = 
 	if err := consider(reasonApprovedTool, decided); err != nil {
 		return "", err
 	}
-	q := `SELECT COALESCE(MIN(started_at), '') FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('streaming', 'waiting_approval')`
+	q := `SELECT COALESCE(MIN(started_at), '') FROM runs WHERE user_id = ? AND agent_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') AND status IN ('streaming', 'waiting_approval')`
 	args := []any{userID, agentID}
 	if runID != "" {
 		q += ` AND id != ?`

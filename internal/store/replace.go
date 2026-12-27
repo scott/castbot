@@ -880,7 +880,7 @@ func (s *Store) AgentByIDOrSlug(ctx context.Context, key string) (Agent, error) 
 	if err != sql.ErrNoRows {
 		return Agent{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, id FROM agents WHERE cli_slug = ? AND deleted_at IS NULL`, key)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT user_id, id FROM agents WHERE cli_slug = ? AND cli_slug != '' AND deleted_at IS NULL`, key)
 	if err != nil {
 		return Agent{}, err
 	}

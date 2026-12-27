@@ -4,6 +4,7 @@ package cron
 
 import (
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,53 @@ type Schedule struct {
 	DOMStar bool
 	DOWStar bool
 	Raw     string
+
+	minuteMask uint64
+	hourMask   uint32
+	domMask    uint32
+	monthMask  uint16
+	dowMask    uint8
+}
+
+func buildMasks(minutes, hours, dom, months, dow []int) (uint64, uint32, uint32, uint16, uint8) {
+	var mm uint64
+	for _, v := range minutes {
+		if v >= 0 && v < 60 {
+			mm |= 1 << uint(v)
+		}
+	}
+	var hm uint32
+	for _, v := range hours {
+		if v >= 0 && v < 24 {
+			hm |= 1 << uint(v)
+		}
+	}
+	var dm uint32
+	for _, v := range dom {
+		if v >= 1 && v <= 31 {
+			dm |= 1 << uint(v)
+		}
+	}
+	var monm uint16
+	for _, v := range months {
+		if v >= 1 && v <= 12 {
+			monm |= 1 << uint(v)
+		}
+	}
+	var dwm uint8
+	for _, v := range dow {
+		if v >= 0 && v <= 6 {
+			dwm |= 1 << uint(v)
+		}
+	}
+	return mm, hm, dm, monm, dwm
+}
+
+func (s Schedule) masks() (uint64, uint32, uint32, uint16, uint8) {
+	if s.minuteMask != 0 || s.hourMask != 0 || s.monthMask != 0 {
+		return s.minuteMask, s.hourMask, s.domMask, s.monthMask, s.dowMask
+	}
+	return buildMasks(s.Minutes, s.Hours, s.DOM, s.Months, s.DOW)
 }
 
 // Parse reads minute hour day month weekday.
@@ -66,15 +114,21 @@ func Parse(expr string) (Schedule, error) {
 		}
 	}
 	dow = uniqueSorted(dow)
+	mm, hm, dm, monm, dwm := buildMasks(minute, hour, dom, month, dow)
 	return Schedule{
-		Minutes: minute,
-		Hours:   hour,
-		DOM:     dom,
-		Months:  month,
-		DOW:     dow,
-		DOMStar: domStar,
-		DOWStar: dowStar,
-		Raw:     strings.Join(fields, " "),
+		Minutes:    minute,
+		Hours:      hour,
+		DOM:        dom,
+		Months:     month,
+		DOW:        dow,
+		DOMStar:    domStar,
+		DOWStar:    dowStar,
+		Raw:        strings.Join(fields, " "),
+		minuteMask: mm,
+		hourMask:   hm,
+		domMask:    dm,
+		monthMask:  monm,
+		dowMask:    dwm,
 	}, nil
 }
 
@@ -106,17 +160,86 @@ func (s Schedule) Next(t time.Time, loc *time.Location) (time.Time, bool) {
 	if loc == nil {
 		loc = time.UTC
 	}
+	mm, hm, dm, monm, dwm := s.masks()
+	if mm == 0 || hm == 0 || monm == 0 || (!s.DOMStar && dm == 0 && (s.DOWStar || dwm == 0)) || (!s.DOWStar && dwm == 0 && (s.DOMStar || dm == 0)) {
+		return time.Time{}, false
+	}
 	// Advance monotonically in UTC so ambiguous wall-clock times during a DST
 	// fall-back hour cannot move the cursor backwards to <= t.
 	cursor := t.UTC().Truncate(time.Minute).Add(time.Minute).In(loc)
 	limit := cursor.AddDate(2, 0, 0)
 	for !cursor.After(limit) {
-		if s.matches(cursor) {
+		mon := int(cursor.Month())
+		if monm&(1<<uint(mon)) == 0 {
+			cand := time.Date(cursor.Year(), cursor.Month()+1, 1, 0, 0, 0, 0, loc)
+			if cand.After(cursor) && int(cand.Add(-time.Minute).Month()) == mon {
+				cursor = cand
+			} else {
+				cursor = cursor.Add(time.Minute)
+			}
+			continue
+		}
+		day := cursor.Day()
+		if !matchesDayMask(s.DOMStar, s.DOWStar, dm, dwm, day, int(cursor.Weekday())) {
+			cand := time.Date(cursor.Year(), cursor.Month(), day+1, 0, 0, 0, 0, loc)
+			if cand.After(cursor) && cand.Add(-time.Minute).Day() == day {
+				cursor = cand
+			} else {
+				cursor = cursor.Add(time.Minute)
+			}
+			continue
+		}
+		hour := cursor.Hour()
+		min := cursor.Minute()
+		if hm&(1<<uint(hour)) == 0 {
+			step := time.Duration(60-min) * time.Minute
+			cand := cursor.Add(step)
+			if cand.Add(-time.Minute).Hour() == hour {
+				cursor = cand
+			} else {
+				cursor = cursor.Add(time.Minute)
+			}
+			continue
+		}
+		if mm&(1<<uint(min)) != 0 {
 			return cursor, true
 		}
-		cursor = cursor.Add(time.Minute)
+		rem := mm >> uint(min+1)
+		if rem != 0 {
+			delta := bits.TrailingZeros64(rem) + 1
+			cand := cursor.Add(time.Duration(delta) * time.Minute)
+			if cand.Add(-time.Minute).Hour() == hour && cand.Minute() == min+delta {
+				cursor = cand
+			} else {
+				cursor = cursor.Add(time.Minute)
+			}
+			continue
+		}
+		step := time.Duration(60-min) * time.Minute
+		cand := cursor.Add(step)
+		if cand.Add(-time.Minute).Hour() == hour {
+			cursor = cand
+		} else {
+			cursor = cursor.Add(time.Minute)
+		}
 	}
 	return time.Time{}, false
+}
+
+func matchesDayMask(domStar, dowStar bool, dm uint32, dwm uint8, day, weekday int) bool {
+	if domStar && dowStar {
+		return true
+	}
+	domOK := domStar || dm&(1<<uint(day)) != 0
+	dowOK := dowStar || dwm&(1<<uint(weekday)) != 0
+	switch {
+	case domStar:
+		return dowOK
+	case dowStar:
+		return domOK
+	default:
+		return domOK || dowOK
+	}
 }
 
 // Upcoming returns n fires strictly after t.

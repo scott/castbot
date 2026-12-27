@@ -468,7 +468,7 @@ func (s *Store) ClaimWebhook(ctx context.Context, userID, routineID, deliveryKey
 	}
 
 	if deliveryKey != "" {
-		existing, err := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? LIMIT 1`, userID, routineID, deliveryKey))
+		existing, err := scanRoutineRun(conn.QueryRowContext(ctx, routineRunSelect+` WHERE user_id = ? AND routine_id = ? AND delivery_key = ? AND delivery_key != '' LIMIT 1`, userID, routineID, deliveryKey))
 		if err == nil {
 			return existing, true, nil
 		}

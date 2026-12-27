@@ -80,12 +80,8 @@ func firstText(parts ...string) string {
 	return ""
 }
 
-func (s *Server) machinePhase(ctx context.Context, userID, agentID string) string {
-	vm, err := s.store.LiveVM(ctx, userID, agentID)
-	if err != nil {
-		return ""
-	}
-	switch vm.State {
+func machinePhaseFromState(state string) string {
+	switch state {
 	case "paused":
 		return "paused"
 	case "creating", "starting", "provisioning":
@@ -95,12 +91,24 @@ func (s *Server) machinePhase(ctx context.Context, userID, agentID string) strin
 	}
 }
 
+func (s *Server) machinePhase(ctx context.Context, userID, agentID string) string {
+	vm, err := s.store.LiveVM(ctx, userID, agentID)
+	if err != nil {
+		return ""
+	}
+	return machinePhaseFromState(vm.State)
+}
+
 func (s *Server) activityFor(ctx context.Context, userID string, row store.Run, text string, tool toolFact, pending bool) activityOut {
+	return s.activityForPhase(row, text, tool, pending, s.machinePhase(ctx, userID, row.AgentID))
+}
+
+func (s *Server) activityForPhase(row store.Run, text string, tool toolFact, pending bool, machine string) activityOut {
 	in := activityIn{
 		Status:          row.Status,
 		HasText:         strings.TrimSpace(text) != "",
 		PendingApproval: pending || row.Status == "waiting_approval",
-		Machine:         s.machinePhase(ctx, userID, row.AgentID),
+		Machine:         machine,
 	}
 	if tool.Open && tool.Kind != "" {
 		in.ToolKind = tool.Kind
@@ -345,6 +353,10 @@ func toolRowHTML(fact toolFact) string {
 }
 
 func (s *Server) decorateAgent(ctx context.Context, userID string, v *agentView, row store.OpenRun, has bool) {
+	s.decorateAgentWithVM(ctx, userID, v, row, has, nil)
+}
+
+func (s *Server) decorateAgentWithVM(ctx context.Context, userID string, v *agentView, row store.OpenRun, has bool, liveVMs map[string]store.VMSummary) {
 	if v.SubClass == "err" {
 		return
 	}
@@ -369,7 +381,16 @@ func (s *Server) decorateAgent(ctx context.Context, userID string, v *agentView,
 	if row.HasText {
 		seen = "x"
 	}
-	out := s.activityFor(ctx, userID, row.Run, seen, fact, row.Status == "waiting_approval")
+	var out activityOut
+	if liveVMs != nil {
+		phase := ""
+		if vm, ok := liveVMs[row.AgentID]; ok {
+			phase = machinePhaseFromState(vm.State)
+		}
+		out = s.activityForPhase(row.Run, seen, fact, row.Status == "waiting_approval", phase)
+	} else {
+		out = s.activityFor(ctx, userID, row.Run, seen, fact, row.Status == "waiting_approval")
+	}
 	v.ActSub = sidebarActHTML(out)
 	// A shared card's Sub is "Pinned" or "Shared". Activity stays in ActSub.
 	if !v.Shared {
@@ -442,6 +463,11 @@ func (s *Server) sideOOB(ctx context.Context, user store.User, agentID string) s
 // paintSharedCard labels a grant from the viewer's place row.
 // Activity uses the owner's primary chat only, so a routine run does not mark the card.
 func (s *Server) paintSharedCard(ctx context.Context, card store.SharedAgent, on bool, loc *time.Location) agentView {
+	row, ok := s.dmOpenRun(ctx, card.UserID, card.ID)
+	return s.paintSharedCardWithRun(ctx, card, on, loc, row, ok)
+}
+
+func (s *Server) paintSharedCardWithRun(ctx context.Context, card store.SharedAgent, on bool, loc *time.Location, row store.OpenRun, hasOpen bool) agentView {
 	view := presentAgent(card.Agent, on, loc)
 	view.Shared = true
 	view.Sub = "Shared"
@@ -450,7 +476,7 @@ func (s *Server) paintSharedCard(ctx context.Context, card store.SharedAgent, on
 	}
 	view.SubClass = ""
 	view.ActSub = ""
-	if row, ok := s.dmOpenRun(ctx, card.UserID, card.ID); ok && !s.isGreetRun(row.ID) {
+	if hasOpen && !s.isGreetRun(row.ID) {
 		s.decorateAgent(ctx, card.UserID, &view, row, true)
 	}
 	return view

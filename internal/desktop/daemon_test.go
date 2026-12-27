@@ -263,3 +263,61 @@ func TestLiveViewRefusesASmallMachine(t *testing.T) {
 		t.Fatalf("refusal %v open %v opens %d", saw, s.Opened(), fake.opens)
 	}
 }
+
+func TestLiveViewStopsCleanlyOnDisconnectAndDeduplicatesFrames(t *testing.T) {
+	fake := &fakeDriver{}
+	s := NewSession()
+	s.UseDriver(fake)
+	s.SetMemory(func() int { return 16384 })
+	s.SetProfile(t.TempDir())
+	s.SetDownloads(t.TempDir())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = Serve(ctx, ln, s) }()
+
+	// Open the browser, connect a live viewer, and verify identical frames are sent once.
+	raw, _ := json.Marshal(map[string]any{"name": ToolOpen})
+	res, err := http.Post("http://"+ln.Addr().String()+"/call", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	ws, err := dialWS(context.Background(), ln.Addr().String(), "/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := 0
+	deadline := time.Now().Add(1300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		_ = ws.c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		op, payload, err := ws.Read()
+		if err != nil {
+			continue
+		}
+		if op == 2 && len(payload) > 0 {
+			frames++
+		}
+	}
+	if frames != 1 {
+		t.Fatalf("expected 1 deduplicated binary frame for static screen, got %d", frames)
+	}
+	_ = ws.Close()
+
+	// Closing the session and connecting a viewer that disconnects immediately must not loop openForView.
+	s.Close()
+	opensBefore := fake.opens
+	ws2, err := dialWS(context.Background(), ln.Addr().String(), "/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ws2.Close()
+	time.Sleep(150 * time.Millisecond)
+	if fake.opens != opensBefore {
+		t.Fatalf("disconnected viewer triggered reopen: before=%d after=%d", opensBefore, fake.opens)
+	}
+}

@@ -173,7 +173,7 @@ func (s *Store) migrateV44() error {
   sent_at TEXT NOT NULL DEFAULT '',
   UNIQUE (user_id, event_kind, event_id, channel_ref)
 )`,
-		`CREATE INDEX IF NOT EXISTS idx_notification_deliveries_due ON notification_deliveries(status, next_attempt_at)`,
+		`DROP INDEX IF EXISTS idx_notification_deliveries_due`,
 		`CREATE INDEX IF NOT EXISTS idx_notification_deliveries_user ON notification_deliveries(user_id, created_at)`,
 		`CREATE TABLE IF NOT EXISTS instance_secrets (
   key TEXT PRIMARY KEY,
@@ -779,6 +779,16 @@ func (s *Store) ClaimDueNotificationDeliveries(ctx context.Context, limit int, l
 	now := s.Now()
 	nowStr := notifyStamp(now)
 	leaseStr := notifyStamp(now.Add(lease))
+
+	// Fast read-only pre-check avoids acquiring SQLite's exclusive write lock on
+	// every idle polling tick when no deliveries are due.
+	var due int
+	if err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE status = 'pending' AND next_attempt_at <= ?)`, nowStr).Scan(&due); err != nil {
+		return nil, err
+	}
+	if due == 0 {
+		return nil, nil
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

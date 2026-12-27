@@ -382,7 +382,7 @@ func (s *Store) BatchByDelivery(ctx context.Context, userID, messageID string) (
 		return AgentBatch{}, ErrNotFound
 	}
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM agent_batches WHERE user_id = ? AND delivery_message_id = ?`, userID, messageID).Scan(&id)
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM agent_batches WHERE user_id = ? AND delivery_message_id = ? AND delivery_message_id != ''`, userID, messageID).Scan(&id)
 	if err != nil {
 		return AgentBatch{}, scanErr(err)
 	}

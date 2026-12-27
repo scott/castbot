@@ -160,6 +160,62 @@ func TestNextAndBetweenAcrossFallBackDST(t *testing.T) {
 	}
 }
 
+func TestNextImpossibleScheduleFastAndExactDSTParity(t *testing.T) {
+	// Feb 31 never occurs; jumping by month/day must finish in milliseconds.
+	impossible, err := Parse("0 0 31 2 *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, ok := impossible.Next(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC); ok {
+		t.Fatal("Feb 31 matched")
+	}
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("impossible schedule took too long: %v", elapsed)
+	}
+
+	// Verify exact parity with a minute-by-minute reference across tricky DST zones.
+	refNext := func(s Schedule, base time.Time, loc *time.Location) (time.Time, bool) {
+		cursor := base.UTC().Truncate(time.Minute).Add(time.Minute).In(loc)
+		limit := cursor.AddDate(0, 2, 0)
+		for !cursor.After(limit) {
+			if s.matches(cursor) {
+				return cursor, true
+			}
+			cursor = cursor.Add(time.Minute)
+		}
+		return time.Time{}, false
+	}
+
+	zones := []string{"UTC", "America/Denver", "America/New_York", "Australia/Lord_Howe", "America/Santiago"}
+	exprs := []string{"0 0 * * *", "30 1 * * *", "15,45 2 * * *", "0 8 1 * 1", "*/15 * * * *"}
+	starts := []time.Time{
+		time.Date(2026, 3, 7, 23, 50, 0, 0, time.UTC),
+		time.Date(2026, 10, 31, 23, 50, 0, 0, time.UTC),
+		time.Date(2026, 4, 4, 14, 0, 0, 0, time.UTC),
+		time.Date(2026, 10, 3, 14, 0, 0, 0, time.UTC),
+	}
+	for _, z := range zones {
+		loc, err := time.LoadLocation(z)
+		if err != nil {
+			t.Fatalf("zone %s: %v", z, err)
+		}
+		for _, expr := range exprs {
+			s, err := Parse(expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range starts {
+				got, gotOK := s.Next(st, loc)
+				want, wantOK := refNext(s, st, loc)
+				if gotOK != wantOK || !got.Equal(want) {
+					t.Fatalf("zone=%s expr=%q start=%v: got (%v,%v) want (%v,%v)", z, expr, st, got, gotOK, want, wantOK)
+				}
+			}
+		}
+	}
+}
+
 func ints(vals []int) string {
 	out := ""
 	for i, v := range vals {
