@@ -272,22 +272,21 @@ func googleHTTPS(ctx context.Context, method, rawURL, contentType string, body [
 	if method == "REPORT" {
 		req.Header.Set("Depth", "1")
 	}
-	tr := &http.Transport{
-		Proxy:               nil,
-		DisableKeepAlives:   true,
-		IdleConnTimeout:     10 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-		ForceAttemptHTTP2:   false,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: googleRoots},
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, splitErr := net.SplitHostPort(addr)
-			if splitErr != nil {
-				return nil, ErrAllow
-			}
-			return googleTCP(ctx, host, port)
-		},
+	var tr *http.Transport
+	if googleRoots == nil {
+		tr = sharedGoogleDAVTransport
+	} else {
+		tr = &http.Transport{
+			Proxy:               nil,
+			DisableKeepAlives:   true,
+			IdleConnTimeout:     10 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			ForceAttemptHTTP2:   false,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: googleRoots},
+			DialContext:         dialGoogleDAV,
+		}
+		defer tr.CloseIdleConnections()
 	}
-	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -312,6 +311,25 @@ func googleHTTPS(ctx context.Context, method, rawURL, contentType string, body [
 		return nil, ErrUpstream
 	}
 	return raw, nil
+}
+
+func dialGoogleDAV(ctx context.Context, _, addr string) (net.Conn, error) {
+	host, port, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		return nil, ErrAllow
+	}
+	return googleTCP(ctx, host, port)
+}
+
+var sharedGoogleDAVTransport = &http.Transport{
+	Proxy:               nil,
+	MaxIdleConns:        32,
+	MaxIdleConnsPerHost: 16,
+	IdleConnTimeout:     60 * time.Second,
+	TLSHandshakeTimeout: 10 * time.Second,
+	ForceAttemptHTTP2:   true,
+	TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+	DialContext:         dialGoogleDAV,
 }
 
 func googleLimit(args map[string]any, key string, fallback, max int) (int, error) {

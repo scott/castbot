@@ -120,9 +120,11 @@ func NewWebPushSender(st *store.Store, opt WebPushOptions) *WebPushSender {
 func newSafeWebPushClient() *http.Client {
 	transport := &http.Transport{
 		Proxy:               nil,
-		DisableKeepAlives:   true,
-		IdleConnTimeout:     webPushTimeout,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: webPushTimeout,
+		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		DialContext:         dialPublicWebPush,
 	}

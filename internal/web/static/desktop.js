@@ -103,6 +103,10 @@
       syncSwitch();
       return;
     }
+    if (sock) {
+      sock.close();
+      sock = null;
+    }
     canvas = root.querySelector("canvas");
     var path = root.getAttribute("data-live");
     if (!canvas || !path) return;
@@ -247,7 +251,7 @@
 
   document.body.addEventListener("htmx:beforeSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
-    if (!target || target.id !== "agent-panel") return;
+    if (!target || (target.id !== "agent-panel" && target.id !== "stage")) return;
     teardown();
   });
   document.body.addEventListener("htmx:afterSwap", function (ev) {

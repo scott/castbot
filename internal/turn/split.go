@@ -72,11 +72,13 @@ func DecodeSteps(raw string) []string {
 // Hold keeps a single capital token after sentence punctuation until the
 // next chunk shows whether it is a new sentence or the rest of a name.
 type Splitter struct {
-	turns []string
-	cur   strings.Builder
-	line  strings.Builder
-	fence string
-	hold  string
+	turns         []string
+	cur           strings.Builder
+	line          strings.Builder
+	fence         string
+	hold          string
+	backtickCount int
+	hasNonSpace   bool
 }
 
 // Add consumes one text chunk.
@@ -114,6 +116,20 @@ func (s *Splitter) Beats() []string {
 	out := make([]string, len(s.turns))
 	copy(out, s.turns)
 	return out
+}
+
+// BeatCount returns the number of finished progress lines without copying.
+func (s *Splitter) BeatCount() int {
+	return len(s.turns)
+}
+
+// HasText reports whether any non-whitespace character has been accepted so far,
+// avoiding allocating the concatenated Text() string on every streamed chunk.
+func (s *Splitter) HasText() bool {
+	if s.hasNonSpace {
+		return true
+	}
+	return strings.TrimSpace(s.hold) != ""
 }
 
 // Answer returns the current turn, not including a token still on hold.
@@ -210,15 +226,23 @@ func (s *Splitter) commit() {
 	s.turns = append(s.turns, s.cur.String())
 	s.cur.Reset()
 	s.line.Reset()
+	s.backtickCount = 0
 }
 
 func (s *Splitter) appendRaw(str string) {
 	for _, r := range str {
+		if !s.hasNonSpace && !unicode.IsSpace(r) {
+			s.hasNonSpace = true
+		}
 		if r == '\n' {
 			s.finishLine(s.line.String())
 			s.cur.WriteRune('\n')
 			s.line.Reset()
+			s.backtickCount = 0
 			continue
+		}
+		if r == '`' {
+			s.backtickCount++
 		}
 		s.line.WriteRune(r)
 		s.cur.WriteRune(r)
@@ -241,8 +265,7 @@ func (s *Splitter) inCode() bool {
 	if s.fence != "" {
 		return true
 	}
-	n := strings.Count(s.line.String(), "`")
-	return n%2 == 1
+	return s.backtickCount%2 == 1
 }
 
 func (s *Splitter) canBreak() bool {

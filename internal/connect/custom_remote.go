@@ -154,14 +154,16 @@ func DoTarget(ctx context.Context, target RemoteTarget, token string, call Call,
 		}
 		body = bytes.NewReader(call.Body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, reqURL.String(), body)
+	req, err := http.NewRequestWithContext(context.WithValue(ctx, customPinnedHostKey{}, pinnedHost), method, reqURL.String(), body)
 	if err != nil {
 		return Result{Outcome: OutcomeBad}, errBad
 	}
 	applyGuestHeaders(req, call.Headers, token)
 	applyTargetAuth(req, authMode, target.HeaderName, token)
-	client := targetClient(pinnedHost, tr)
-	defer client.CloseIdleConnections()
+	client, cleanup := targetClient(pinnedHost, tr)
+	if cleanup != nil {
+		defer cleanup()
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, errRedirect) {
@@ -212,9 +214,46 @@ func applyTargetAuth(req *http.Request, authMode, headerName, token string) {
 	}
 }
 
-func targetClient(pinnedHost string, tr *Dial) *http.Client {
+type customPinnedHostKey struct{}
+
+var sharedCustomRemoteTransport = &http.Transport{
+	Proxy:               nil,
+	MaxIdleConns:        64,
+	MaxIdleConnsPerHost: 16,
+	IdleConnTimeout:     60 * time.Second,
+	TLSHandshakeTimeout: 10 * time.Second,
+	ForceAttemptHTTP2:   true,
+	TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		pinnedHost, ok := ctx.Value(customPinnedHostKey{}).(string)
+		if !ok || pinnedHost == "" {
+			return nil, errAllow
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, errAllow
+		}
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+		if net.ParseIP(host) != nil || !strings.EqualFold(host, pinnedHost) {
+			return nil, errAllow
+		}
+		return dialPublic(ctx, host, port)
+	},
+}
+
+func targetClient(pinnedHost string, tr *Dial) (*http.Client, func()) {
+	checkRedirect := func(req *http.Request, via []*http.Request) error {
+		return errRedirect
+	}
+	if tr == nil || (tr.Roots == nil && tr.DialContext == nil) {
+		return &http.Client{
+			Transport:     sharedCustomRemoteTransport,
+			Timeout:       30 * time.Second,
+			CheckRedirect: checkRedirect,
+		}, nil
+	}
 	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
-	if tr != nil && tr.Roots != nil {
+	if tr.Roots != nil {
 		tlsConf.RootCAs = tr.Roots
 	}
 	transport := &http.Transport{
@@ -233,19 +272,17 @@ func targetClient(pinnedHost string, tr *Dial) *http.Client {
 			if net.ParseIP(host) != nil || !strings.EqualFold(host, pinnedHost) {
 				return nil, errAllow
 			}
-			if tr != nil && tr.DialContext != nil {
+			if tr.DialContext != nil {
 				return tr.DialContext(ctx, network, addr)
 			}
 			return dialPublic(ctx, host, port)
 		},
 	}
 	return &http.Client{
-		Transport: transport,
-		Timeout:   30 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return errRedirect
-		},
-	}
+		Transport:     transport,
+		Timeout:       30 * time.Second,
+		CheckRedirect: checkRedirect,
+	}, transport.CloseIdleConnections
 }
 
 // RoundTripTarget posts one JSON-RPC message to a user-configured remote MCP
@@ -274,11 +311,11 @@ func (r *Remote) RoundTripTarget(ctx context.Context, target RemoteTarget, token
 	keyMaterial := target.Endpoint + "|" + target.Auth + "|" + target.HeaderName + "|" + token
 	key := "target:" + target.ID + ":" + hex.EncodeToString(sumToken(keyMaterial))
 	gate := r.gate(key)
-	gate.Lock()
-	defer gate.Unlock()
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
+		gate.Lock()
 		sess, err := r.ensureTarget(ctx, key, target, token, dial)
+		gate.Unlock()
 		if err != nil {
 			return nil, err
 		}

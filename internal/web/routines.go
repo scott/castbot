@@ -32,7 +32,14 @@ func (s *Server) schedulerLoop() {
 			}
 			minute = now
 			s.Tick(s.base)
-			s.PollEmailTriggers(s.base)
+			if s.emailPolling.CompareAndSwap(false, true) {
+				s.loopWG.Add(1)
+				go func() {
+					defer s.loopWG.Done()
+					defer s.emailPolling.Store(false)
+					s.PollEmailTriggers(s.base)
+				}()
+			}
 		}
 	}
 }
