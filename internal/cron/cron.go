@@ -302,9 +302,6 @@ func Describe(s Schedule) string {
 		return "Every weekday at " + clock(s.Hours[0], s.Minutes[0])
 	}
 	if len(s.Minutes) == 1 && len(s.Hours) == 1 && s.DOMStar && len(s.Months) == 12 && s.DOWStar {
-		if len(s.Hours) == 1 && s.Hours[0] >= 0 && everyHour(s) {
-			return "Every hour"
-		}
 		return "Every day at " + clock(s.Hours[0], s.Minutes[0])
 	}
 	if len(s.Minutes) == 1 && s.Minutes[0] == 0 && len(s.Hours) == 24 && s.DOMStar && s.DOWStar && len(s.Months) == 12 {
@@ -320,10 +317,6 @@ func Describe(s Schedule) string {
 		return "Every " + strconv.Itoa(step) + " minutes"
 	}
 	return "Custom schedule (" + s.Raw + ")"
-}
-
-func everyHour(s Schedule) bool {
-	return len(s.Hours) == 24 && len(s.Minutes) == 1 && s.Minutes[0] == 0
 }
 
 func minuteStep(s Schedule) (int, bool) {

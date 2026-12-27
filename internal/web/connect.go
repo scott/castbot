@@ -963,12 +963,17 @@ func (s *Server) decideConnectCard(w http.ResponseWriter, r *http.Request, statu
 	if _, err := s.store.GetAgent(r.Context(), user.ID, agentID); s.missing(w, err) {
 		return
 	}
-	row, _, err := s.store.DecideConnectApproval(r.Context(), user.ID, r.PathValue("approval"), status)
+	approvalID := r.PathValue("approval")
+	existing, err := s.store.GetConnectApproval(r.Context(), user.ID, approvalID)
 	if s.missing(w, err) {
 		return
 	}
-	if row.AgentID != agentID {
+	if existing.AgentID != agentID {
 		s.missing(w, store.ErrNotFound)
+		return
+	}
+	row, _, err := s.store.DecideConnectApproval(r.Context(), user.ID, approvalID, status)
+	if s.missing(w, err) {
 		return
 	}
 	s.cancelNotify(r.Context(), user.ID, notify.KindConnectApproval, row.ID)

@@ -254,18 +254,7 @@ func (r *Runner) WatchingAgent(agentID string) bool {
 
 // Wait blocks until in-flight runs and their after-run hooks have finished, or d elapses.
 func (r *Runner) Wait(d time.Duration) {
-	deadline := time.Now().Add(d)
-	for {
-		r.mu.Lock()
-		n := len(r.active)
-		r.mu.Unlock()
-		if n == 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	rem := time.Until(deadline)
-	if rem <= 0 {
+	if d <= 0 {
 		return
 	}
 	done := make(chan struct{})
@@ -273,7 +262,7 @@ func (r *Runner) Wait(d time.Duration) {
 		r.wg.Wait()
 		close(done)
 	}()
-	timer := time.NewTimer(rem)
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-done:

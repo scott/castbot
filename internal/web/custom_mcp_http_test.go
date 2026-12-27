@@ -108,6 +108,16 @@ func TestCustomMCPHTTPDiscoveryLifecycleAndAuthz(t *testing.T) {
 		t.Fatalf("bundle not projected or leaked secret: %v", err)
 	}
 
+	// Verify notice query parameter uses an allowlist and never reflects arbitrary text.
+	code, showBad, _ := h.do(http.MethodGet, "/settings/connections/custom/custom_acme_docs?notice=Spoofed+admin+message", "", ip, nil)
+	if code != http.StatusOK || strings.Contains(showBad, "Spoofed admin message") {
+		t.Fatalf("spoofed notice reflected: code=%d", code)
+	}
+	code, showGood, _ := h.do(http.MethodGet, "/settings/connections/custom/custom_acme_docs?notice=custom-discovered", "", ip, nil)
+	if code != http.StatusOK || !strings.Contains(showGood, "Discovered 2 tools.") {
+		t.Fatalf("allowed notice missing: code=%d", code)
+	}
+
 	// Cross-user authorization: another user cannot view, discover, save, disconnect, or delete owner's server.
 	ownerJar := h.jar
 	ownerCSRF := h.csrf

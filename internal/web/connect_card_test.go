@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/scott/castbot/internal/connect"
+	"github.com/scott/castbot/internal/store"
 )
 
 func TestWebCardHidesTheKeyFromAnotherUser(t *testing.T) {
@@ -336,5 +338,74 @@ func TestStripeCardHidesTheKeyFromAnotherUser(t *testing.T) {
 	}
 	if err := h.st.EnableConnection(context.Background(), other.ID, "missing-agent", connect.Stripe); err == nil {
 		t.Fatal("other user enabled stripe")
+	}
+}
+
+func TestDecideConnectCardScopedToAgentAndUser(t *testing.T) {
+	ip := "203.0.113.90:9"
+	h := newHarness(t)
+	ctx := context.Background()
+	owner, ownerSecret := h.account("card-owner@example.com", "Ada", "correct-horse-1")
+	_, otherSecret := h.account("card-other@example.com", "Bea", "correct-horse-1")
+	sec, err := h.st.SystemSection(ctx, owner.ID, "agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentA, _, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{
+		SectionID: sec.ID, Name: "AgentA", Title: "A", Status: "ready",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentB, _, err := h.st.CreateAgent(ctx, owner.ID, store.AgentInput{
+		SectionID: sec.ID, Name: "AgentB", Title: "B", Status: "ready",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := h.st.CreateConnectApproval(
+		ctx, owner.ID, agentA.ID, "", "", connect.GitHub,
+		"POST /repos/octo/demo/issues", "POST", "/repos/octo/demo/issues",
+		strings.Repeat("a1", 32), h.st.Now().Add(time.Minute),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner posting under a different agent ID must get 404 without mutating the card.
+	h.login("card-owner@example.com", "correct-horse-1", ownerSecret, ip, false)
+	code, _, _ := h.do(http.MethodPost, "/agents/"+agentB.ID+"/connect-approvals/"+card.ID+"/approve", h.form(url.Values{}), ip, map[string]string{"HX-Request": "true"})
+	if code != http.StatusNotFound {
+		t.Fatalf("wrong-agent approve got %d, want 404", code)
+	}
+	got, err := h.st.GetConnectApproval(ctx, owner.ID, card.ID)
+	if err != nil || got.Status != "pending" {
+		t.Fatalf("card mutated on wrong-agent approve: err=%v status=%q", err, got.Status)
+	}
+
+	// Another user posting under agentA's ID must get 404 without mutating the card.
+	ownerJar := h.jar
+	ownerCSRF := h.csrf
+	h.jar = map[string]*http.Cookie{}
+	h.login("card-other@example.com", "correct-horse-1", otherSecret, ip, false)
+	code, _, _ = h.do(http.MethodPost, "/agents/"+agentA.ID+"/connect-approvals/"+card.ID+"/approve", h.form(url.Values{}), ip, map[string]string{"HX-Request": "true"})
+	if code != http.StatusNotFound {
+		t.Fatalf("cross-user approve got %d, want 404", code)
+	}
+	got, err = h.st.GetConnectApproval(ctx, owner.ID, card.ID)
+	if err != nil || got.Status != "pending" {
+		t.Fatalf("card mutated on cross-user approve: err=%v status=%q", err, got.Status)
+	}
+
+	// Owner posting under the matching agent ID approves it.
+	h.jar = ownerJar
+	h.csrf = ownerCSRF
+	code, _, _ = h.do(http.MethodPost, "/agents/"+agentA.ID+"/connect-approvals/"+card.ID+"/approve", h.form(url.Values{}), ip, map[string]string{"HX-Request": "true"})
+	if code != http.StatusOK {
+		t.Fatalf("owner matching-agent approve got %d, want 200", code)
+	}
+	got, err = h.st.GetConnectApproval(ctx, owner.ID, card.ID)
+	if err != nil || got.Status != "approved" {
+		t.Fatalf("card not approved: err=%v status=%q", err, got.Status)
 	}
 }
