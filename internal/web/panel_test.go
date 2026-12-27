@@ -231,6 +231,18 @@ func TestPanelCloseAndHistoryHooks(t *testing.T) {
 	if !strings.Contains(open, "__castbotPanelPending = true") || !strings.Contains(open, "__castbotPanelPending = false") {
 		t.Fatal("opening the default panel does not hold the page until the pane arrives")
 	}
+	settleIdx := strings.LastIndex(js, `htmx:afterSettle`)
+	if settleIdx < 0 {
+		t.Fatal("missing agent-panel htmx:afterSettle handler")
+	}
+	end := settleIdx + 400
+	if end > len(js) {
+		end = len(js)
+	}
+	settleBlock := js[settleIdx:end]
+	if !strings.Contains(settleBlock, "agent-panel") || !strings.Contains(settleBlock, "requestAnimationFrame") || !strings.Contains(settleBlock, "__castbotPanelPending = false") {
+		t.Fatalf("htmx:afterSettle clears __castbotPanelPending before layout paints: %s", settleBlock)
+	}
 }
 
 func TestPhonePanelClose(t *testing.T) {
