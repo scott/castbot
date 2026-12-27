@@ -1643,16 +1643,16 @@ body.sb-drag { cursor: col-resize; user-select: none; }
 html.light .emoji-pop { box-shadow: 0 8px 24px rgba(15, 23, 28, .14); }
 .emoji-pop[hidden] { display: none; }
 .emoji-pop form { margin: 0; display: inline-flex; }
-.emoji-opt { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 18px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); transition: background .12s ease, transform .12s ease; }
+.emoji-opt { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 14px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); transition: background .12s ease, transform .12s ease; }
 .emoji-opt:hover, .emoji-opt:focus-visible { background: var(--raise); transform: scale(1.12); outline: none; }
 .emoji-opt:focus-visible { box-shadow: 0 0 0 2px var(--acc); }
 .msg-reacts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; justify-self: end; margin-top: -10px; max-width: 78%; }
 .msg-reacts.empty { display: none; }
 .msg-react { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 5px; border-radius: 999px; background: var(--surf); border: 1px solid var(--line2); font-size: 13px; line-height: 1; }
 .msg-react .react-av { width: 16px; height: 16px; font-size: 9px; border-radius: 5px; }
-.msg-react .react-e { font-size: 14px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
-.m-user.emoji-only { font-size: 26px; line-height: 1.15; padding: 8px 14px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
-.m-agent.emoji-only .md p, .m-agent.emoji-only .body > p { font-size: 28px; line-height: 1.2; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
+.msg-react .react-e { font-size: 13px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
+.m-user.emoji-only { font-size: 15px; line-height: 1.2; padding: 8px 12px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
+.m-agent.emoji-only .md p, .m-agent.emoji-only .body > p { font-size: 15px; line-height: 1.3; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--sans); }
 .m-user a { color: var(--acc); text-decoration: underline; text-underline-offset: 2px; }
 .m-agent .calm { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; align-items: start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line2); background: var(--surf); font-size: 14px; color: var(--tx2); max-width: 100%; }
 .m-agent .calm .ico { grid-row: span 2; width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--err-soft); color: var(--err); }
@@ -1670,7 +1670,7 @@ html.light .emoji-pop { box-shadow: 0 8px 24px rgba(15, 23, 28, .14); }
   .md-code-h { height: 44px; }
   .md-code-h .copy { height: 44px; min-width: 44px; }
   .msg-acts .ibtn { width: 44px; height: 44px; }
-  .emoji-opt { width: 44px; height: 44px; font-size: 20px; }
+  .emoji-opt { width: 44px; height: 44px; font-size: 15px; }
   .msg-reacts { max-width: 88%; }
   .m-agent .calm .acts .btn { min-height: 44px; }
   .act form.stop button { min-height: 0; min-width: 0; height: auto; width: auto; padding: 0; }
