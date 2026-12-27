@@ -319,7 +319,7 @@ func TestServedBundleCarriesRoutineSkill(t *testing.T) {
 		if hdr.Name == "agent.yaml" {
 			body, _ := io.ReadAll(tr)
 			text := string(body)
-			names := []string{routinetool.ToolCreate, routinetool.ToolUpdate, routinetool.ToolDelete, routinetool.ToolList, routinetool.ToolRun, agentskill.ToolCreate, selftool.ToolUsage, grouptool.ToolCreateGroup, grouptool.ToolMoveAgents, grouptool.ToolPlaceGroup, machinetool.ToolPause, machinetool.ToolRefresh, chattool.ToolStop, chattool.ToolRetry, chattool.ToolList, chattool.ToolOpen, settingstool.ToolName, settingstool.ToolTheme}
+			names := []string{routinetool.ToolCreate, routinetool.ToolUpdate, routinetool.ToolDelete, routinetool.ToolList, routinetool.ToolRun, agentskill.ToolCreate, selftool.ToolUsage, grouptool.ToolCreateGroup, grouptool.ToolMoveAgents, grouptool.ToolPlaceGroup, machinetool.ToolPause, machinetool.ToolRefresh, chattool.ToolStop, chattool.ToolRetry, chattool.ToolList, chattool.ToolOpen, chattool.ToolReact, settingstool.ToolName, settingstool.ToolTheme}
 			for _, spec := range pagetool.Specs() {
 				names = append(names, spec.Name)
 			}

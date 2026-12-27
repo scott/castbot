@@ -15,6 +15,7 @@ When **Can delegate** is turned on for an agent (enabled by default on the `Cast
 Create a group from `/groups/new` (or ask an agent using `create_group`) with two or more agents and optional workspace people:
 
 - **Mentions**: Mention a specific agent with `@Name` when you want that agent to respond.
+- **Emoji replies**: Click the emoji icon next to the copy button on any agent's message in a group to send a quick emoji reply addressed to that agent (`@Name`), and agents can attach emoji reactions (such as thumbs up) directly onto group messages.
 - **Managing groups**: Rename the group, add or remove agents and people, pin the group, move it into a custom sidebar section, or delete it from the group panel or via the `groups` agent skill.
 - **Live updates**: Group feeds stream new replies live and update sidebar badges automatically.
 

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/scott/castbot/internal/chattool"
 	"github.com/scott/castbot/internal/md"
 	"github.com/scott/castbot/internal/store"
 	"github.com/scott/castbot/internal/turn"
@@ -24,6 +25,9 @@ func fillMessage(v *msgView) {
 			return
 		}
 		v.HTML = template.HTML(md.LinkPlain(v.Text))
+		if len(v.Chips) == 0 && len(v.PathLines) == 0 && chattool.IsSingleEmoji(v.Text) {
+			v.EmojiOnly = true
+		}
 	case "agent":
 		v.Copy = base64.StdEncoding.EncodeToString([]byte(v.Body))
 		if len(v.Steps) > 0 {
@@ -33,6 +37,9 @@ func fillMessage(v *msgView) {
 			return
 		}
 		v.HTML = template.HTML(md.Render(v.Body))
+		if len(v.Steps) == 0 && v.File == nil && len(v.PageCards) == 0 && chattool.IsSingleEmoji(v.Body) {
+			v.EmojiOnly = true
+		}
 	}
 }
 

@@ -388,6 +388,12 @@ func (s *Server) renderAgent(w http.ResponseWriter, r *http.Request, user store.
 	}
 	if len(p.Messages) > 0 {
 		s.fillPageCards(r.Context(), viewerID, user.WorkspaceID, p.Messages)
+		if current.ID != "" {
+			s.attachReactions(r.Context(), user.ID, current.ID, []store.Agent{agent}, p.Messages)
+			if !p.Replace.Lock && current.Kind != "agent_dm" && current.Kind != "agent_chat" {
+				attachEmojiPickers(p.Messages, "/agents/"+url.PathEscape(agent.ID)+"/emoji-reply", "#msgs", "beforeend", from(r).CSRF, current.ID)
+			}
+		}
 	}
 	if !isPanelOnly && !isMachineCard {
 		s.armChatResume(&p, agent.ID, machine)
@@ -1067,7 +1073,8 @@ func presentMessages(msgs []store.Message, agent agentView, now time.Time, loc *
 		}
 		// A relay row holds the prompt for the chief's next turn. The
 		// specialist's words stay on the agent thread the owner can open.
-		if m.Origin == "relay" || m.Origin == "mention" {
+		// A reaction row collapsed into a reaction pill on the user message.
+		if m.Origin == "relay" || m.Origin == "mention" || m.Origin == "reaction" {
 			v.Hide = true
 		}
 		if m.AuthorKind == "user" && !v.Prompt {
@@ -1424,6 +1431,10 @@ found:
 		cards = append(cards, s.secretCardViews(r.Context(), owner, agent.ID, csrf)...)
 	}
 	p.Messages = stripCreatorCards(groupFoldedApprovals(weaveCards(p.Messages, cards, liveRuns)))
+	s.attachReactions(r.Context(), owner.ID, dm.ID, []store.Agent{agent}, p.Messages)
+	if !p.Replace.Lock {
+		attachEmojiPickers(p.Messages, "/agents/"+url.PathEscape(agent.ID)+"/emoji-reply", "#msgs", "beforeend", csrf, dm.ID)
+	}
 	since := ""
 	if len(msgs) > 0 {
 		since = msgs[len(msgs)-1].ID

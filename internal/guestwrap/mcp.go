@@ -604,16 +604,34 @@ func memoryForwardArgs(raw json.RawMessage) (map[string]any, bool) {
 
 func chatSchema(spec chattool.Spec) map[string]any {
 	props := map[string]any{}
+	var required []string
 	if spec.Thread {
 		props["thread"] = map[string]any{"type": "string", "description": "Thread title or id. Leave it out when only one thread matches."}
+	}
+	if spec.Emoji {
+		choices := chattool.EmojiChoices()
+		allowed := make([]string, len(choices))
+		for i, c := range choices {
+			allowed[i] = c.Emoji
+		}
+		props["emoji"] = map[string]any{
+			"type":        "string",
+			"description": "Emoji reaction: 👍, 👎, ❤️, 🎉, 👀, or 🤔.",
+			"enum":        allowed,
+		}
+		required = append(required, "emoji")
+	}
+	schema := map[string]any{
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		schema["required"] = required
 	}
 	return map[string]any{
 		"name":        spec.Name,
 		"description": spec.Description,
-		"inputSchema": map[string]any{
-			"type":       "object",
-			"properties": props,
-		},
+		"inputSchema": schema,
 	}
 }
 
@@ -776,12 +794,14 @@ func chatForwardArgs(raw json.RawMessage) (map[string]any, bool) {
 		return nil, false
 	}
 	out := map[string]any{}
-	if value, ok := args["thread"]; ok {
-		text, ok := value.(string)
-		if !ok {
-			return nil, false
+	for _, key := range []string{"thread", "emoji"} {
+		if value, ok := args[key]; ok {
+			text, ok := value.(string)
+			if !ok {
+				return nil, false
+			}
+			out[key] = text
 		}
-		out["thread"] = text
 	}
 	return out, true
 }

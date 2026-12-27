@@ -50,6 +50,14 @@ func (s *Server) machineAgents(w http.ResponseWriter, r *http.Request) {
 		s.machineMemory(w, r, userID, call.Name, call.Arguments)
 		return
 	}
+	if call.Name == chattool.ToolReact {
+		if !s.agentAllowsWorkspaceRead(r.Context(), userID, r.PathValue("id")) {
+			writeAgentResult(w, "That request was rejected.", true)
+			return
+		}
+		s.machineChat(w, r, userID, call.Name, call.Arguments)
+		return
+	}
 	if !s.agentAllowsOwnerTools(r.Context(), userID, r.PathValue("id")) {
 		writeAgentResult(w, "That request was rejected.", true)
 		return

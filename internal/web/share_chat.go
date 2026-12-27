@@ -184,6 +184,10 @@ func (s *Server) chatFeed(w http.ResponseWriter, r *http.Request) {
 		if shared {
 			views = stripCreatorCards(views)
 		}
+		s.attachReactions(r.Context(), owner.ID, dm.ID, []store.Agent{agent}, views)
+		if !s.replacing(r.Context(), owner.ID, agent.ID) {
+			attachEmojiPickers(views, "/agents/"+url.PathEscape(agent.ID)+"/emoji-reply", "#msgs", "beforeend", from(r).CSRF, dm.ID)
+		}
 		body, err = execTemplate("messages", page{Messages: views})
 		if err != nil {
 			http.Error(w, "Error", http.StatusInternalServerError)
@@ -192,6 +196,7 @@ func (s *Server) chatFeed(w http.ResponseWriter, r *http.Request) {
 		if anchor != "" {
 			body = markFeedOOB(body, anchor)
 		}
+		body += s.feedReactionOOB(r.Context(), owner.ID, agent, msgs)
 	}
 	lives := s.feedLives(r, owner, user, av, dm.ID, anchor, shared)
 	if len(lives) > 0 {

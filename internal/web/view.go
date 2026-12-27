@@ -98,6 +98,9 @@ type msgView struct {
 	PageCards                                                   []pageLinkView
 	HTML, Log                                                   template.HTML
 	Copy                                                        string
+	EmojiOnly                                                   bool
+	Reactions                                                   []reactionView
+	EmojiPicker                                                 *emojiPickerView
 }
 
 type threadView struct {

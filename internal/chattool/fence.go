@@ -11,6 +11,7 @@ import (
 type Fields struct {
 	Action string
 	Thread string
+	Emoji  string
 }
 
 // Parse returns the reply without one usable fence. ok is false when the
@@ -33,6 +34,7 @@ func decodeFence(raw string) (Fields, bool) {
 	var wire struct {
 		Action string  `json:"action"`
 		Thread *string `json:"thread"`
+		Emoji  *string `json:"emoji"`
 	}
 	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return Fields{}, false
@@ -51,5 +53,22 @@ func decodeFence(raw string) (Fields, bool) {
 	if action == ToolOpen && thread == "" {
 		return Fields{}, false
 	}
-	return Fields{Action: action, Thread: thread}, true
+	emoji := ""
+	if wire.Emoji != nil {
+		trimmed := strings.TrimSpace(*wire.Emoji)
+		if trimmed == PlaceholderEmoji {
+			return Fields{}, false
+		}
+		if trimmed != "" {
+			norm, ok := NormalizeEmoji(trimmed)
+			if !ok {
+				return Fields{}, false
+			}
+			emoji = norm
+		}
+	}
+	if action == ToolReact && emoji == "" {
+		return Fields{}, false
+	}
+	return Fields{Action: action, Thread: thread, Emoji: emoji}, true
 }

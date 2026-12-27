@@ -52,21 +52,19 @@ func (s *Server) machineChat(w http.ResponseWriter, r *http.Request, userID, nam
 			return
 		}
 	}
-	text, failed := s.runChatTool(r.Context(), user, caller, name, args, "")
+	text, failed := s.runChatTool(r.Context(), user, caller, name, args, "", "", "")
 	writeAgentResult(w, text, failed)
 }
 
 type chatArgs struct {
 	Thread string `json:"thread"`
+	Emoji  string `json:"emoji"`
 }
 
 // maybeChat reads one castbot-chat fence from the latest reply.
 func (s *Server) maybeChat(job run.Job) {
 	ctx := context.Background()
 	if job.UserID == "" || job.RunID == "" || job.AgentID == "" {
-		return
-	}
-	if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
 		return
 	}
 	unlock := s.lockCreate(job.RunID)
@@ -79,6 +77,13 @@ func (s *Server) maybeChat(job run.Job) {
 	if !ok {
 		return
 	}
+	if fields.Action == chattool.ToolReact {
+		if !s.runAllowsWorkspaceRead(ctx, job.UserID, job.RunID, job.MessageID) {
+			return
+		}
+	} else if !s.runAllowsOwnerTools(ctx, job.UserID, job.RunID, job.MessageID) {
+		return
+	}
 	user, err := s.store.GetUser(ctx, job.UserID)
 	if err != nil {
 		return
@@ -87,8 +92,18 @@ func (s *Server) maybeChat(job run.Job) {
 	if err != nil {
 		return
 	}
-	text, failed := s.runChatTool(ctx, user, caller, fields.Action, chatArgs{Thread: fields.Thread}, job.ThreadID)
+	text, failed := s.runChatTool(ctx, user, caller, fields.Action, chatArgs{Thread: fields.Thread, Emoji: fields.Emoji}, job.ThreadID, job.RunID, job.MessageID)
 	body := strings.TrimSpace(visible)
+	if fields.Action == chattool.ToolReact && !failed {
+		if body == "" || (chattool.IsSingleEmoji(body) && func() bool {
+			norm, ok := chattool.NormalizeEmoji(body)
+			return ok && norm == fields.Emoji
+		}()) {
+			s.replaceReply(ctx, job.UserID, reply.ID, fields.Emoji)
+			_ = s.store.MarkMessageOrigin(ctx, job.UserID, reply.ID, "reaction")
+			return
+		}
+	}
 	if body == "" {
 		body = text
 	} else if failed {
@@ -97,7 +112,7 @@ func (s *Server) maybeChat(job run.Job) {
 	s.replaceReply(ctx, job.UserID, reply.ID, body)
 }
 
-func (s *Server) runChatTool(ctx context.Context, user store.User, caller store.Agent, name string, args chatArgs, turnThread string) (string, bool) {
+func (s *Server) runChatTool(ctx context.Context, user store.User, caller store.Agent, name string, args chatArgs, turnThread, runID, messageID string) (string, bool) {
 	switch name {
 	case chattool.ToolStop:
 		return s.stopReplyNow(ctx, user, caller, args.Thread)
@@ -110,6 +125,9 @@ func (s *Server) runChatTool(ctx context.Context, user store.User, caller store.
 			return chatOpenFrom, true
 		}
 		return s.openNamedThread(ctx, user.ID, caller.ID, args.Thread)
+	case chattool.ToolReact:
+		text, failed, _ := s.reactMessageNow(ctx, user, caller, args.Emoji, runID, messageID)
+		return text, failed
 	default:
 		return "That request was rejected.", true
 	}

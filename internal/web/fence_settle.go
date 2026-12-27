@@ -117,6 +117,8 @@ func (s *Server) settleReplyFences(job run.Job) {
 		s.maybeDocs(job)
 	case hasMemoryFence(raw):
 		s.maybeMemory(job)
+	default:
+		s.settleReactionReply(job)
 	}
 }
 
