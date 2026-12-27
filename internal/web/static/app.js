@@ -1031,7 +1031,9 @@ function openDefaultPanel() {
   if (req && typeof req.finally === "function") {
     req.finally(function () {
       window.requestAnimationFrame(function () {
-        window.__castbotPanelPending = false;
+        window.requestAnimationFrame(function () {
+          window.__castbotPanelPending = false;
+        });
       });
     });
   } else if (window.__castbotPanelPending) {
@@ -2072,7 +2074,11 @@ document.addEventListener("DOMContentLoaded", function () {
       return;
     }
     syncPanelChrome(document.getElementById("agent-panel"));
-    window.__castbotPanelPending = false;
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () {
+        window.__castbotPanelPending = false;
+      });
+    });
   });
   document.body.addEventListener("htmx:afterRequest", function (ev) {
     var elt = ev.detail && ev.detail.elt;
