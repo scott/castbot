@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 57
+const SchemaVersion = 58
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -156,7 +156,6 @@ CREATE INDEX IF NOT EXISTS idx_sections_user ON sections(user_id, position);
 CREATE INDEX IF NOT EXISTS idx_agents_user ON agents(user_id, section_id);
 CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_id, agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(user_id, thread_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 -- runs are owned rows. run_events inherit ownership through the run and are
 -- reached only after a query scoped by the caller's user id.
@@ -226,7 +225,6 @@ CREATE TABLE IF NOT EXISTS agent_secret_grants (
   PRIMARY KEY (agent_id, secret_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_bundles_user ON agent_bundles(user_id, agent_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_tokens_agent ON agent_tokens(agent_id, kind);
 CREATE INDEX IF NOT EXISTS idx_secrets_user ON secret_fixtures(user_id, name);
 CREATE INDEX IF NOT EXISTS idx_grants_user ON agent_secret_grants(user_id, agent_id);
@@ -285,8 +283,6 @@ CREATE TABLE IF NOT EXISTS cli_tokens (
   revoked_at TEXT,
   viewed_at TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_cli_tokens_user ON cli_tokens(user_id, agent_id);
 
 -- Journal rows are idempotent on (agent_vm_id, seq).
 CREATE TABLE IF NOT EXISTS journal_entries (
@@ -646,6 +642,12 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	if err := s.migrateV57(); err != nil {
 		return err
 	}
+	// Version 58 drops redundant leftmost-prefix indexes (and prevents v51
+	// dropped indexes from resurrecting on reopen) and adds missing indexes
+	// identified by EXPLAIN QUERY PLAN profiling.
+	if err := s.migrateV58(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -904,9 +906,6 @@ func (s *Store) migrateV25() error {
   workspace_id TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_dispatches_batch ON agent_dispatches(user_id, batch_id)`); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_dispatches_run ON agent_dispatches(user_id, run_id)`); err != nil {

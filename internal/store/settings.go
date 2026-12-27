@@ -113,7 +113,7 @@ func (s *Store) InstanceSetting(ctx context.Context, key string) (string, error)
 		return "", ErrInvalid
 	}
 	var value string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM instance_settings WHERE key = ?`, key).Scan(&value)
+	err := s.readDB().QueryRowContext(ctx, `SELECT value FROM instance_settings WHERE key = ?`, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

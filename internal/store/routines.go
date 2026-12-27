@@ -167,9 +167,6 @@ func (s *Store) migrateV17() error {
 	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_runs_slot ON routine_runs(routine_id, scheduled_for)`); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_routines_user ON routines(user_id, agent_id)`); err != nil {
-		return err
-	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_routine_runs_user ON routine_runs(user_id, routine_id, scheduled_for)`); err != nil {
 		return err
 	}
@@ -355,13 +352,13 @@ func (s *Store) DeleteRoutine(ctx context.Context, userID, id string) error {
 
 // GetRoutine returns one of the caller's routines, including a deleted one.
 func (s *Store) GetRoutine(ctx context.Context, userID, id string) (Routine, error) {
-	row := s.db.QueryRowContext(ctx, routineSelect+` WHERE id = ? AND user_id = ?`, id, userID)
+	row := s.readDB().QueryRowContext(ctx, routineSelect+` WHERE id = ? AND user_id = ?`, id, userID)
 	return scanRoutine(row)
 }
 
 // GetLiveRoutine returns one routine that has not been deleted.
 func (s *Store) GetLiveRoutine(ctx context.Context, userID, id string) (Routine, error) {
-	row := s.db.QueryRowContext(ctx, routineSelect+` WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID)
+	row := s.readDB().QueryRowContext(ctx, routineSelect+` WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID)
 	return scanRoutine(row)
 }
 
@@ -370,7 +367,7 @@ func (s *Store) ListRoutines(ctx context.Context, userID, agentID string) ([]Rou
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, routineSelect+` WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, routineSelect+` WHERE user_id = ? AND agent_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +387,7 @@ func (s *Store) ListRoutineRuns(ctx context.Context, userID, routineID string, l
 		q += ` LIMIT ?`
 		args = append(args, limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +401,7 @@ func (s *Store) CountRoutineRuns(ctx context.Context, userID, routineID string) 
 		return 0, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routine_runs WHERE user_id = ? AND routine_id = ?`, userID, routineID).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM routine_runs WHERE user_id = ? AND routine_id = ?`, userID, routineID).Scan(&n)
 	return n, err
 }
 
@@ -414,7 +411,7 @@ func (s *Store) ListStartedRoutineRuns(ctx context.Context, userID, agentID stri
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, routineRunSelect+` WHERE user_id = ? AND agent_id = ? AND thread_id IS NOT NULL AND thread_id != '' ORDER BY COALESCE(started_at, scheduled_for), id`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, routineRunSelect+` WHERE user_id = ? AND agent_id = ? AND thread_id IS NOT NULL AND thread_id != '' ORDER BY COALESCE(started_at, scheduled_for), id`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +421,7 @@ func (s *Store) ListStartedRoutineRuns(ctx context.Context, userID, agentID stri
 
 // GetRoutineRun returns one of the caller's routine runs.
 func (s *Store) GetRoutineRun(ctx context.Context, userID, id string) (RoutineRun, error) {
-	row := s.db.QueryRowContext(ctx, routineRunSelect+` WHERE id = ? AND user_id = ?`, id, userID)
+	row := s.readDB().QueryRowContext(ctx, routineRunSelect+` WHERE id = ? AND user_id = ?`, id, userID)
 	return scanRoutineRun(row)
 }
 
@@ -473,7 +470,7 @@ func (s *Store) RoutineInProgress(ctx context.Context, userID, routineID string)
 		return false, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM routine_runs
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM routine_runs
 WHERE user_id = ? AND routine_id = ? AND finished_at IS NULL AND status IN ('queued', 'held', 'running', 'late')`, userID, routineID).Scan(&n)
 	return n > 0, err
 }
@@ -899,7 +896,7 @@ func (s *Store) DeferRoutineRun(ctx context.Context, userID, id, status, detail 
 // UnstartedRoutineRuns returns claimed slots that still have no run.
 // A tick uses this to finish a launch that stopped after the claim.
 func (s *Store) UnstartedRoutineRuns(ctx context.Context) ([]RoutineRun, error) {
-	rows, err := s.db.QueryContext(ctx, routineRunSelect+` WHERE status IN ('running', 'late') AND (run_id IS NULL OR run_id = '') AND finished_at IS NULL ORDER BY scheduled_for, id`)
+	rows, err := s.readDB().QueryContext(ctx, routineRunSelect+` WHERE status IN ('running', 'late') AND (run_id IS NULL OR run_id = '') AND finished_at IS NULL ORDER BY scheduled_for, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -987,7 +984,7 @@ func (s *Store) CreateOriginMessage(ctx context.Context, userID, threadID, autho
 // LastTick is the scheduler clock stored by the previous claim. Tests read it.
 func (s *Store) LastTick(ctx context.Context) (string, error) {
 	var last string
-	err := s.db.QueryRowContext(ctx, `SELECT last_tick_at FROM scheduler_meta WHERE id = 1`).Scan(&last)
+	err := s.readDB().QueryRowContext(ctx, `SELECT last_tick_at FROM scheduler_meta WHERE id = 1`).Scan(&last)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

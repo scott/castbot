@@ -112,13 +112,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 // Rows stay after the machine is deleted.
 func (s *Store) ListVMEvents(ctx context.Context, userID, agentID string) ([]VMEvent, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE id = ? AND user_id = ?`, agentID, userID).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE id = ? AND user_id = ?`, agentID, userID).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n == 0 {
 		return nil, ErrNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, agent_vm_id, user_id, agent_id, kind, COALESCE(code, ''), at, duration_ms
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, agent_vm_id, user_id, agent_id, kind, COALESCE(code, ''), at, duration_ms
 FROM vm_events WHERE user_id = ? AND agent_id = ? ORDER BY id`, userID, agentID)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ FROM vm_events WHERE user_id = ? AND agent_id = ? ORDER BY id`, userID, agentID)
 // RunningVMs returns machines this database still calls running.
 // The reconciler uses it. It does not return tokens.
 func (s *Store) RunningVMs(ctx context.Context) ([]VM, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, microvm_id, name, endpoint, image_ref, COALESCE(host_kind, ''), state, failure, COALESCE(last_wake_at, ''), created_at, COALESCE(created_running_at, ''), state_gen
 FROM agent_vms WHERE deleted_at IS NULL AND state = 'running' AND microvm_id != '' AND microvm_id != 'pending'`)
 	if err != nil {
 		return nil, err

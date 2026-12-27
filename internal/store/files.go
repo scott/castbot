@@ -80,9 +80,6 @@ func (s *Store) migrateFiles() error {
 )`); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_files_user ON files(user_id, agent_id, source)`); err != nil {
-		return err
-	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_files_workspace ON files(workspace_id, source, status)`); err != nil {
 		return err
 	}
@@ -96,9 +93,6 @@ func (s *Store) migrateFiles() error {
   seen_at TEXT NOT NULL,
   UNIQUE (user_id, agent_id, name)
 )`); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_file_cache_user ON file_cache(user_id, agent_id)`); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (18) ON CONFLICT(version) DO NOTHING`)
@@ -139,7 +133,7 @@ func (s *Store) InsertUpload(ctx context.Context, userID, agentID, threadID, nam
 
 // GetFile returns one of the caller's files.
 func (s *Store) GetFile(ctx context.Context, userID, id string) (File, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
+	row := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
 FROM files WHERE id = ? AND user_id = ?`, id, userID)
 	return scanFile(row)
 }
@@ -149,7 +143,7 @@ func (s *Store) ListUploads(ctx context.Context, userID, agentID string) ([]File
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
 FROM files WHERE user_id = ? AND agent_id = ? AND source = 'upload' AND status != 'failed'
 ORDER BY created_at DESC, name`, userID, agentID)
 	if err != nil {
@@ -172,7 +166,7 @@ func (s *Store) ListHeldUploads(ctx context.Context, userID, agentID string) ([]
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
 FROM files WHERE user_id = ? AND agent_id = ? AND source = 'upload' AND status = 'held'
 ORDER BY created_at`, userID, agentID)
 	if err != nil {
@@ -196,7 +190,7 @@ func (s *Store) UploadNames(ctx context.Context, userID, agentID string) (map[st
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT name FROM files WHERE user_id = ? AND agent_id = ? AND source = 'upload' AND status IN ('stored', 'held', 'copied')`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT name FROM files WHERE user_id = ? AND agent_id = ? AND source = 'upload' AND status IN ('stored', 'held', 'copied')`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +209,7 @@ func (s *Store) UploadNames(ctx context.Context, userID, agentID string) (map[st
 // UploadUsage is the sum of upload bytes stored for one workspace.
 func (s *Store) UploadUsage(ctx context.Context, userID, workspaceID string) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM files
+	err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM files
 WHERE user_id = ? AND workspace_id = ? AND source = 'upload' AND status IN ('stored', 'held', 'copied')`, userID, workspaceID).Scan(&n)
 	return n, err
 }
@@ -239,7 +233,7 @@ func (s *Store) PendingAnnouncements(ctx context.Context, userID, agentID string
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, thread_id, name, mime, size, sha256, source, path, seen_at, status, announced, created_at
 FROM files WHERE user_id = ? AND agent_id = ? AND source = 'upload' AND announced = 0 AND status IN ('stored', 'held', 'copied')
 ORDER BY created_at`, userID, agentID)
 	if err != nil {
@@ -385,7 +379,7 @@ func (s *Store) ListCached(ctx context.Context, userID, agentID string) ([]Cache
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, name, size, seen_at FROM file_cache WHERE user_id = ? AND agent_id = ? ORDER BY name`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, agent_id, name, size, seen_at FROM file_cache WHERE user_id = ? AND agent_id = ? ORDER BY name`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +401,7 @@ func (s *Store) ListCached(ctx context.Context, userID, agentID string) ([]Cache
 func (s *Store) GetCached(ctx context.Context, userID, id string) (CachedFile, error) {
 	var f CachedFile
 	var seen string
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, name, size, seen_at FROM file_cache WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, agent_id, name, size, seen_at FROM file_cache WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&f.ID, &f.WorkspaceID, &f.UserID, &f.AgentID, &f.Name, &f.Size, &seen)
 	if err != nil {
 		return CachedFile{}, scanErr(err)
@@ -423,7 +417,7 @@ func (s *Store) SearchFiles(ctx context.Context, userID, query string) ([]FileHi
 	if query == "" || len(query) > 80 {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.agent_id, a.name, c.name, c.size, a.status
+	rows, err := s.readDB().QueryContext(ctx, `SELECT c.id, c.agent_id, a.name, c.name, c.size, a.status
 FROM file_cache c
 JOIN agents a ON a.id = c.agent_id AND a.user_id = c.user_id
 WHERE c.user_id = ? AND instr(lower(c.name), ?) > 0
@@ -447,7 +441,7 @@ ORDER BY c.name LIMIT 20`, userID, query)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	urows, err := s.db.QueryContext(ctx, `SELECT f.id, f.agent_id, a.name, f.name, f.path, f.size, a.status
+	urows, err := s.readDB().QueryContext(ctx, `SELECT f.id, f.agent_id, a.name, f.name, f.path, f.size, a.status
 FROM files f
 JOIN agents a ON a.id = f.agent_id AND a.user_id = f.user_id
 WHERE f.user_id = ? AND f.source = 'upload' AND f.status IN ('stored', 'held', 'copied') AND instr(lower(f.name), ?) > 0

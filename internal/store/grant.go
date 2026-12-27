@@ -96,7 +96,7 @@ WHERE prompt_grants.ended_at IS NOT NULL`,
 func (s *Store) GetPromptGrant(ctx context.Context, userID, messageID string) (PromptGrant, error) {
 	var row PromptGrant
 	var ended sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, message_id, created_at, ended_at FROM prompt_grants WHERE user_id = ? AND message_id = ?`, userID, messageID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, message_id, created_at, ended_at FROM prompt_grants WHERE user_id = ? AND message_id = ?`, userID, messageID).
 		Scan(&row.ID, &row.WorkspaceID, &row.UserID, &row.MessageID, &row.CreatedAt, &ended)
 	if err != nil {
 		return PromptGrant{}, scanErr(err)
@@ -160,7 +160,7 @@ func (s *Store) PromptRunIDs(ctx context.Context, userID, messageID string) ([]s
 	if _, err := s.GetMessage(ctx, userID, messageID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id FROM messages WHERE user_id = ? AND id = ? AND run_id != ''
+	rows, err := s.readDB().QueryContext(ctx, `SELECT run_id FROM messages WHERE user_id = ? AND id = ? AND run_id != ''
 UNION
 SELECT d.run_id FROM agent_dispatches d
 JOIN agent_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
@@ -194,7 +194,7 @@ func (s *Store) PromptRunsOpen(ctx context.Context, userID, messageID string) (b
 	}
 	q, args := inClause(`SELECT COUNT(*) FROM runs WHERE user_id = ? AND status IN ('queued', 'streaming', 'waiting_approval') AND id IN (`, userID, ids)
 	var n int
-	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil
@@ -224,7 +224,7 @@ func (s *Store) ListPendingConnectForRuns(ctx context.Context, userID string, ru
 	}
 	q, args := inClause(connectApprSelect+` WHERE user_id = ? AND status = 'pending' AND run_id != '' AND run_id IN (`, userID, runIDs)
 	q += ` ORDER BY created_at, id`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

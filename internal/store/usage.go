@@ -141,7 +141,7 @@ func (s *Store) EnsureUsage(ctx context.Context, userID, agentID string) error {
 	}
 	size := usageSize(agent.Size)
 	var openKind, openSize string
-	err = s.db.QueryRowContext(ctx, `SELECT kind, size FROM vm_usage
+	err = s.readDB().QueryRowContext(ctx, `SELECT kind, size FROM vm_usage
 WHERE user_id = ? AND workspace_id = ? AND agent_vm_id = ? AND ended_at = ''`,
 		userID, agent.WorkspaceID, vm.ID).Scan(&openKind, &openSize)
 	if err == nil && openKind == kind && openSize == size {

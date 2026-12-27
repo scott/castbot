@@ -136,3 +136,53 @@ WHERE origin = 'web' AND status IN ('approved', 'denied') AND EXISTS (
 	_, err = s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (51) ON CONFLICT(version) DO NOTHING`)
 	return err
 }
+
+// migrateV58 drops redundant leftmost-prefix indexes (including the 3 v51
+// indexes previously resurrected on reopen) and adds missing composite and
+// partial indexes identified by EXPLAIN QUERY PLAN profiling.
+func (s *Store) migrateV58() error {
+	var done int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 58`).Scan(&done); err != nil {
+		return err
+	}
+	if done > 0 {
+		return nil
+	}
+	stmts := []string{
+		// Drop redundant leftmost-prefix and competing indexes
+		`DROP INDEX IF EXISTS idx_conn_settings_user`,
+		`DROP INDEX IF EXISTS idx_conn_policy_user`,
+		`DROP INDEX IF EXISTS idx_file_cache_user`,
+		`DROP INDEX IF EXISTS idx_sessions_user`,
+		`DROP INDEX IF EXISTS idx_routines_user`,
+		`DROP INDEX IF EXISTS idx_agent_dispatches_batch`,
+		`DROP INDEX IF EXISTS idx_cli_tokens_user`,
+		`DROP INDEX IF EXISTS idx_chat_routes_user`,
+		`DROP INDEX IF EXISTS idx_files_user`,
+		`DROP INDEX IF EXISTS idx_bundles_user`,
+		`DROP INDEX IF EXISTS idx_notification_deliveries_due`,
+
+		// Missing composite and partial indexes verified via EXPLAIN QUERY PLAN
+		`CREATE INDEX IF NOT EXISTS idx_messages_user_journal_seq ON messages(user_id, journal_seq) WHERE journal_seq IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_approvals_user_tool_decided ON approvals(user_id, tool, decided_at DESC) WHERE status = 'approved' AND origin = 'web'`,
+		`CREATE INDEX IF NOT EXISTS idx_approvals_user_open_web ON approvals(user_id, run_id) WHERE status = 'pending' OR (sent = 0 AND status IN ('approved', 'denied'))`,
+		`CREATE INDEX IF NOT EXISTS idx_approvals_user_pending_created ON approvals(user_id, created_at, id) WHERE status = 'pending' AND origin = 'web'`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_user_target_id ON audit_log(user_id, target, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_runs_open_user_started ON runs(user_id, started_at) WHERE status IN ('queued', 'streaming', 'waiting_approval')`,
+		`CREATE INDEX IF NOT EXISTS idx_runs_user_thread_id ON runs(user_id, thread_id, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_runs_user_agent_id ON runs(user_id, agent_id, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_threads_user_agent_created ON threads(user_id, agent_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_threads_user_created ON threads(user_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_page_cards_user_page ON page_cards(user_id, page_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_secret_req_pending_conn ON secret_requests(user_id, connection, created_at, id) WHERE status = 'pending'`,
+		`CREATE INDEX IF NOT EXISTS idx_files_user_ws_upload_size ON files(user_id, workspace_id, status, size) WHERE source = 'upload'`,
+		`CREATE INDEX IF NOT EXISTS idx_notification_deliveries_user_v58 ON notification_deliveries(user_id, created_at DESC, id DESC)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (58) ON CONFLICT(version) DO NOTHING`)
+	return err
+}

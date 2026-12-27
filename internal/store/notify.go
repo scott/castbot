@@ -236,7 +236,7 @@ func clipNotifyError(msg string) string {
 func (s *Store) GetNotificationPrefs(ctx context.Context, userID string) (NotificationPrefs, error) {
 	var p NotificationPrefs
 	var onAppr, onSec, onFail, onSucc int
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, workspace_id, on_approval, on_secret_request, on_routine_failure, on_routine_success, updated_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT user_id, workspace_id, on_approval, on_secret_request, on_routine_failure, on_routine_success, updated_at
 FROM notification_prefs WHERE user_id = ?`, userID).
 		Scan(&p.UserID, &p.WorkspaceID, &onAppr, &onSec, &onFail, &onSucc, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -347,7 +347,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 func (s *Store) GetNotificationChannel(ctx context.Context, userID, id string) (NotificationChannel, error) {
 	var ch NotificationChannel
 	var enabled, hasSecret int
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, enabled, config_json, (secret_ct IS NOT NULL AND length(secret_ct) > 0), created_at, updated_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, enabled, config_json, (secret_ct IS NOT NULL AND length(secret_ct) > 0), created_at, updated_at
 FROM notification_channels WHERE user_id = ? AND id = ?`, userID, id).
 		Scan(&ch.ID, &ch.WorkspaceID, &ch.UserID, &ch.Kind, &enabled, &ch.ConfigJSON, &hasSecret, &ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
@@ -361,7 +361,7 @@ FROM notification_channels WHERE user_id = ? AND id = ?`, userID, id).
 // GetNotificationChannelSecret decrypts and returns a channel's secret scoped by user_id.
 func (s *Store) GetNotificationChannelSecret(ctx context.Context, userID, id string) (string, error) {
 	var ct, nonce []byte
-	err := s.db.QueryRowContext(ctx, `SELECT secret_ct, secret_nonce FROM notification_channels WHERE user_id = ? AND id = ?`, userID, id).
+	err := s.readDB().QueryRowContext(ctx, `SELECT secret_ct, secret_nonce FROM notification_channels WHERE user_id = ? AND id = ?`, userID, id).
 		Scan(&ct, &nonce)
 	if err != nil {
 		return "", scanErr(err)
@@ -389,7 +389,7 @@ FROM notification_channels WHERE user_id = ?`
 		q += ` AND enabled = 1`
 	}
 	q += ` ORDER BY created_at, id`
-	rows, err := s.db.QueryContext(ctx, q, userID)
+	rows, err := s.readDB().QueryContext(ctx, q, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +519,7 @@ ON CONFLICT(user_id, endpoint_hash) DO UPDATE SET
 
 func (s *Store) getPushSubscriptionByHash(ctx context.Context, userID, epHash string) (PushSubscription, error) {
 	var sub PushSubscription
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, endpoint_hash, label, user_agent, created_at, last_ok_at, fail_count, disabled_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, endpoint_hash, label, user_agent, created_at, last_ok_at, fail_count, disabled_at
 FROM push_subscriptions WHERE user_id = ? AND endpoint_hash = ?`, userID, epHash).
 		Scan(&sub.ID, &sub.WorkspaceID, &sub.UserID, &sub.EndpointHash, &sub.Label, &sub.UserAgent, &sub.CreatedAt, &sub.LastOKAt, &sub.FailCount, &sub.DisabledAt)
 	if err != nil {
@@ -531,7 +531,7 @@ FROM push_subscriptions WHERE user_id = ? AND endpoint_hash = ?`, userID, epHash
 // GetPushSubscription returns one push subscription's metadata scoped by user_id.
 func (s *Store) GetPushSubscription(ctx context.Context, userID, id string) (PushSubscription, error) {
 	var sub PushSubscription
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, endpoint_hash, label, user_agent, created_at, last_ok_at, fail_count, disabled_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, endpoint_hash, label, user_agent, created_at, last_ok_at, fail_count, disabled_at
 FROM push_subscriptions WHERE user_id = ? AND id = ?`, userID, id).
 		Scan(&sub.ID, &sub.WorkspaceID, &sub.UserID, &sub.EndpointHash, &sub.Label, &sub.UserAgent, &sub.CreatedAt, &sub.LastOKAt, &sub.FailCount, &sub.DisabledAt)
 	if err != nil {
@@ -543,7 +543,7 @@ FROM push_subscriptions WHERE user_id = ? AND id = ?`, userID, id).
 // GetPushSubscriptionSecrets decrypts endpoint and keys JSON for delivery, scoped by user_id.
 func (s *Store) GetPushSubscriptionSecrets(ctx context.Context, userID, id string) (PushSubscriptionSecrets, error) {
 	var epCT, epNonce, keysCT, keysNonce []byte
-	err := s.db.QueryRowContext(ctx, `SELECT endpoint_ct, endpoint_nonce, keys_ct, keys_nonce
+	err := s.readDB().QueryRowContext(ctx, `SELECT endpoint_ct, endpoint_nonce, keys_ct, keys_nonce
 FROM push_subscriptions WHERE user_id = ? AND id = ?`, userID, id).
 		Scan(&epCT, &epNonce, &keysCT, &keysNonce)
 	if err != nil {
@@ -577,7 +577,7 @@ FROM push_subscriptions WHERE user_id = ?`
 		q += ` AND disabled_at = ''`
 	}
 	q += ` ORDER BY created_at, id`
-	rows, err := s.db.QueryContext(ctx, q, userID)
+	rows, err := s.readDB().QueryContext(ctx, q, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -722,7 +722,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, '', ?, '')`,
 
 func (s *Store) getNotificationDeliveryByKey(ctx context.Context, userID, eventKind, eventID, channelRef string) (NotificationDelivery, error) {
 	var d NotificationDelivery
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
 FROM notification_deliveries WHERE user_id = ? AND event_kind = ? AND event_id = ? AND channel_ref = ?`,
 		userID, eventKind, eventID, channelRef).
 		Scan(&d.ID, &d.WorkspaceID, &d.UserID, &d.EventKind, &d.EventID, &d.ChannelRef, &d.PayloadJSON, &d.Status, &d.Attempts, &d.NextAttemptAt, &d.LastError, &d.CreatedAt, &d.SentAt)
@@ -735,7 +735,7 @@ FROM notification_deliveries WHERE user_id = ? AND event_kind = ? AND event_id =
 // GetNotificationDelivery returns one delivery row scoped by user_id.
 func (s *Store) GetNotificationDelivery(ctx context.Context, userID, id string) (NotificationDelivery, error) {
 	var d NotificationDelivery
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
 FROM notification_deliveries WHERE user_id = ? AND id = ?`, userID, id).
 		Scan(&d.ID, &d.WorkspaceID, &d.UserID, &d.EventKind, &d.EventID, &d.ChannelRef, &d.PayloadJSON, &d.Status, &d.Attempts, &d.NextAttemptAt, &d.LastError, &d.CreatedAt, &d.SentAt)
 	if err != nil {
@@ -749,7 +749,7 @@ func (s *Store) ListNotificationDeliveries(ctx context.Context, userID string, l
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, event_kind, event_id, channel_ref, payload_json, status, attempts, next_attempt_at, last_error, created_at, sent_at
 FROM notification_deliveries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -923,7 +923,7 @@ func (s *Store) GetInstanceSecret(ctx context.Context, key string) (string, erro
 		return "", ErrInvalid
 	}
 	var ct, nonce []byte
-	err := s.db.QueryRowContext(ctx, `SELECT ciphertext, nonce FROM instance_secrets WHERE key = ?`, key).
+	err := s.readDB().QueryRowContext(ctx, `SELECT ciphertext, nonce FROM instance_secrets WHERE key = ?`, key).
 		Scan(&ct, &nonce)
 	if err != nil {
 		return "", scanErr(err)

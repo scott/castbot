@@ -132,7 +132,7 @@ func insertSection(ctx context.Context, tx *sql.Tx, wid, uid, name, kind string,
 
 // ListSections returns the caller's sections in sidebar order.
 func (s *Store) ListSections(ctx context.Context, userID string) ([]Section, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE user_id = ? ORDER BY position, name`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE user_id = ? ORDER BY position, name`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func (s *Store) ListSections(ctx context.Context, userID string) ([]Section, err
 // GetSection returns one of the caller's sections.
 func (s *Store) GetSection(ctx context.Context, userID, id string) (Section, error) {
 	var sec Section
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Kind, &sec.Position, &sec.CreatedAt)
 	if err != nil {
 		return Section{}, scanErr(err)
@@ -154,7 +154,7 @@ func (s *Store) GetSection(ctx context.Context, userID, id string) (Section, err
 // SystemSection returns the caller's pinned or agents section.
 func (s *Store) SystemSection(ctx context.Context, userID, kind string) (Section, error) {
 	var sec Section
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE user_id = ? AND kind = ?`, userID, kind).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, kind, position, created_at FROM sections WHERE user_id = ? AND kind = ?`, userID, kind).
 		Scan(&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Kind, &sec.Position, &sec.CreatedAt)
 	if err != nil {
 		return Section{}, scanErr(err)
@@ -173,7 +173,7 @@ func (s *Store) CreateSection(ctx context.Context, userID, name string) (Section
 		return Section{}, err
 	}
 	var pos int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM sections WHERE user_id = ?`, userID).Scan(&pos); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM sections WHERE user_id = ?`, userID).Scan(&pos); err != nil {
 		return Section{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -221,7 +221,7 @@ func (s *Store) DeleteSection(ctx context.Context, userID, id string) error {
 		return ErrProtected
 	}
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE section_id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE section_id = ? AND user_id = ? AND deleted_at IS NULL`, id, userID).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -291,7 +291,7 @@ func (s *Store) MoveAgentSection(ctx context.Context, userID, agentID, sectionID
 		return nil
 	}
 	var pos int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM agents WHERE user_id = ? AND section_id = ? AND deleted_at IS NULL`, userID, sectionID).Scan(&pos); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM agents WHERE user_id = ? AND section_id = ? AND deleted_at IS NULL`, userID, sectionID).Scan(&pos); err != nil {
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE agents SET section_id = ?, position = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, sectionID, pos, agentID, userID)
@@ -358,7 +358,7 @@ func (s *Store) CreateAgent(ctx context.Context, userID string, in AgentInput) (
 		return Agent{}, Thread{}, err
 	}
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL AND lower(name) = lower(?)`, userID, name).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL AND lower(name) = lower(?)`, userID, name).Scan(&n); err != nil {
 		return Agent{}, Thread{}, err
 	}
 	if n > 0 {
@@ -395,7 +395,7 @@ func (s *Store) CreateAgent(ctx context.Context, userID string, in AgentInput) (
 		idle = 300
 	}
 	var pos int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM agents WHERE user_id = ? AND section_id = ?`, userID, sec.ID).Scan(&pos); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM agents WHERE user_id = ? AND section_id = ?`, userID, sec.ID).Scan(&pos); err != nil {
 		return Agent{}, Thread{}, err
 	}
 	created := in.CreatedAt
@@ -553,7 +553,7 @@ func (s *Store) SaveAgentFields(ctx context.Context, userID, id string, in Agent
 		return err
 	}
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL AND id != ? AND lower(name) = lower(?)`, userID, id, name).Scan(&n); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = ? AND deleted_at IS NULL AND id != ? AND lower(name) = lower(?)`, userID, id, name).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -622,7 +622,7 @@ func (s *Store) GetAvatar(ctx context.Context, userID, agentID string) (string, 
 	}
 	var mime string
 	var body []byte
-	err := s.db.QueryRowContext(ctx, `SELECT mime, bytes FROM agent_avatars WHERE agent_id = ? AND user_id = ?`, agentID, userID).Scan(&mime, &body)
+	err := s.readDB().QueryRowContext(ctx, `SELECT mime, bytes FROM agent_avatars WHERE agent_id = ? AND user_id = ?`, agentID, userID).Scan(&mime, &body)
 	if err != nil {
 		return "", nil, scanErr(err)
 	}
@@ -664,7 +664,7 @@ func (s *Store) DeleteAgent(ctx context.Context, userID, id string) error {
 
 // ListThreads returns the caller's threads.
 func (s *Store) ListThreads(ctx context.Context, userID string) ([]Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? ORDER BY created_at`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +677,7 @@ func (s *Store) ListThreadsByAgent(ctx context.Context, userID, agentID string) 
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? ORDER BY created_at`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? ORDER BY created_at`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -688,7 +688,7 @@ func (s *Store) ListThreadsByAgent(ctx context.Context, userID, agentID string) 
 // GetThread returns one of the caller's threads.
 func (s *Store) GetThread(ctx context.Context, userID, id string) (Thread, error) {
 	var t Thread
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&t.ID, &t.WorkspaceID, &t.UserID, &t.Kind, &t.AgentID, &t.Title, &t.CastSessionID, &t.CreatedAt)
 	if err != nil {
 		return Thread{}, scanErr(err)

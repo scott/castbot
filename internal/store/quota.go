@@ -184,7 +184,7 @@ func (s *Store) SecretFP(ctx context.Context, userID, agentID string) (string, e
 		return "", err
 	}
 	var fp string
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(secret_fp, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&fp)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COALESCE(secret_fp, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&fp)
 	return fp, err
 }
 
@@ -198,7 +198,7 @@ type SecretFPRow struct {
 
 // ListSecretFPs returns stored fingerprints for agents that still exist.
 func (s *Store) ListSecretFPs(ctx context.Context) ([]SecretFPRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, id, COALESCE(secret_fp, '') FROM agents WHERE deleted_at IS NULL AND COALESCE(secret_fp, '') != ''`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT user_id, id, COALESCE(secret_fp, '') FROM agents WHERE deleted_at IS NULL AND COALESCE(secret_fp, '') != ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +363,7 @@ func (s *Store) OrphanCandidate(ctx context.Context, agentID string) (bool, erro
 		return false, nil
 	}
 	var live int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND deleted_at IS NULL AND state NOT IN ('failed', 'deleted')`, agentID).Scan(&live)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND deleted_at IS NULL AND state NOT IN ('failed', 'deleted')`, agentID).Scan(&live)
 	if err != nil {
 		return false, err
 	}
@@ -371,7 +371,7 @@ func (s *Store) OrphanCandidate(ctx context.Context, agentID string) (bool, erro
 		return false, nil
 	}
 	var n int
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND (
+	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE agent_id = ? AND (
 		state IN ('failed', 'deleted')
 		OR deleted_at IS NOT NULL
 		OR (state = 'creating' AND microvm_id = 'pending')
@@ -386,7 +386,7 @@ func (s *Store) OrphanCandidate(ctx context.Context, agentID string) (bool, erro
 // Startup orphan cleanup uses it. It is not a user handler and it returns
 // no tokens, names, or owners.
 func (s *Store) LiveMicroIDs(ctx context.Context) (map[string]struct{}, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT microvm_id FROM agent_vms WHERE deleted_at IS NULL AND microvm_id != '' AND microvm_id != 'pending'`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT microvm_id FROM agent_vms WHERE deleted_at IS NULL AND microvm_id != '' AND microvm_id != 'pending'`)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +514,7 @@ func (s *Store) PlaceVMToken(ctx context.Context, agentID, plain string) (bool, 
 		return false, ErrInvalid
 	}
 	var userID, vmID string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, COALESCE(agent_vm_id, '') FROM agent_tokens
+	err := s.readDB().QueryRowContext(ctx, `SELECT user_id, COALESCE(agent_vm_id, '') FROM agent_tokens
 WHERE token_hash = ? AND agent_id = ? AND kind = 'agent' AND revoked_at IS NULL`, tokenHash(plain), agentID).Scan(&userID, &vmID)
 	if err != nil {
 		return false, scanErr(err)
@@ -573,10 +573,10 @@ func (s *Store) Quota(ctx context.Context, userID string) (used, max int, err er
 	if _, err = s.GetUser(ctx, userID); err != nil {
 		return 0, 0, err
 	}
-	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID).Scan(&used); err != nil {
+	if err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_vms WHERE user_id = ? AND deleted_at IS NULL`, userID).Scan(&used); err != nil {
 		return 0, 0, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT max_agents FROM user_quotas WHERE user_id = ?`, userID).Scan(&max)
+	err = s.readDB().QueryRowContext(ctx, `SELECT max_agents FROM user_quotas WHERE user_id = ?`, userID).Scan(&max)
 	if err == sql.ErrNoRows {
 		return used, DefaultMaxAgents, nil
 	}

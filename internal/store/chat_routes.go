@@ -120,9 +120,6 @@ func (s *Store) migrateV46() error {
 )`); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_chat_routes_user ON chat_routes(user_id, deleted_at)`); err != nil {
-		return err
-	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_chat_routes_agent ON chat_routes(user_id, agent_id, deleted_at)`); err != nil {
 		return err
 	}
@@ -450,14 +447,14 @@ func (s *Store) CreateChatRoute(ctx context.Context, userID string, in ChatRoute
 
 // GetChatRoute returns one non-deleted chat route owned by userID.
 func (s *Store) GetChatRoute(ctx context.Context, userID, id string) (ChatRoute, error) {
-	row := s.db.QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND user_id = ? AND deleted_at = ''`, id, userID)
+	row := s.readDB().QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND user_id = ? AND deleted_at = ''`, id, userID)
 	route, _, _, _, err := scanChatRoute(row)
 	return route, err
 }
 
 // ListChatRoutes returns all non-deleted chat routes owned by userID.
 func (s *Store) ListChatRoutes(ctx context.Context, userID string) ([]ChatRoute, error) {
-	rows, err := s.db.QueryContext(ctx, chatRouteSelect+` WHERE user_id = ? AND deleted_at = '' ORDER BY created_at, id`, userID)
+	rows, err := s.readDB().QueryContext(ctx, chatRouteSelect+` WHERE user_id = ? AND deleted_at = '' ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +473,7 @@ func (s *Store) ListChatRoutes(ctx context.Context, userID string) ([]ChatRoute,
 // UpdateChatRoute updates mutable configuration for one non-deleted chat route owned by userID.
 func (s *Store) UpdateChatRoute(ctx context.Context, userID, id string, in ChatRouteInput) (ChatRoute, error) {
 	cur, curCT, curNonce, curWebhookHash, err := scanChatRoute(
-		s.db.QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND user_id = ? AND deleted_at = ''`, id, userID),
+		s.readDB().QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND user_id = ? AND deleted_at = ''`, id, userID),
 	)
 	if err != nil {
 		return ChatRoute{}, err
@@ -625,7 +622,7 @@ func (s *Store) LookupChatRouteByKey(ctx context.Context, routeKey string) (Chat
 	if routeKey == "" || len(routeKey) > maxChatRouteKeyLen {
 		return ChatRoute{}, "", "", ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, chatRouteSelect+` WHERE route_key = ? AND deleted_at = '' LIMIT 1`, routeKey)
+	row := s.readDB().QueryRowContext(ctx, chatRouteSelect+` WHERE route_key = ? AND deleted_at = '' LIMIT 1`, routeKey)
 	return s.finishChatRouteLookup(row)
 }
 
@@ -636,7 +633,7 @@ func (s *Store) LookupChatRouteByID(ctx context.Context, routeID string) (ChatRo
 	if routeID == "" || len(routeID) > maxChatRouteKeyLen {
 		return ChatRoute{}, "", "", ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND deleted_at = '' LIMIT 1`, routeID)
+	row := s.readDB().QueryRowContext(ctx, chatRouteSelect+` WHERE id = ? AND deleted_at = '' LIMIT 1`, routeID)
 	return s.finishChatRouteLookup(row)
 }
 
@@ -863,7 +860,7 @@ func (s *Store) CreateChatInboundRun(ctx context.Context, userID string, in Chat
 // GetChatInboundRun loads the inbound chat delivery record for a user's run.
 func (s *Store) GetChatInboundRun(ctx context.Context, userID, runID string) (ChatInboundRun, error) {
 	var r ChatInboundRun
-	err := s.db.QueryRowContext(ctx, `SELECT run_id, workspace_id, user_id, route_id, provider, external_channel_id, external_thread_key, reply_to_message_id, approval_policy, reply_sent_at, reply_error, created_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT run_id, workspace_id, user_id, route_id, provider, external_channel_id, external_thread_key, reply_to_message_id, approval_policy, reply_sent_at, reply_error, created_at
 FROM chat_inbound_runs WHERE run_id = ? AND user_id = ?`, runID, userID).Scan(
 		&r.RunID, &r.WorkspaceID, &r.UserID, &r.RouteID, &r.Provider,
 		&r.ExternalChannelID, &r.ExternalThreadKey, &r.ReplyToMessageID,

@@ -27,7 +27,7 @@ func (s *Store) HasTOTP(ctx context.Context, userID string) (bool, error) {
 		return false, err
 	}
 	var n int
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM credentials WHERE user_id = ? AND workspace_id = ? AND kind = 'totp'`, user.ID, user.WorkspaceID).Scan(&n)
+	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM credentials WHERE user_id = ? AND workspace_id = ? AND kind = 'totp'`, user.ID, user.WorkspaceID).Scan(&n)
 	return n > 0, err
 }
 
@@ -84,7 +84,7 @@ func (s *Store) PendingTOTP(ctx context.Context, userID string) (string, error) 
 		return "", err
 	}
 	var secret string
-	err = s.db.QueryRowContext(ctx, `SELECT secret FROM totp_pending WHERE user_id = ? AND workspace_id = ?`, user.ID, user.WorkspaceID).Scan(&secret)
+	err = s.readDB().QueryRowContext(ctx, `SELECT secret FROM totp_pending WHERE user_id = ? AND workspace_id = ?`, user.ID, user.WorkspaceID).Scan(&secret)
 	if err != nil {
 		return "", scanErr(err)
 	}

@@ -118,7 +118,7 @@ WHERE t.user_id = ? AND t.id = ?`, userID, threadID)
 
 func (s *Store) scanJob(ctx context.Context, q string, args ...any) (AgentJob, error) {
 	var job AgentJob
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&job.ID, &job.WorkspaceID, &job.UserID, &job.OwnerThreadID, &job.OwnerMessageID, &job.ChiefAgentID, &job.SpecialistTurns)
+	err := s.readDB().QueryRowContext(ctx, q, args...).Scan(&job.ID, &job.WorkspaceID, &job.UserID, &job.OwnerThreadID, &job.OwnerMessageID, &job.ChiefAgentID, &job.SpecialistTurns)
 	if err != nil {
 		return AgentJob{}, scanErr(err)
 	}
@@ -174,7 +174,7 @@ func (s *Store) ClaimRelayTurn(ctx context.Context, userID, jobID string) error 
 // written by userID.
 func (s *Store) LatestOwnerMessageID(ctx context.Context, userID, threadID string) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM messages WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND author_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+	err := s.readDB().QueryRowContext(ctx, `SELECT id FROM messages WHERE user_id = ? AND thread_id = ? AND author_kind = 'user' AND author_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
 		userID, threadID, userID).Scan(&id)
 	if err != nil {
 		return "", scanErr(err)
@@ -253,7 +253,7 @@ func (s *Store) FindAgentDM(ctx context.Context, userID, jobID, a, b string) (Th
 		return Thread{}, ErrNotFound
 	}
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT t.id FROM threads t
+	err := s.readDB().QueryRowContext(ctx, `SELECT t.id FROM threads t
 WHERE t.user_id = ? AND t.kind = 'agent_dm' AND t.job_id = ?
 AND EXISTS (SELECT 1 FROM thread_participants p WHERE p.thread_id = t.id AND p.user_id = t.user_id AND p.agent_id = ?)
 AND EXISTS (SELECT 1 FROM thread_participants p WHERE p.thread_id = t.id AND p.user_id = t.user_id AND p.agent_id = ?)
@@ -271,7 +271,7 @@ func (s *Store) IsParticipant(ctx context.Context, userID, threadID, agentID str
 		return false, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM thread_participants WHERE user_id = ? AND thread_id = ? AND agent_id = ?`, userID, threadID, agentID).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM thread_participants WHERE user_id = ? AND thread_id = ? AND agent_id = ?`, userID, threadID, agentID).Scan(&n)
 	return n > 0, err
 }
 
@@ -280,7 +280,7 @@ func (s *Store) Participants(ctx context.Context, userID, threadID string) ([]st
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id FROM thread_participants WHERE user_id = ? AND thread_id = ? ORDER BY agent_id`, userID, threadID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id FROM thread_participants WHERE user_id = ? AND thread_id = ? ORDER BY agent_id`, userID, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?)`,
 func (s *Store) GetBatch(ctx context.Context, userID, id string) (AgentBatch, error) {
 	var b AgentBatch
 	var delivered int
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, job_id, owner_thread_id, chief_agent_id, prompt, links_md, delivery_message_id, delivered FROM agent_batches WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, job_id, owner_thread_id, chief_agent_id, prompt, links_md, delivery_message_id, delivered FROM agent_batches WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&b.ID, &b.WorkspaceID, &b.UserID, &b.JobID, &b.OwnerThreadID, &b.ChiefAgentID, &b.Prompt, &b.LinksMD, &b.DeliveryMessageID, &delivered)
 	if err != nil {
 		return AgentBatch{}, scanErr(err)
@@ -424,12 +424,14 @@ func (s *Store) DispatchByRun(ctx context.Context, userID, runID string) (AgentD
 	if strings.TrimSpace(runID) == "" {
 		return AgentDispatch{}, ErrNotFound
 	}
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM agent_dispatches WHERE user_id = ? AND run_id = ?`, userID, runID).Scan(&id)
+	var d AgentDispatch
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, batch_id, job_id, thread_id, agent_id, run_id, status, task, note, user_id, workspace_id
+FROM agent_dispatches WHERE user_id = ? AND run_id = ?`, userID, runID).
+		Scan(&d.ID, &d.BatchID, &d.JobID, &d.ThreadID, &d.AgentID, &d.RunID, &d.Status, &d.Task, &d.Note, &d.UserID, &d.WorkspaceID)
 	if err != nil {
 		return AgentDispatch{}, scanErr(err)
 	}
-	return s.dispatchByID(ctx, userID, id)
+	return d, nil
 }
 
 // ListDispatches returns the dispatches on one of the caller's batches.
@@ -437,31 +439,21 @@ func (s *Store) ListDispatches(ctx context.Context, userID, batchID string) ([]A
 	if _, err := s.GetBatch(ctx, userID, batchID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_dispatches WHERE user_id = ? AND batch_id = ? ORDER BY created_at, id`, userID, batchID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, batch_id, job_id, thread_id, agent_id, run_id, status, task, note, user_id, workspace_id
+FROM agent_dispatches WHERE user_id = ? AND batch_id = ? ORDER BY created_at, id`, userID, batchID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	var out []AgentDispatch
-	for _, id := range ids {
-		row, err := s.dispatchByID(ctx, userID, id)
-		if err != nil {
+	for rows.Next() {
+		var d AgentDispatch
+		if err := rows.Scan(&d.ID, &d.BatchID, &d.JobID, &d.ThreadID, &d.AgentID, &d.RunID, &d.Status, &d.Task, &d.Note, &d.UserID, &d.WorkspaceID); err != nil {
 			return nil, err
 		}
-		out = append(out, row)
+		out = append(out, d)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // MarkDispatch moves a running dispatch to a terminal status.
@@ -487,7 +479,7 @@ func (s *Store) CountRunning(ctx context.Context, userID, batchID string) (int, 
 		return 0, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_dispatches WHERE user_id = ? AND batch_id = ? AND status = 'running'`, userID, batchID).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_dispatches WHERE user_id = ? AND batch_id = ? AND status = 'running'`, userID, batchID).Scan(&n)
 	return n, err
 }
 
@@ -497,13 +489,13 @@ func (s *Store) AgentOnJob(ctx context.Context, userID, jobID, agentID string) (
 		return false, err
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_dispatches WHERE user_id = ? AND job_id = ? AND agent_id = ?`, userID, jobID, agentID).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_dispatches WHERE user_id = ? AND job_id = ? AND agent_id = ?`, userID, jobID, agentID).Scan(&n)
 	return n > 0, err
 }
 
 func (s *Store) dispatchByID(ctx context.Context, userID, id string) (AgentDispatch, error) {
 	var d AgentDispatch
-	err := s.db.QueryRowContext(ctx, `SELECT id, batch_id, job_id, thread_id, agent_id, run_id, status, task, note, user_id, workspace_id FROM agent_dispatches WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, batch_id, job_id, thread_id, agent_id, run_id, status, task, note, user_id, workspace_id FROM agent_dispatches WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&d.ID, &d.BatchID, &d.JobID, &d.ThreadID, &d.AgentID, &d.RunID, &d.Status, &d.Task, &d.Note, &d.UserID, &d.WorkspaceID)
 	if err != nil {
 		return AgentDispatch{}, scanErr(err)
@@ -518,7 +510,7 @@ func (s *Store) LatestAgentReply(ctx context.Context, userID, runID string) (Mes
 	}
 	var m Message
 	var seq sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, steps_md, origin, journal_seq, created_at
 FROM messages WHERE user_id = ? AND run_id = ? AND author_kind = 'agent'
 ORDER BY created_at DESC, rowid DESC LIMIT 1`, userID, runID).
 		Scan(&m.ID, &m.WorkspaceID, &m.UserID, &m.ThreadID, &m.AuthorKind, &m.AuthorID, &m.Body, &m.Steps, &m.Origin, &seq, &m.CreatedAt)
@@ -539,7 +531,7 @@ func (s *Store) LinkedMessage(ctx context.Context, userID, runID string) (Messag
 	}
 	var m Message
 	var seq sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, origin, journal_seq, created_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, thread_id, author_kind, author_id, body_md, origin, journal_seq, created_at
 FROM messages WHERE user_id = ? AND run_id = ?
 ORDER BY CASE author_kind WHEN 'user' THEN 0 WHEN 'system' THEN 1 ELSE 2 END, created_at, rowid
 LIMIT 1`, userID, runID).

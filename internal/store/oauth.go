@@ -101,7 +101,7 @@ func (s *Store) ResolvePendingSecretRequests(ctx context.Context, userID, connec
 	if _, ok := connect.Lookup(connection); !ok {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, agent_id FROM secret_requests WHERE user_id = ? AND connection = ? AND status = 'pending' ORDER BY created_at, id`, userID, connection)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, agent_id FROM secret_requests WHERE user_id = ? AND connection = ? AND status = 'pending' ORDER BY created_at, id`, userID, connection)
 	if err != nil {
 		return nil, err
 	}

@@ -146,7 +146,7 @@ func (s *Store) CreateCustomMCPServer(ctx context.Context, userID string, in Cus
 		return CustomMCPServer{}, err
 	}
 	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM custom_mcp_servers WHERE user_id = ? AND workspace_id = ?`, userID, user.WorkspaceID).Scan(&count); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM custom_mcp_servers WHERE user_id = ? AND workspace_id = ?`, userID, user.WorkspaceID).Scan(&count); err != nil {
 		return CustomMCPServer{}, err
 	}
 	if count >= MaxCustomMCPServers {
@@ -208,7 +208,7 @@ func (s *Store) GetCustomMCPServer(ctx context.Context, userID, slug string) (Cu
 	var row CustomMCPServer
 	var connected int
 	var toolsJSON string
-	err = s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, slug, title, endpoint_url, auth_mode, header_name,
+	err = s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, slug, title, endpoint_url, auth_mode, header_name,
   connected, default_level, tools_json, last_checked_at, created_at, updated_at
 FROM custom_mcp_servers
 WHERE user_id = ? AND workspace_id = ? AND slug = ?`, userID, user.WorkspaceID, slug).Scan(
@@ -247,7 +247,7 @@ WHERE user_id = ? AND workspace_id = ?`
 		q += ` AND connected = 1`
 	}
 	q += ` ORDER BY title, slug`
-	rows, err := s.db.QueryContext(ctx, q, userID, user.WorkspaceID)
+	rows, err := s.readDB().QueryContext(ctx, q, userID, user.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (s *Store) CustomMCPLevels(ctx context.Context, userID, slug string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT tool, level FROM custom_mcp_policies
+	rows, err := s.readDB().QueryContext(ctx, `SELECT tool, level FROM custom_mcp_policies
 WHERE user_id = ? AND workspace_id = ? AND server_slug = ? ORDER BY tool`, userID, srv.WorkspaceID, srv.Slug)
 	if err != nil {
 		return nil, err
@@ -407,7 +407,7 @@ func (s *Store) SaveCustomMCPSecret(ctx context.Context, userID, slug, value str
 	cur, err := s.SecretByName(ctx, userID, name)
 	if err == nil {
 		var kind string
-		if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, cur.ID, userID).Scan(&kind); err != nil {
+		if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, cur.ID, userID).Scan(&kind); err != nil {
 			return err
 		}
 		if kind != connectKind {
@@ -442,7 +442,7 @@ func (s *Store) HasCustomMCPSecret(ctx context.Context, userID, slug string) (bo
 	}
 	name := connect.CustomVaultName(srv.Slug)
 	var kind string
-	err = s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE user_id = ? AND workspace_id = ? AND name = ?`,
+	err = s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE user_id = ? AND workspace_id = ? AND name = ?`,
 		userID, srv.WorkspaceID, name).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -466,7 +466,7 @@ func (s *Store) CustomMCPSecretValue(ctx context.Context, userID, slug string) (
 		return "", err
 	}
 	var kind string
-	if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, sec.ID, userID).Scan(&kind); err != nil {
 		return "", err
 	}
 	if kind != connectKind {

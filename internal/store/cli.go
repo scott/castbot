@@ -127,7 +127,7 @@ func (s *Store) MarkCLITokenViewed(ctx context.Context, userID, agentID, tokenID
 		return nil
 	}
 	var have int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cli_tokens WHERE id = ? AND user_id = ? AND agent_id = ?`, tokenID, userID, agentID).Scan(&have); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM cli_tokens WHERE id = ? AND user_id = ? AND agent_id = ?`, tokenID, userID, agentID).Scan(&have); err != nil {
 		return err
 	}
 	if have == 0 {
@@ -170,7 +170,7 @@ func (s *Store) ListCLITokens(ctx context.Context, userID, agentID string) ([]CL
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, agent_id, kind, prefix, created_at, COALESCE(last_used_at, ''), COALESCE(revoked_at, ''), COALESCE(viewed_at, '') FROM cli_tokens WHERE user_id = ? AND agent_id = ? ORDER BY created_at, id`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, agent_id, kind, prefix, created_at, COALESCE(last_used_at, ''), COALESCE(revoked_at, ''), COALESCE(viewed_at, '') FROM cli_tokens WHERE user_id = ? AND agent_id = ? ORDER BY created_at, id`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (s *Store) ListCLITokenHashes(ctx context.Context, userID, agentID string) 
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, token_hash, revoked_at IS NOT NULL FROM cli_tokens WHERE user_id = ? AND agent_id = ? ORDER BY created_at, id`, userID, agentID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id, token_hash, revoked_at IS NOT NULL FROM cli_tokens WHERE user_id = ? AND agent_id = ? ORDER BY created_at, id`, userID, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (s *Store) RevokeCLIToken(ctx context.Context, userID, agentID, tokenID str
 		return nil
 	}
 	var exists int
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cli_tokens WHERE id = ? AND user_id = ? AND agent_id = ?`, tokenID, userID, agentID).Scan(&exists)
+	err = s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM cli_tokens WHERE id = ? AND user_id = ? AND agent_id = ?`, tokenID, userID, agentID).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func (s *Store) JournalCursor(ctx context.Context, userID, agentID string) (int,
 		return 0, err
 	}
 	var last int
-	err = s.db.QueryRowContext(ctx, `SELECT last_seq FROM turn_journal_cursor WHERE agent_vm_id = ? AND user_id = ?`, key, userID).Scan(&last)
+	err = s.readDB().QueryRowContext(ctx, `SELECT last_seq FROM turn_journal_cursor WHERE agent_vm_id = ? AND user_id = ?`, key, userID).Scan(&last)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -713,7 +713,7 @@ func orphanDecisions(ctx context.Context, q interface {
 // five minutes after they were journaled. The sweep is the control plane.
 func (s *Store) SweepOrphanCLIDecisions(ctx context.Context) (int, error) {
 	cutoff := s.stamp(s.Now().Add(-orphanDecisionWait))
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_vm_id, workspace_id, user_id, agent_id, seq, tool, decision, at FROM journal_entries
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_vm_id, workspace_id, user_id, agent_id, seq, tool, decision, at FROM journal_entries
 WHERE kind = 'decision' AND caller LIKE 'cli:%' AND at <= ? AND placed = 0
 ORDER BY user_id, agent_id, seq`, cutoff)
 	if err != nil {
@@ -934,7 +934,7 @@ func (s *Store) cliSlugRow(ctx context.Context, userID, agentID string) (Agent, 
 		return Agent{}, "", err
 	}
 	var stored string
-	err = s.db.QueryRowContext(ctx, `SELECT cli_slug FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&stored)
+	err = s.readDB().QueryRowContext(ctx, `SELECT cli_slug FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&stored)
 	if err != nil {
 		return Agent{}, "", err
 	}
@@ -942,7 +942,7 @@ func (s *Store) cliSlugRow(ctx context.Context, userID, agentID string) (Agent, 
 }
 
 func (s *Store) candidateSlug(ctx context.Context, userID string, agent Agent) (string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT cli_slug FROM agents WHERE user_id = ? AND deleted_at IS NULL AND id <> ? AND cli_slug <> ''`, userID, agent.ID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT cli_slug FROM agents WHERE user_id = ? AND deleted_at IS NULL AND id <> ? AND cli_slug <> ''`, userID, agent.ID)
 	if err != nil {
 		return "", err
 	}

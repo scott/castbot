@@ -85,7 +85,7 @@ func (s *Store) RunText(ctx context.Context, userID, runID string) (string, erro
 	if _, err := s.GetRun(ctx, userID, runID); err != nil {
 		return "", err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT payload_json FROM run_events WHERE run_id = ? AND kind = 'text' ORDER BY seq`, runID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT payload_json FROM run_events WHERE run_id = ? AND kind = 'text' ORDER BY seq`, runID)
 	if err != nil {
 		return "", err
 	}

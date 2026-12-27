@@ -308,25 +308,17 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 			title = fmt.Sprintf("%d approvals waiting", agent.Approvals)
 		}
 		sub := "Open"
-		if list, err := s.store.ListAgentApprovals(r.Context(), user.ID, agent.ID); err == nil {
-			var pending []store.Approval
-			for _, row := range list {
-				if row.Status == "pending" && row.Origin == "web" {
-					pending = append(pending, row)
-				}
+		if pending, err := s.store.ListAgentPendingApprovals(r.Context(), user.ID, agent.ID); err == nil && len(pending) > 0 {
+			tool := pending[0].Tool
+			if tool == "" {
+				tool = "a tool"
 			}
-			if len(pending) > 0 {
-				tool := pending[0].Tool
-				if tool == "" {
-					tool = "a tool"
-				}
-				sub = tool
-				if age := relAge(pending[0].CreatedAt, now); age != "" {
-					sub += " · " + age
-				}
-				if len(pending) > 1 {
-					sub = fmt.Sprintf("%s and %d more", tool, len(pending)-1)
-				}
+			sub = tool
+			if age := relAge(pending[0].CreatedAt, now); age != "" {
+				sub += " · " + age
+			}
+			if len(pending) > 1 {
+				sub = fmt.Sprintf("%s and %d more", tool, len(pending)-1)
 			}
 		}
 		rows = append(rows, glanceRow{Title: title, Sub: sub, Href: base + "?panel=approvals"})
@@ -340,11 +332,11 @@ func (s *Server) fillGlance(r *http.Request, user store.User, agent store.Agent,
 	fileTitle, fileSub := s.fileGlance(r, user, agent, loc)
 	rows = append(rows, glanceRow{Title: fileTitle, Sub: fileSub, Href: base + "?panel=files"})
 	memSub := "Notes, search, shared knowledge"
-	if knotes, err := s.store.ListWorkspaceKnowledge(r.Context(), user.ID); err == nil && len(knotes) > 0 {
-		if len(knotes) == 1 {
+	if kcount, err := s.store.CountWorkspaceKnowledge(r.Context(), user.ID); err == nil && kcount > 0 {
+		if kcount == 1 {
 			memSub = "1 shared knowledge note"
 		} else {
-			memSub = fmt.Sprintf("%d shared knowledge notes", len(knotes))
+			memSub = fmt.Sprintf("%d shared knowledge notes", kcount)
 		}
 	}
 	rows = append(rows, glanceRow{Title: "Memory", Sub: memSub, Href: base + "?panel=memory"})

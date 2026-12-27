@@ -57,7 +57,7 @@ func (s *Store) AgentGreeted(ctx context.Context, userID, agentID string) (strin
 		return "", err
 	}
 	var greeted sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT greeted_at FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&greeted)
+	err := s.readDB().QueryRowContext(ctx, `SELECT greeted_at FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, agentID, userID).Scan(&greeted)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +206,7 @@ func (s *Store) LoadCreateDraft(ctx context.Context, userID string) (CreateDraft
 // Another user's id is ErrNotFound.
 func (s *Store) CreateDraftByID(ctx context.Context, userID, id string) (CreateDraft, error) {
 	var d CreateDraft
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, workspace_id, payload, created_at, updated_at FROM create_drafts WHERE id = ? AND user_id = ?`, id, userID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, user_id, workspace_id, payload, created_at, updated_at FROM create_drafts WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&d.ID, &d.UserID, &d.WorkspaceID, &d.Payload, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return CreateDraft{}, scanErr(err)
@@ -233,7 +233,7 @@ func (s *Store) DMThread(ctx context.Context, userID, agentID string) (Thread, e
 		return Thread{}, err
 	}
 	var th Thread
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'dm' ORDER BY created_at LIMIT 1`, userID, agentID).
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, kind, COALESCE(agent_id, ''), title, cast_session_id, created_at FROM threads WHERE user_id = ? AND agent_id = ? AND kind = 'dm' ORDER BY created_at LIMIT 1`, userID, agentID).
 		Scan(&th.ID, &th.WorkspaceID, &th.UserID, &th.Kind, &th.AgentID, &th.Title, &th.CastSessionID, &th.CreatedAt)
 	if err != nil {
 		return Thread{}, scanErr(err)

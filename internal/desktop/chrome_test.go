@@ -37,6 +37,7 @@ func TestChromeReadsAndFillsAPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewSession()
+	s.allowPrivate = true
 	s.SetMemory(func() int { return 16384 })
 	s.SetProfile(profile)
 	s.SetDownloads(downloads)

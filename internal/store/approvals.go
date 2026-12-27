@@ -220,7 +220,7 @@ func (s *Store) RecordPermission(ctx context.Context, userID, runID string, raw 
 
 // GetApproval returns one of the caller's approvals.
 func (s *Store) GetApproval(ctx context.Context, userID, id string) (Approval, error) {
-	row := s.db.QueryRowContext(ctx, approvalSelect+` WHERE a.user_id = ? AND a.id = ?`, userID, id)
+	row := s.readDB().QueryRowContext(ctx, approvalSelect+` WHERE a.user_id = ? AND a.id = ?`, userID, id)
 	return scanApproval(row)
 }
 
@@ -237,7 +237,7 @@ func (s *Store) ListThreadApprovals(ctx context.Context, userID, threadID string
 	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
 		return nil, err
 	}
-	return s.listApprovals(ctx, approvalSelect+` WHERE a.user_id = ? AND r.thread_id = ? ORDER BY a.created_at, a.id`, userID, threadID)
+	return s.listApprovals(ctx, approvalSelect+` WHERE a.user_id = ? AND a.run_id IN (SELECT id FROM runs WHERE user_id = ? AND thread_id = ?) ORDER BY a.created_at, a.id`, userID, userID, threadID)
 }
 
 // ListAgentApprovals returns the caller's approvals for one agent, oldest first.
@@ -246,7 +246,15 @@ func (s *Store) ListAgentApprovals(ctx context.Context, userID, agentID string) 
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	return s.listApprovals(ctx, approvalSelect+` WHERE a.user_id = ? AND r.agent_id = ? ORDER BY a.created_at, a.id`, userID, agentID)
+	return s.listApprovals(ctx, approvalSelect+` WHERE a.user_id = ? AND a.run_id IN (SELECT id FROM runs WHERE user_id = ? AND agent_id = ?) ORDER BY a.created_at, a.id`, userID, userID, agentID)
+}
+
+// ListAgentPendingApprovals returns only pending web approvals for one agent, oldest first.
+func (s *Store) ListAgentPendingApprovals(ctx context.Context, userID, agentID string) ([]Approval, error) {
+	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
+		return nil, err
+	}
+	return s.listApprovals(ctx, approvalSelect+` WHERE a.user_id = ? AND a.status = 'pending' AND a.origin = 'web' AND a.run_id IN (SELECT id FROM runs WHERE user_id = ? AND agent_id = ?) ORDER BY a.created_at, a.id`, userID, userID, agentID)
 }
 
 // ListPendingApprovals returns the caller's web prompts that are still open.

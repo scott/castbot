@@ -131,7 +131,6 @@ SELECT id, workspace_id, user_id, agent_id, name, cron, timezone, prompt, enable
 		return err
 	}
 	for _, stmt := range []string{
-		`CREATE INDEX IF NOT EXISTS idx_routines_user ON routines(user_id, agent_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_routines_due ON routines(next_run_at, id) WHERE enabled = 1 AND deleted_at IS NULL AND trigger_kind IN ('schedule', 'both') AND next_run_at IS NOT NULL AND next_run_at != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_routines_user_created ON routines(user_id, agent_id, created_at, id)`,
 	} {
@@ -336,7 +335,7 @@ VALUES (?, ?, ?, ?, ?, ?, '', ?, '[]', '', '', '', ?, ?, '', '', 0, '')`,
 }
 
 func (s *Store) GetRoutineEmailTrigger(ctx context.Context, userID, routineID string) (RoutineEmailTrigger, error) {
-	tr, _, _, err := scanRoutineEmailTrigger(s.db.QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
+	tr, _, _, err := scanRoutineEmailTrigger(s.readDB().QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
 	return tr, err
 }
 
@@ -383,7 +382,7 @@ func (s *Store) UpdateRoutineEmailTrigger(ctx context.Context, userID, routineID
 		return RoutineEmailTrigger{}, ErrInvalid
 	}
 
-	cur, curCT, curNonce, err := scanRoutineEmailTrigger(s.db.QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
+	cur, curCT, curNonce, err := scanRoutineEmailTrigger(s.readDB().QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
 	if err != nil {
 		return RoutineEmailTrigger{}, err
 	}
@@ -427,7 +426,7 @@ func (s *Store) RotateRoutineEmailTrigger(ctx context.Context, userID, routineID
 		return RoutineEmailTrigger{}, "", err
 	}
 	now := s.stamp(s.Now())
-	cur, curCT, curNonce, err := scanRoutineEmailTrigger(s.db.QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
+	cur, curCT, curNonce, err := scanRoutineEmailTrigger(s.readDB().QueryRowContext(ctx, routineEmailSelect+` WHERE user_id = ? AND routine_id = ? AND revoked_at = '' ORDER BY created_at DESC LIMIT 1`, userID, routineID))
 	if err == ErrNotFound {
 		return s.CreateRoutineEmailTrigger(ctx, userID, routineID)
 	}
@@ -460,7 +459,7 @@ func (s *Store) LookupEmailTriggerByToken(ctx context.Context, rawToken string) 
 	if len(rawToken) < 16 || len(rawToken) > 128 {
 		return RoutineEmailTrigger{}, "", ErrNotFound
 	}
-	tr, ct, nonce, err := scanRoutineEmailTrigger(s.db.QueryRowContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.routine_id, t.mode, t.sig_header, t.sig_format, t.signing_secret_ct, t.signing_secret_nonce, t.sender_allowlist, t.subject_prefix, t.gmail_label, t.last_seen_id, t.rate_limit_per_min, t.created_at, t.rotated_at, t.last_triggered_at, t.trigger_count, t.revoked_at
+	tr, ct, nonce, err := scanRoutineEmailTrigger(s.readDB().QueryRowContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.routine_id, t.mode, t.sig_header, t.sig_format, t.signing_secret_ct, t.signing_secret_nonce, t.sender_allowlist, t.subject_prefix, t.gmail_label, t.last_seen_id, t.rate_limit_per_min, t.created_at, t.rotated_at, t.last_triggered_at, t.trigger_count, t.revoked_at
 FROM routine_email_triggers t
 JOIN routines r ON r.id = t.routine_id AND r.user_id = t.user_id
 WHERE t.token_hash = ? AND t.token_hash != '' AND t.mode = 'webhook' AND t.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind = 'email'
@@ -480,7 +479,7 @@ LIMIT 1`, tokenHash(rawToken)))
 }
 
 func (s *Store) ListActiveGoogleEmailTriggers(ctx context.Context) ([]RoutineEmailTrigger, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.routine_id, t.mode, t.sig_header, t.sig_format, t.signing_secret_ct, t.signing_secret_nonce, t.sender_allowlist, t.subject_prefix, t.gmail_label, t.last_seen_id, t.rate_limit_per_min, t.created_at, t.rotated_at, t.last_triggered_at, t.trigger_count, t.revoked_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT t.id, t.workspace_id, t.user_id, t.routine_id, t.mode, t.sig_header, t.sig_format, t.signing_secret_ct, t.signing_secret_nonce, t.sender_allowlist, t.subject_prefix, t.gmail_label, t.last_seen_id, t.rate_limit_per_min, t.created_at, t.rotated_at, t.last_triggered_at, t.trigger_count, t.revoked_at
 FROM routine_email_triggers t
 JOIN routines r ON r.id = t.routine_id AND r.user_id = t.user_id
 WHERE t.mode = 'google' AND t.revoked_at = '' AND r.deleted_at IS NULL AND r.enabled = 1 AND r.trigger_kind = 'email'`)

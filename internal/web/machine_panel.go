@@ -121,13 +121,14 @@ func (s *Server) fillAccountUsage(ctx context.Context, user store.User, p *page)
 		total += n
 	}
 	p.Usage = formatUSD(total)
+	liveVMs, _ := s.store.ListLiveVMs(ctx, user.ID)
 	for _, agent := range agents {
 		if dockerAgents[agent.ID] {
 			continue
 		}
 		n := by[agent.ID]
-		_, liveErr := s.store.LiveVM(ctx, user.ID, agent.ID)
-		if n == 0 && liveErr != nil {
+		_, hasLive := liveVMs[agent.ID]
+		if n == 0 && !hasLive {
 			continue
 		}
 		p.UsageLines = append(p.UsageLines, usageLine{

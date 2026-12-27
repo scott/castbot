@@ -174,11 +174,7 @@ func (s *Server) effectiveModelSecret(ctx context.Context, userID, model string)
 	return castcfg.ProviderSecret(model)
 }
 
-func (s *Server) agentsUsingSlot(ctx context.Context, userID string, slot keySlot) ([]store.Agent, error) {
-	agents, err := s.store.ListAgents(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
+func agentsUsingSlotFrom(agents []store.Agent, slot keySlot) []store.Agent {
 	var out []store.Agent
 	for _, agent := range agents {
 		got, ok := slotForModel(agent.Model)
@@ -186,7 +182,15 @@ func (s *Server) agentsUsingSlot(ctx context.Context, userID string, slot keySlo
 			out = append(out, agent)
 		}
 	}
-	return out, nil
+	return out
+}
+
+func (s *Server) agentsUsingSlot(ctx context.Context, userID string, slot keySlot) ([]store.Agent, error) {
+	agents, err := s.store.ListAgents(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return agentsUsingSlotFrom(agents, slot), nil
 }
 
 func missingKeyRest(model string) string {

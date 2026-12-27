@@ -19,7 +19,7 @@ If an agent is on a Small MicroVM, use **Upgrade size** on its **Machine** panel
 Agents interact with the browser through the `computer` skill (`castbot-mcp desktop`):
 
 1. `desktop_open`: Starts the browser or desktop session if not already running.
-2. `desktop_goto`: Navigates to an `http://` or `https://` URL. **Always asks for approval** first and shows the target address on the approval card.
+2. `desktop_goto`: Navigates to a public `http://` or `https://` URL (loopback, cloud metadata, private network, and `.local`/`.internal` targets are blocked). **Always asks for approval** first and shows the target address on the approval card.
 3. `desktop_snapshot`: Reads the current page as a structured list of interactive controls with refs such as `e1`, `e2`. Password fields are listed without their values.
 4. `desktop_click`, `desktop_type`, `desktop_key`, `desktop_scroll`: Interact with controls by ref (allowed after `desktop_goto`, blocked while you hold control).
 5. `desktop_handback`: Hands control to you and pauses agent interaction whenever a password, one-time code, captcha, or passkey is needed.

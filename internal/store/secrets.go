@@ -24,6 +24,7 @@ type Secret struct {
 	Name        string
 	Label       string
 	Provider    string
+	Kind        string
 	CreatedAt   string
 	RotatedAt   string
 	Value       string
@@ -350,7 +351,7 @@ func (s *Store) SecretMeta(ctx context.Context, userID, id string) (Secret, erro
 	var sec Secret
 	var rotated sql.NullString
 	var tool int
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, label, provider, created_at, rotated_at, tool_env
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, label, provider, created_at, rotated_at, tool_env
 FROM secrets WHERE id = ? AND user_id = ?`, id, userID).Scan(
 		&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Label, &sec.Provider, &sec.CreatedAt, &rotated, &tool)
 	if err != nil {
@@ -395,7 +396,7 @@ func (s *Store) SecretKind(ctx context.Context, userID, id string) (string, erro
 		return "", err
 	}
 	var kind string
-	err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, id, userID).Scan(&kind)
+	err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, id, userID).Scan(&kind)
 	if err != nil {
 		return "", scanErr(err)
 	}
@@ -406,7 +407,7 @@ func (s *Store) SecretKind(ctx context.Context, userID, id string) (string, erro
 func (s *Store) SecretByName(ctx context.Context, userID, name string) (Secret, error) {
 	var sec Secret
 	var rotated sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, label, provider, created_at, rotated_at
+	err := s.readDB().QueryRowContext(ctx, `SELECT id, workspace_id, user_id, name, label, provider, created_at, rotated_at
 FROM secrets WHERE user_id = ? AND name = ?`, userID, name).Scan(
 		&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Label, &sec.Provider, &sec.CreatedAt, &rotated)
 	if err != nil {
@@ -419,7 +420,7 @@ FROM secrets WHERE user_id = ? AND name = ?`, userID, name).Scan(
 // DecryptSecret returns the value for one of the caller's secrets.
 func (s *Store) DecryptSecret(ctx context.Context, userID, id string) (string, error) {
 	var ct, nonce []byte
-	err := s.db.QueryRowContext(ctx, `SELECT ciphertext, nonce FROM secrets WHERE id = ? AND user_id = ?`, id, userID).Scan(&ct, &nonce)
+	err := s.readDB().QueryRowContext(ctx, `SELECT ciphertext, nonce FROM secrets WHERE id = ? AND user_id = ?`, id, userID).Scan(&ct, &nonce)
 	if err != nil {
 		return "", scanErr(err)
 	}
@@ -429,7 +430,7 @@ func (s *Store) DecryptSecret(ctx context.Context, userID, id string) (string, e
 // ListSecrets returns the caller's rows without values. providerFilter empty means every row.
 // Pass "*" for agent secrets only (empty provider).
 func (s *Store) ListSecrets(ctx context.Context, userID, providerFilter string) ([]Secret, error) {
-	q := `SELECT id, workspace_id, user_id, name, label, provider, created_at, rotated_at FROM secrets WHERE user_id = ?`
+	q := `SELECT id, workspace_id, user_id, name, label, provider, kind, created_at, rotated_at FROM secrets WHERE user_id = ?`
 	args := []any{userID}
 	switch providerFilter {
 	case "*":
@@ -440,7 +441,7 @@ func (s *Store) ListSecrets(ctx context.Context, userID, providerFilter string) 
 		args = append(args, providerFilter)
 	}
 	q += ` ORDER BY created_at, name`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +450,7 @@ func (s *Store) ListSecrets(ctx context.Context, userID, providerFilter string) 
 	for rows.Next() {
 		var sec Secret
 		var rotated sql.NullString
-		if err := rows.Scan(&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Label, &sec.Provider, &sec.CreatedAt, &rotated); err != nil {
+		if err := rows.Scan(&sec.ID, &sec.WorkspaceID, &sec.UserID, &sec.Name, &sec.Label, &sec.Provider, &sec.Kind, &sec.CreatedAt, &rotated); err != nil {
 			return nil, err
 		}
 		sec.RotatedAt = rotated.String
@@ -475,7 +476,7 @@ FROM secrets WHERE user_id = ? AND provider IN (`
 		args = append(args, id)
 	}
 	q += `) ORDER BY created_at DESC, rowid DESC`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +513,7 @@ func (s *Store) grantSecret(ctx context.Context, userID, agentID, secretID strin
 		return ErrNotFound
 	}
 	var kind string
-	if err := s.db.QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, secretID, userID).Scan(&kind); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT kind FROM secrets WHERE id = ? AND user_id = ?`, secretID, userID).Scan(&kind); err != nil {
 		return scanErr(err)
 	}
 	if kind == "connection" || connect.BlocksGuest(sec.Name) || BlocksSSHSeed(sec.Name) {
@@ -538,12 +539,31 @@ func (s *Store) RevokeSecret(ctx context.Context, userID, agentID, secretID stri
 	return rowsAffected(res)
 }
 
+// ListAllSecretGrants returns every secret-to-agent grant owned by userID in one query,
+// keyed by secret_id with agent_ids sorted lexicographically.
+func (s *Store) ListAllSecretGrants(ctx context.Context, userID string) (map[string][]string, error) {
+	rows, err := s.readDB().QueryContext(ctx, `SELECT secret_id, agent_id FROM agent_secret_grants WHERE user_id = ? ORDER BY secret_id, agent_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var secretID, agentID string
+		if err := rows.Scan(&secretID, &agentID); err != nil {
+			return nil, err
+		}
+		out[secretID] = append(out[secretID], agentID)
+	}
+	return out, rows.Err()
+}
+
 // GrantAgentIDs lists agents that hold one secret.
 func (s *Store) GrantAgentIDs(ctx context.Context, userID, secretID string) ([]string, error) {
 	if _, err := s.SecretMeta(ctx, userID, secretID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id FROM agent_secret_grants WHERE user_id = ? AND secret_id = ? ORDER BY agent_id`, userID, secretID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT agent_id FROM agent_secret_grants WHERE user_id = ? AND secret_id = ? ORDER BY agent_id`, userID, secretID)
 	if err != nil {
 		return nil, err
 	}
@@ -564,7 +584,7 @@ func (s *Store) GrantedMeta(ctx context.Context, userID, agentID string) ([]Secr
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.workspace_id, f.user_id, f.name, f.label, f.provider, f.created_at, f.rotated_at
+	rows, err := s.readDB().QueryContext(ctx, `SELECT f.id, f.workspace_id, f.user_id, f.name, f.label, f.provider, f.created_at, f.rotated_at
 FROM secrets f
 JOIN agent_secret_grants g ON g.secret_id = f.id AND g.user_id = f.user_id
 WHERE g.user_id = ? AND g.agent_id = ? AND f.provider = '' AND f.kind = 'env' ORDER BY f.name`, userID, agentID)
@@ -592,7 +612,7 @@ func (s *Store) grantedSecrets(ctx context.Context, userID, agentID string) ([]S
 	if _, err := s.GetAgent(ctx, userID, agentID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.name, f.ciphertext, f.nonce, f.tool_env FROM secrets f
+	rows, err := s.readDB().QueryContext(ctx, `SELECT f.id, f.name, f.ciphertext, f.nonce, f.tool_env FROM secrets f
 JOIN agent_secret_grants g ON g.secret_id = f.id AND g.user_id = f.user_id
 WHERE g.user_id = ? AND g.agent_id = ? AND f.provider = '' AND f.kind = 'env' ORDER BY f.name`, userID, agentID)
 	if err != nil {
@@ -647,7 +667,7 @@ func (s *Store) SecretAudit(ctx context.Context, userID, secretID string) ([]Aud
 	if _, err := s.GetUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT action, actor_id, detail_json, created_at FROM audit_log
+	rows, err := s.readDB().QueryContext(ctx, `SELECT action, actor_id, detail_json, created_at FROM audit_log
 WHERE user_id = ? AND target = ? ORDER BY id DESC`, userID, "secret:"+secretID)
 	if err != nil {
 		return nil, err
@@ -667,6 +687,6 @@ WHERE user_id = ? AND target = ? ORDER BY id DESC`, userID, "secret:"+secretID)
 // SchemaHas reports whether a schema version row exists.
 func (s *Store) SchemaHas(ctx context.Context, version int) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&n)
+	err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&n)
 	return n > 0, err
 }
