@@ -114,6 +114,15 @@ func RuntimeUID() (int, bool) {
 	return int(cred.Uid), true
 }
 
+// DesktopUID returns the isolated desktop account UID when that account exists.
+func DesktopUID() (int, bool) {
+	cred, err := credential(DesktopUser)
+	if err != nil {
+		return 0, false
+	}
+	return int(cred.Uid), true
+}
+
 // ApplyRuntime starts cmd as the runtime account when this process is root.
 // A non-root process is unchanged.
 func ApplyRuntime(cmd *exec.Cmd) error {

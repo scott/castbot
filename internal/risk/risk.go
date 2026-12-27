@@ -130,6 +130,18 @@ func classifyCommand(command string) (string, string) {
 	return Low, reason
 }
 
+// isCommentStart reports whether an unquoted '#' begins a POSIX shell comment.
+func isCommentStart(runes []rune, i int) bool {
+	if i == 0 {
+		return true
+	}
+	switch runes[i-1] {
+	case ' ', '\t', '\n', '\r', ';', '|', '&', '(', ')':
+		return true
+	}
+	return false
+}
+
 // dangerousShellSyntax rejects shell redirections, command/process substitutions,
 // and background operators before segment-level allowlisting.
 func dangerousShellSyntax(command string) (string, bool) {
@@ -154,6 +166,12 @@ func dangerousShellSyntax(command string) (string, bool) {
 			}
 			if r == '`' || (r == '$' && i+1 < len(runes) && runes[i+1] == '(') {
 				return "uses shell substitution", true
+			}
+			continue
+		}
+		if r == '#' && isCommentStart(runes, i) {
+			for i+1 < len(runes) && runes[i+1] != '\n' {
+				i++
 			}
 			continue
 		}
@@ -272,7 +290,24 @@ func hasGitConfigFlag(args []string) bool {
 		if a == "--" {
 			return false
 		}
-		if a == "-c" || strings.HasPrefix(a, "-c=") || a == "--config-env" || strings.HasPrefix(a, "--config-env=") {
+		if a == "-c" || strings.HasPrefix(a, "-c=") ||
+			(strings.HasPrefix(a, "-c") && strings.Contains(a, "=")) ||
+			a == "--config-env" || strings.HasPrefix(a, "--config-env=") ||
+			a == "--exec-path" || strings.HasPrefix(a, "--exec-path=") ||
+			a == "--git-dir" || strings.HasPrefix(a, "--git-dir=") ||
+			a == "--upload-pack" || strings.HasPrefix(a, "--upload-pack=") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFlagPrefix(args []string, flag string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == flag || strings.HasPrefix(a, flag+"=") {
 			return true
 		}
 	}
@@ -299,9 +334,16 @@ func highCommand(plain []string) (string, bool) {
 		return "opens a remote shell", true
 	case "crontab", "launchctl":
 		return "changes privileges", true
+	case "rg":
+		if hasFlagPrefix(plain[1:], "--pre") {
+			return "runs custom command", true
+		}
 	case "find":
 		if hasToken(plain, "-delete") || hasToken(plain, "-exec") || hasToken(plain, "-execdir") || hasToken(plain, "-ok") || hasToken(plain, "-okdir") {
 			return "deletes files", true
+		}
+		if hasToken(plain, "-fprint") || hasToken(plain, "-fprint0") || hasToken(plain, "-fprintf") || hasToken(plain, "-fls") {
+			return "writes files", true
 		}
 	case "kubectl":
 		if hasToken(plain, "apply") || hasToken(plain, "delete") {
@@ -682,10 +724,35 @@ func splitSegments(command string) []string {
 	runes := []rune(command)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
-		if quote != 0 {
+		if quote == '\'' {
 			b.WriteRune(r)
-			if r == quote {
+			if r == '\'' {
 				quote = 0
+			}
+			continue
+		}
+		if quote == '"' {
+			if r == '\\' && i+1 < len(runes) {
+				b.WriteRune(r)
+				i++
+				b.WriteRune(runes[i])
+				continue
+			}
+			b.WriteRune(r)
+			if r == '"' {
+				quote = 0
+			}
+			continue
+		}
+		if r == '\\' && i+1 < len(runes) {
+			b.WriteRune(r)
+			i++
+			b.WriteRune(runes[i])
+			continue
+		}
+		if r == '#' && isCommentStart(runes, i) {
+			for i+1 < len(runes) && runes[i+1] != '\n' {
+				i++
 			}
 			continue
 		}
@@ -744,16 +811,20 @@ func tokenize(part string) []word {
 		case quote == '"':
 			if r == '\\' && i+1 < len(runes) {
 				i++
-				b.WriteRune(runes[i])
+				if runes[i] != '\n' {
+					b.WriteRune(runes[i])
+				}
 			} else if r == '"' {
 				quote = 0
 			} else {
 				b.WriteRune(r)
 			}
 		case r == '\\' && i+1 < len(runes):
-			inWord = true
 			i++
-			b.WriteRune(runes[i])
+			if runes[i] != '\n' {
+				inWord = true
+				b.WriteRune(runes[i])
+			}
 		case r == '\'' || r == '"':
 			inWord = true
 			sawQuote = true
@@ -783,13 +854,34 @@ func sensitiveEnvAssign(tok string) bool {
 		return false
 	}
 	name := strings.ToUpper(tok[:eq])
-	if strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") {
+	if strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") ||
+		strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "NPM_CONFIG_") ||
+		strings.HasPrefix(name, "CGO_") {
 		return true
 	}
 	switch name {
 	case "BASH_ENV", "ENV", "PATH", "IFS", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
-		"NODE_OPTIONS", "PERL5OPT", "RUBYOPT", "GIT_SSH_COMMAND", "GIT_EXEC_PATH",
-		"GIT_CONFIG_PARAMETERS", "PROMPT_COMMAND", "CDPATH", "ZDOTDIR":
+		"NODE_OPTIONS", "PERL5OPT", "RUBYOPT", "PROMPT_COMMAND", "CDPATH", "ZDOTDIR",
+		"PAGER", "EDITOR", "VISUAL", "LESSOPEN", "LESSCLOSE", "MANPAGER", "BROWSER",
+		"RIPGREP_CONFIG_PATH", "GOFLAGS", "GOENV", "GOCACHE", "GOPATH", "GOROOT",
+		"GOMODCACHE", "CC", "CXX", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+		"NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR":
+		return true
+	}
+	return false
+}
+
+func safeEnvAssign(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 || strings.HasPrefix(tok, "-") {
+		return false
+	}
+	name := strings.ToUpper(tok[:eq])
+	if strings.HasPrefix(name, "LC_") {
+		return true
+	}
+	switch name {
+	case "TZ", "LANG", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR", "TERM", "CI", "GOOS", "GOARCH":
 		return true
 	}
 	return false
@@ -868,6 +960,9 @@ func unwrapCommand(tokens []string) ([]string, string, bool) {
 					if sensitiveEnvAssign(t) {
 						return nil, "sets sensitive environment", false
 					}
+					if !safeEnvAssign(t) {
+						unsure = true
+					}
 					tokens = tokens[1:]
 					continue
 				}
@@ -877,6 +972,9 @@ func unwrapCommand(tokens []string) ([]string, string, bool) {
 			if strings.Contains(tokens[0], "=") && !strings.HasPrefix(tokens[0], "-") {
 				if sensitiveEnvAssign(tokens[0]) {
 					return nil, "sets sensitive environment", false
+				}
+				if !safeEnvAssign(tokens[0]) {
+					unsure = true
 				}
 				tokens = tokens[1:]
 				continue

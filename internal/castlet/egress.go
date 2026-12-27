@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"path"
@@ -57,9 +58,11 @@ func LoopbackAddr(raw string) (string, error) {
 
 // ServeEgress is the loopback API the guest stubs call. It does not check
 // the machine token. The host does, when a call is actually forwarded.
-// A peer that is not loopback is not served.
+// Requests must arrive from a loopback peer with a literal loopback Host header
+// and no browser cross-origin headers. DesktopUser peers are always refused,
+// and privileged MCP routes require a runtime peer on real TCP sockets.
 func (s *Supervisor) ServeEgress(w http.ResponseWriter, r *http.Request) {
-	if !requestFromLoopback(r) {
+	if !requestFromLoopback(r) || !egressHostAllowed(r.Host) || hasBrowserOriginHeaders(r) || isDesktopPeer(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -68,16 +71,60 @@ func (s *Supervisor) ServeEgress(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/status" && r.Method == http.MethodGet:
 		s.writeEgressStatus(w, r)
 	case r.URL.Path == "/http" && r.Method == http.MethodPost:
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressHTTP(w, r)
 	case r.URL.Path == "/mcp" && r.Method == http.MethodPost:
+		if !s.egressRuntimePeer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressMCP(w, r)
 	case r.URL.Path == "/secret-request" && r.Method == http.MethodPost:
+		if !s.egressRuntimePeer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressSecret(w, r)
 	case r.URL.Path == "/agents" && r.Method == http.MethodPost:
+		if !s.egressRuntimePeer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressAgents(w, r)
 	case r.URL.Path == "/desktop-handback" && r.Method == http.MethodPost:
+		if !s.egressRuntimePeer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressDesktopHandback(w, r)
 	case r.URL.Path == "/desktop-call" && r.Method == http.MethodPost:
+		if !s.egressRuntimePeer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if !isJSONContentType(r) {
+			writeFailure(w, http.StatusUnsupportedMediaType, "bad_request")
+			return
+		}
 		s.egressDesktopCall(w, r)
 	case strings.HasPrefix(r.URL.Path, "/git/"):
 		s.egressRaw(w, r, "/git/")
@@ -97,6 +144,49 @@ func requestFromLoopback(r *http.Request) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// egressHostAllowed accepts only literal loopback IP Host headers (with optional port)
+// to prevent DNS rebinding from untrusted browser origins.
+func egressHostAllowed(rawHost string) bool {
+	rawHost = strings.TrimSpace(rawHost)
+	if rawHost == "" {
+		return false
+	}
+	host := rawHost
+	if h, port, err := net.SplitHostPort(rawHost); err == nil {
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 {
+			return false
+		}
+		host = h
+	} else if strings.HasPrefix(rawHost, "[") && strings.HasSuffix(rawHost, "]") {
+		host = rawHost[1 : len(rawHost)-1]
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// hasBrowserOriginHeaders rejects requests carrying browser fetch or navigation headers
+// that legitimate guest CLI and MCP wrappers never set.
+func hasBrowserOriginHeaders(r *http.Request) bool {
+	for _, hdr := range []string{"Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Referer"} {
+		if strings.TrimSpace(r.Header.Get(hdr)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isJSONContentType requires an explicit application/json Content-Type so browsers
+// cannot send CORS-safelisted simple POST requests to JSON egress endpoints.
+func isJSONContentType(r *http.Request) bool {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	if ct == "" {
+		return false
+	}
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && strings.EqualFold(mt, "application/json")
 }
 
 func (s *Supervisor) writeEgressStatus(w http.ResponseWriter, r *http.Request) {
