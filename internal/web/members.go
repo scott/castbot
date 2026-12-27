@@ -489,6 +489,8 @@ func (s *Server) groupPageData(r *http.Request, user store.User, threadID string
 	}
 	p.Messages = presentGroup(msgs, agents, humans, s.store.Now(), loc)
 	s.fillPageCards(r.Context(), user.ID, th.WorkspaceID, p.Messages)
+	s.attachReactions(r.Context(), th.UserID, th.ID, agents, p.Messages)
+	attachEmojiPickers(p.Messages, "/groups/"+url.PathEscape(th.ID)+"/emoji-reply", "#group-feed", "outerHTML", from(r).CSRF, "")
 	p.Group = groupPage{
 		ID: th.ID, Title: th.Title, Who: groupWho(agents, humans), Poll: open,
 		Owner: th.UserID == user.ID, Pinned: card.Pinned, SectionID: card.SectionID,
@@ -584,7 +586,7 @@ func presentGroup(msgs []store.Message, agents []store.Agent, humans []store.Use
 	var out []msgView
 	prev := ""
 	for _, m := range msgs {
-		if m.Origin == "mention" || m.Origin == "look" || m.Origin == "pass" || m.Origin == "setup" || m.Origin == "relay" {
+		if m.Origin == "mention" || m.Origin == "look" || m.Origin == "pass" || m.Origin == "setup" || m.Origin == "relay" || m.Origin == "reaction" {
 			continue
 		}
 		day := dayLabel(m.CreatedAt, now, loc)

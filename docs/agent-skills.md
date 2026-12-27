@@ -82,10 +82,10 @@ Lets an agent start, retry, pause, wake, or refresh its own machine when you ask
 
 ## Threads and chat control (`chat`)
 
-Lets an agent stop an active reply, retry a failed run, list its threads, or open another thread from Chat.
+Lets an agent stop an active reply, retry a failed run, list its threads, open another thread from Chat, or react to the person's latest message with an emoji.
 
 - **Skill path**: `skills/chat/SKILL.md`
-- **Tools**: `stop_reply(thread?)`, `retry_run(thread?)`, `list_threads()`, `open_thread(thread)`
+- **Tools**: `stop_reply(thread?)`, `retry_run(thread?)`, `list_threads()`, `open_thread(thread)`, `react_message(emoji)`
 - **Fallback fence**: `castbot-chat`
 
 ## Account settings (`settings`)

@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -589,7 +590,9 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 		return err
 	}
 	agent := agentView{Color: "c0", Letter: "?"}
+	var agentRow store.Agent
 	if row, err := s.store.GetAgent(ctx, account.ID, runRow.AgentID); err == nil {
+		agentRow = row
 		agent = presentAgent(row, false, userLocation(viewer.Timezone))
 	}
 	views := presentMessages([]store.Message{msg}, agent, s.store.Now(), userLocation(viewer.Timezone))
@@ -601,6 +604,9 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 		return fw.write("done", "")
 	}
 	views[0].ShowDay = false
+	if th, err := s.store.GetThread(ctx, account.ID, runRow.ThreadID); err == nil && th.Kind != "agent_dm" && th.Kind != "agent_chat" && !s.replacing(ctx, account.ID, runRow.AgentID) {
+		attachEmojiPickers(views, "/agents/"+url.PathEscape(runRow.AgentID)+"/emoji-reply", "#msgs", "beforeend", csrf, runRow.ThreadID)
+	}
 	rows, err := s.store.ListRunApprovals(ctx, account.ID, runRow.ID)
 	if err != nil {
 		return err
@@ -621,6 +627,9 @@ func (s *Server) writeDoneFor(ctx context.Context, fw *frameWriter, account, vie
 	body, err := execTemplate("doneTurn", page{Messages: views, Cards: cards, SecretCards: secrets})
 	if err != nil {
 		return err
+	}
+	if agentRow.ID != "" {
+		body += s.reactionOOBFrame(ctx, account.ID, runRow, agentRow)
 	}
 	if chrome, cerr := s.approvalChrome(ctx, viewer, runRow.AgentID, runRow.ID, csrf); cerr == nil {
 		body += chrome

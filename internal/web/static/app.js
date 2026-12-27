@@ -506,8 +506,86 @@
       var msgBtn = t.closest("[aria-label='Copy message as markdown']");
       if (msgBtn && msgBtn.getAttribute("data-md")) {
         copyText(decodeMd(msgBtn.getAttribute("data-md")), msgBtn);
+        return;
+      }
+      var emojiToggle = t.closest("[data-emoji-toggle]");
+      if (emojiToggle) {
+        ev.preventDefault();
+        var wrap = emojiToggle.closest(".emoji-wrap");
+        var pop = wrap && wrap.querySelector(".emoji-pop");
+        if (!pop) return;
+        var willOpen = pop.hidden;
+        closeEmojiPops();
+        if (willOpen) {
+          pop.hidden = false;
+          pop.style.left = "0px";
+          pop.style.top = "";
+          pop.style.bottom = "";
+          emojiToggle.setAttribute("aria-expanded", "true");
+          placeEmojiPop(pop);
+        }
+        return;
+      }
+      if (t.closest(".emoji-opt")) {
+        window.setTimeout(closeEmojiPops, 0);
+        return;
+      }
+      if (!t.closest(".emoji-wrap")) {
+        closeEmojiPops();
       }
     });
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape") return;
+      var open = document.querySelector(".emoji-pop:not([hidden])");
+      if (!open) return;
+      var wrap = open.closest(".emoji-wrap");
+      var btn = wrap && wrap.querySelector("[data-emoji-toggle]");
+      closeEmojiPops();
+      if (btn) btn.focus();
+    });
+
+    document.addEventListener("htmx:afterSwap", function () {
+      closeEmojiPops();
+    });
+
+    function closeEmojiPops() {
+      var pops = document.querySelectorAll(".emoji-pop:not([hidden])");
+      for (var i = 0; i < pops.length; i++) {
+        pops[i].hidden = true;
+        pops[i].style.left = "";
+        pops[i].style.top = "";
+        pops[i].style.bottom = "";
+        var wrap = pops[i].closest(".emoji-wrap");
+        var btn = wrap && wrap.querySelector("[data-emoji-toggle]");
+        if (btn) btn.setAttribute("aria-expanded", "false");
+      }
+    }
+
+    function placeEmojiPop(pop) {
+      var margin = 8;
+      var rect = pop.getBoundingClientRect();
+      var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (!vw || !rect.width) return;
+      var box = pop.closest(".ch-body");
+      var limitBottom = box ? Math.min(vh, box.getBoundingClientRect().bottom) : vh;
+      if (limitBottom && rect.bottom > limitBottom - margin) {
+        pop.style.top = "auto";
+        pop.style.bottom = "calc(100% + 6px)";
+        rect = pop.getBoundingClientRect();
+      }
+      var shift = 0;
+      if (rect.right > vw - margin) {
+        shift = (vw - margin) - rect.right;
+      }
+      if (rect.left + shift < margin) {
+        shift += margin - (rect.left + shift);
+      }
+      if (shift !== 0) {
+        pop.style.left = Math.round(shift) + "px";
+      }
+    }
 
     function decodeMd(value) {
       try {

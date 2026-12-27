@@ -12,7 +12,7 @@ func TestApplyKeepsSkillAndForcesTools(t *testing.T) {
 	if once != twice {
 		t.Fatalf("apply is not stable\n%s\n%s", once, twice)
 	}
-	for _, needle := range []string{"review", "agents", SkillName, SkillDir, "always-allow", ToolStop, ToolRetry, ToolList, ToolOpen} {
+	for _, needle := range []string{"review", "agents", SkillName, SkillDir, "always-allow", ToolStop, ToolRetry, ToolList, ToolOpen, ToolReact} {
 		if !strings.Contains(once, needle) {
 			t.Fatalf("missing %s\n%s", needle, once)
 		}
@@ -67,5 +67,54 @@ func TestParseFence(t *testing.T) {
 	_, fields, ok = Parse("```castbot-chat\n{\"action\":\"list_threads\"}\n```")
 	if !ok || fields.Action != ToolList {
 		t.Fatalf("list %+v %v", fields, ok)
+	}
+	visible, fields, ok = Parse("Got it.\n\n```castbot-chat\n{\"action\":\"react_message\",\"emoji\":\"thumbs_up\",\"user_id\":\"other\"}\n```\n")
+	if !ok || visible != "Got it." || fields.Action != ToolReact || fields.Emoji != "👍" {
+		t.Fatalf("react %v %q %+v", ok, visible, fields)
+	}
+	for _, bad := range []string{
+		"```castbot-chat\n{\"action\":\"react_message\"}\n```",
+		"```castbot-chat\n{\"action\":\"react_message\",\"emoji\":\"EMOJI\"}\n```",
+		"```castbot-chat\n{\"action\":\"react_message\",\"emoji\":\"not-an-emoji\"}\n```",
+	} {
+		if _, _, ok := Parse(bad); ok {
+			t.Fatalf("accepted bad react fence %s", bad)
+		}
+	}
+}
+
+func TestEmojiHelpers(t *testing.T) {
+	choices := EmojiChoices()
+	if len(choices) < 2 {
+		t.Fatalf("choices %v", choices)
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"👍", "👍", true},
+		{"thumbs_up", "👍", true},
+		{":+1:", "👍", true},
+		{"👎", "👎", true},
+		{"-1", "👎", true},
+		{"❤", "❤️", true},
+		{"🎉", "🎉", true},
+		{"👀", "👀", true},
+		{"🤔", "🤔", true},
+		{"", "", false},
+		{"hello", "", false},
+		{"🚀", "", false},
+	} {
+		got, ok := NormalizeEmoji(tc.in)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("NormalizeEmoji(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+	if EmojiLabel("👍") != "Thumbs up" {
+		t.Fatalf("label %q", EmojiLabel("👍"))
+	}
+	if !IsSingleEmoji(" 👍 ") || !IsSingleEmoji("❤") || IsSingleEmoji("👍 thanks") || IsSingleEmoji("thumbs_up") {
+		t.Fatal("IsSingleEmoji mismatch")
 	}
 }

@@ -765,6 +765,9 @@ func (s *Store) DeleteThread(ctx context.Context, userID, id string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE thread_id = ? AND user_id = ?`, id, userID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM message_reactions WHERE thread_id = ? AND user_id = ?`, id, userID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE thread_id = ? AND user_id = ?`, id, userID); err != nil {
 		return err
 	}
@@ -963,11 +966,22 @@ func (s *Store) DeleteMessage(ctx context.Context, userID, id string) error {
 	if _, err := s.GetMessage(ctx, userID, id); err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id = ? AND user_id = ?`, id, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return rowsAffected(res)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?`, id, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	if err := rowsAffected(res); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {

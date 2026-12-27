@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the highest schema_migrations value this process records.
 // migrate records that row. A test fails when the two drift.
-const SchemaVersion = 58
+const SchemaVersion = 59
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -648,7 +648,34 @@ SELECT id, workspace_id, ? FROM users WHERE id NOT IN (SELECT user_id FROM user_
 	if err := s.migrateV58(); err != nil {
 		return err
 	}
+	// Version 59 adds message_reactions for bot and operator emoji reactions.
+	if err := s.migrateV59(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Store) migrateV59() error {
+	const ddl = `
+CREATE TABLE IF NOT EXISTS message_reactions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('user', 'agent')),
+  author_id TEXT NOT NULL,
+  emoji TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (message_id, author_kind, author_id, emoji)
+);
+CREATE INDEX IF NOT EXISTS idx_message_reactions_thread ON message_reactions(user_id, thread_id, message_id);
+`
+	if _, err := s.db.Exec(ddl); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_migrations(version) VALUES (59) ON CONFLICT(version) DO NOTHING`)
+	return err
 }
 
 func (s *Store) migrateV57() error {
