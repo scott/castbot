@@ -465,3 +465,56 @@ func TestLoadHostBackendAndDockerConfig(t *testing.T) {
 		t.Fatal("expected zero CASTBOT_DOCKER_CONTROL_PORT error")
 	}
 }
+
+func TestLoadLogConfig(t *testing.T) {
+	for _, k := range []string{"CASTBOT_LOG_FORMAT", "CASTBOT_LOG_LEVEL"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "castbot.env")
+	base := "CASTBOT_SESSION_KEY=" + fakeSessionKey() + "\nCASTBOT_SECRETS_KEY=" + fakeSecretsKey() + "\n"
+
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile defaults: %v", err)
+	}
+	if cfg.LogFormat != "text" || cfg.LogLevel != "info" {
+		t.Fatalf("defaults = (%q, %q), want (text, info)", cfg.LogFormat, cfg.LogLevel)
+	}
+
+	body := base + "CASTBOT_LOG_FORMAT=JSON\nCASTBOT_LOG_LEVEL=WARNING\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile json/warn: %v", err)
+	}
+	if cfg.LogFormat != "json" || cfg.LogLevel != "warn" {
+		t.Fatalf("file = (%q, %q), want (json, warn)", cfg.LogFormat, cfg.LogLevel)
+	}
+
+	t.Setenv("CASTBOT_LOG_FORMAT", "text")
+	t.Setenv("CASTBOT_LOG_LEVEL", "debug")
+	cfg, err = LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile env override: %v", err)
+	}
+	if cfg.LogFormat != "text" || cfg.LogLevel != "debug" {
+		t.Fatalf("env override = (%q, %q), want (text, debug)", cfg.LogFormat, cfg.LogLevel)
+	}
+
+	t.Setenv("CASTBOT_LOG_FORMAT", "xml")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected invalid CASTBOT_LOG_FORMAT error")
+	}
+	t.Setenv("CASTBOT_LOG_FORMAT", "json")
+	t.Setenv("CASTBOT_LOG_LEVEL", "verbose")
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected invalid CASTBOT_LOG_LEVEL error")
+	}
+}

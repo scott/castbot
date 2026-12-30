@@ -67,6 +67,11 @@ type Config struct {
 
 	// Optional local OpenAI-compatible Whisper transcription endpoint.
 	WhisperURL string
+
+	// Logging output format ("text" default or "json") and minimum level
+	// ("debug", "info" default, "warn", or "error").
+	LogFormat string
+	LogLevel  string
 }
 
 // Load reads CASTBOT_ENV_FILE (or castbot.env). The file must be mode 0600.
@@ -310,6 +315,36 @@ func LoadFile(path string) (Config, error) {
 	}
 	if cfg.DockerHostAddr == "" {
 		cfg.DockerHostAddr = defaultDockerHostAddr
+	}
+
+	logFormat := strings.ToLower(strings.TrimSpace(vals["CASTBOT_LOG_FORMAT"]))
+	if v, ok := os.LookupEnv("CASTBOT_LOG_FORMAT"); ok && strings.TrimSpace(v) != "" {
+		logFormat = strings.ToLower(strings.TrimSpace(v))
+	}
+	switch logFormat {
+	case "", "text":
+		cfg.LogFormat = "text"
+	case "json":
+		cfg.LogFormat = "json"
+	default:
+		return Config{}, errors.New("CASTBOT_LOG_FORMAT must be text or json")
+	}
+
+	logLevel := strings.ToLower(strings.TrimSpace(vals["CASTBOT_LOG_LEVEL"]))
+	if v, ok := os.LookupEnv("CASTBOT_LOG_LEVEL"); ok && strings.TrimSpace(v) != "" {
+		logLevel = strings.ToLower(strings.TrimSpace(v))
+	}
+	switch logLevel {
+	case "", "info":
+		cfg.LogLevel = "info"
+	case "debug":
+		cfg.LogLevel = "debug"
+	case "warn", "warning":
+		cfg.LogLevel = "warn"
+	case "error":
+		cfg.LogLevel = "error"
+	default:
+		return Config{}, errors.New("CASTBOT_LOG_LEVEL must be debug, info, warn, or error")
 	}
 
 	// Propagate documented env-file keys that downstream packages read via

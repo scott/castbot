@@ -7,15 +7,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math/rand"
 	"net"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/scott/castbot/internal/runtime"
 	"github.com/scott/castbot/internal/store"
@@ -395,7 +398,13 @@ func (r *Runner) execute(job Job) {
 	defer r.untrack(job.RunID)
 	defer func() {
 		if rec := recover(); rec != nil {
-			log.Printf("run %s panicked", job.RunID)
+			slog.Error("run panicked",
+				"run_id", job.RunID,
+				"agent_id", job.AgentID,
+				"exception.type", "RunPanic",
+				"exception.message", fmt.Sprintf("%v", rec),
+				"exception.stacktrace", clipUTF8(string(debug.Stack()), 6000),
+			)
 			r.fail(job, Stopped, 0)
 		}
 	}()
@@ -416,7 +425,12 @@ func (r *Runner) execute(job Job) {
 			r.fail(job, Interrupted, 0)
 			return
 		}
-		log.Printf("run %s did not start", job.RunID)
+		slog.Error("run did not start",
+			"run_id", job.RunID,
+			"agent_id", job.AgentID,
+			"exception.type", "RunStartError",
+			"exception.message", "run did not start",
+		)
 		r.fail(job, Stopped, 0)
 		return
 	}
@@ -501,7 +515,12 @@ func (r *Runner) execute(job Job) {
 		}
 		if done {
 			if err := r.finish(job, text.String(), offset); err != nil {
-				log.Printf("run %s finish failed", job.RunID)
+				slog.Error("run finish failed",
+					"run_id", job.RunID,
+					"agent_id", job.AgentID,
+					"exception.type", "RunFinishError",
+					"exception.message", "run finish failed",
+				)
 				r.fail(job, Stopped, offset)
 			}
 			return
@@ -511,7 +530,13 @@ func (r *Runner) execute(job Job) {
 			return
 		}
 		if rpc != "" {
-			log.Printf("run %s: %s", job.RunID, clip(rpc, 200))
+			msg := clip(rpc, 200)
+			slog.Error("run rpc error",
+				"run_id", job.RunID,
+				"agent_id", job.AgentID,
+				"exception.type", "RunRPCError",
+				"exception.message", msg,
+			)
 			r.fail(job, clip(rpc, 400), offset)
 			return
 		}
@@ -520,7 +545,7 @@ func (r *Runner) execute(job Job) {
 			return
 		}
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			log.Printf("run %s: stream cut", job.RunID)
+			slog.Warn("run stream cut", "run_id", job.RunID, "agent_id", job.AgentID)
 		}
 		// New data clears the empty streak. So does a resume that received
 		// the matching marker and stayed open: that is a live runtime
@@ -699,7 +724,12 @@ func (r *Runner) fail(job Job, message string, offset int) {
 	defer cancel()
 	if _, err := r.store.FailRun(ctx, job.UserID, job.RunID, message, offset); err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("run %s fail failed", job.RunID)
+			slog.Error("run fail failed",
+				"run_id", job.RunID,
+				"agent_id", job.AgentID,
+				"exception.type", "RunFailError",
+				"exception.message", "run fail failed",
+			)
 		}
 		return
 	}
@@ -804,6 +834,17 @@ func clip(s string, n int) string {
 		return s
 	}
 	return strings.TrimSpace(s[:n])
+}
+
+func clipUTF8(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

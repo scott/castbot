@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -430,7 +429,10 @@ func (s *Server) renderHosted(w http.ResponseWriter, status int, v hostedView) {
 	w.Header().Set("X-Robots-Tag", "noindex")
 	w.WriteHeader(status)
 	if err := views.ExecuteTemplate(w, "hosted", v); err != nil {
-		log.Printf("render hosted failed")
+		s.logger().Error("render hosted failed",
+			"exception.type", "RenderError",
+			"exception.message", "render hosted failed",
+		)
 	}
 }
 
