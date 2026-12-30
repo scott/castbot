@@ -70,6 +70,8 @@ func serve(args []string) {
 	_ = fs.Parse(args)
 	cfg, st := openStore()
 	defer st.Close()
+	restoreLogs := configureLogging(os.Stderr, cfg.LogFormat, cfg.LogLevel)
+	defer restoreLogs()
 	if err := cfg.RejectDevEcho(); err != nil {
 		log.Fatal(err)
 	}

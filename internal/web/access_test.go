@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -151,4 +152,108 @@ func durationMS(line string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+func TestRequestLogRedactsCapabilityPaths(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/invite/secret-tok", "/invite/redacted"},
+		{"/hooks/r/secret-hook", "/hooks/redacted"},
+		{"/hooks/email/secret-hook", "/hooks/redacted"},
+		{"/p/secret-page-tok", "/p/redacted"},
+		{"/p/secret-page-tok/share", "/p/redacted"},
+		{"/pages/secret-page-tok", "/pages/redacted"},
+		{"/pages/secret-page-tok/action/run", "/pages/redacted"},
+		{"/pages", "/pages"},
+		{"/agents/ag_1", "/agents/ag_1"},
+	}
+	for _, tc := range cases {
+		if got := requestLogPath(tc.in); got != tc.want {
+			t.Errorf("requestLogPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRequestLogJSONTraceAndErrorLevels(t *testing.T) {
+	var buf bytes.Buffer
+	s := &Server{}
+	s.SetLogger(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.LevelKey {
+				if l, ok := a.Value.Any().(slog.Level); ok && l >= LevelFatal {
+					return slog.String(slog.LevelKey, "FATAL")
+				}
+			}
+			return a
+		},
+	})))
+
+	const incomingTrace = "0123456789abcdef0123456789abcdef"
+	var seenTrace, seenSpan string
+	h := s.logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenTrace, seenSpan = TraceFromContext(r.Context())
+		switch r.URL.Path {
+		case "/boom":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("err"))
+		case "/panic":
+			panic("synthetic panic")
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+
+	// 4xx logs WARN with propagated traceparent.
+	req400 := httptest.NewRequest(http.MethodGet, "/bad", nil)
+	req400.Header.Set("traceparent", "00-"+incomingTrace+"-1111111111111111-01")
+	h.ServeHTTP(httptest.NewRecorder(), req400)
+	if seenTrace != incomingTrace || len(seenSpan) != 16 {
+		t.Fatalf("context trace = (%q, %q)", seenTrace, seenSpan)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("400 json: %v", err)
+	}
+	if rec["level"] != "WARN" || rec["trace_id"] != incomingTrace || rec["span_id"] != seenSpan {
+		t.Fatalf("400 rec = %v", rec)
+	}
+
+	// 5xx logs ERROR with HTTP5xxError exception fields.
+	buf.Reset()
+	req500 := httptest.NewRequest(http.MethodPost, "/boom", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req500)
+	rec = nil
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("500 json: %v", err)
+	}
+	if rec["level"] != "ERROR" || rec["exception.type"] != "HTTP5xxError" || rec["bytes"] != float64(3) {
+		t.Fatalf("500 rec = %v", rec)
+	}
+	if tid, _ := rec["trace_id"].(string); !validHexID(tid, 32) {
+		t.Fatalf("500 missing generated trace_id: %v", rec)
+	}
+
+	// Panic logs FATAL with stacktrace and re-panics.
+	buf.Reset()
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		reqPanic := httptest.NewRequest(http.MethodGet, "/panic", nil)
+		h.ServeHTTP(httptest.NewRecorder(), reqPanic)
+	}()
+	if recovered != "synthetic panic" {
+		t.Fatalf("recovered = %v, want synthetic panic", recovered)
+	}
+	rec = nil
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("panic json: %v", err)
+	}
+	if rec["level"] != "FATAL" || rec["msg"] != "http panic" || rec["exception.type"] != "panic" || rec["exception.message"] != "synthetic panic" {
+		t.Fatalf("panic rec = %v", rec)
+	}
+	if st, _ := rec["exception.stacktrace"].(string); !strings.Contains(st, "TestRequestLogJSONTraceAndErrorLevels") {
+		t.Fatalf("panic stacktrace missing caller: %q", st)
+	}
 }

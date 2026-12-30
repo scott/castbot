@@ -141,4 +141,6 @@ go run ./cmd/castbot serve
 | `CASTBOT_OAUTH_<ID>_CLIENT_ID` / `_CLIENT_SECRET` | Optional OAuth client pair for catalog connections (`GITHUB`, `DIGITALOCEAN`, `GOOGLE`, `SLACK`, `NOTION`, `LINEAR`, `TODOIST`, `SENTRY`, `CLOUDFLARE`) |
 | `CASTBOT_SMTP_HOST`, `_PORT`, `_USER`, `_PASS`, `_FROM`, `_TLS` | Optional instance SMTP settings for email notifications (`starttls`, `implicit`, or `none`) |
 | `CASTBOT_WHISPER_URL` | Optional local OpenAI-compatible Whisper endpoint URL (for example `http://127.0.0.1:8085`) used as a server-proxied fallback for composer voice dictation |
+| `CASTBOT_LOG_FORMAT` | Optional server log format on stderr: `text` (default) or `json` for structured JSON log shippers |
+| `CASTBOT_LOG_LEVEL` | Optional minimum server log level: `debug`, `info` (default), `warn`, or `error` |
 | `OLLAMA_BASE_URL` | Optional local Ollama server URL (for example `http://127.0.0.1:11434`) |

@@ -8,7 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"log"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1496,7 +1496,11 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 	buf := getRenderBuf()
 	defer putRenderBuf(buf)
 	if err := views.ExecuteTemplate(buf, name, p); err != nil {
-		log.Printf("render %s failed", name)
+		s.logger().Error("render failed",
+			"template", name,
+			"exception.type", "RenderError",
+			"exception.message", fmt.Sprintf("render %s failed", name),
+		)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return err
 	}
@@ -1532,7 +1536,13 @@ func mapStoreErr(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, store.ErrQuota):
 		writeText(w, http.StatusConflict, "Agent limit reached\n")
 	default:
-		log.Printf("store error on %s", r.URL.Path)
+		p := requestLogPath(r.URL.Path)
+		attrs := append(traceAttrs(r.Context()),
+			slog.String("path", p),
+			slog.String("exception.type", "StoreError"),
+			slog.String("exception.message", "store error on "+p),
+		)
+		slog.Default().LogAttrs(r.Context(), slog.LevelError, "store error", attrs...)
 		writeText(w, http.StatusInternalServerError, "Error\n")
 	}
 	return true
