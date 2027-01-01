@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +15,29 @@ import (
 )
 
 const describeTimeout = 20 * time.Second
+
+// describeError wraps errDescribeDown with safe diagnostic metadata for logging.
+// It never carries keys, tokens, or request/response bodies.
+type describeError struct {
+	reason string
+	model  string
+	status int
+}
+
+func (e *describeError) Error() string {
+	if e == nil {
+		return errDescribeDown.Error()
+	}
+	if e.status != 0 {
+		return fmt.Sprintf("%s: %s %d", errDescribeDown.Error(), e.reason, e.status)
+	}
+	if e.reason != "" {
+		return fmt.Sprintf("%s: %s", errDescribeDown.Error(), e.reason)
+	}
+	return errDescribeDown.Error()
+}
+
+func (e *describeError) Unwrap() error { return errDescribeDown }
 
 const describeSystem = `You turn one description of a new agent into a JSON object and nothing else.
 Fields:
@@ -38,10 +62,10 @@ func (d providerDescribe) Describe(ctx context.Context, text string) (Proposal, 
 	text, _ = redactSecrets(strings.TrimSpace(text))
 	endpoint, apiModel, key, ok := d.target()
 	if !ok || endpoint == "" || apiModel == "" || strings.TrimSpace(key) == "" {
-		return Proposal{}, errDescribeDown
+		return Proposal{}, &describeError{reason: "no_key"}
 	}
 	if err := ctx.Err(); err != nil {
-		return Proposal{}, errDescribeDown
+		return Proposal{}, &describeError{reason: "canceled", model: apiModel}
 	}
 	ctx, cancel := context.WithTimeout(ctx, describeTimeout)
 	defer cancel()
@@ -54,23 +78,32 @@ func (d providerDescribe) Describe(ctx context.Context, text string) (Proposal, 
 		ResponseFormat: describeFormat{Type: "json_object"},
 	})
 	if err != nil {
-		return Proposal{}, errDescribeDown
+		return Proposal{}, &describeError{reason: "encode", model: apiModel}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return Proposal{}, errDescribeDown
+		return Proposal{}, &describeError{reason: "request", model: apiModel}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
 	res, err := d.do(req)
 	if err != nil {
-		return Proposal{}, errDescribeDown
+		reason := "transport"
+		if ctx.Err() == context.DeadlineExceeded {
+			reason = "timeout"
+		} else if ctx.Err() == context.Canceled {
+			reason = "canceled"
+		}
+		return Proposal{}, &describeError{reason: reason, model: apiModel}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil || res.StatusCode < 200 || res.StatusCode >= 300 {
-		return Proposal{}, errDescribeDown
+	if err != nil {
+		return Proposal{}, &describeError{reason: "read", model: apiModel, status: res.StatusCode}
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return Proposal{}, &describeError{reason: "http", model: apiModel, status: res.StatusCode}
 	}
 	prop, ok := parseDescribe(raw)
 	if !ok {

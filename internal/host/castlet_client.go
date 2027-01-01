@@ -149,13 +149,20 @@ func (c *castletClient) Probe(ctx context.Context, endpoint, agentToken string) 
 }
 
 // probeRetry reports an edge status that can arrive before the guest is ready.
-// 502, 503, and 504 are the guest or the edge still coming up. 403 is
-// Cloudflare in front of a new machine address (error 1010). A status that
-// lasts until the deadline still fails the probe. Any other status fails
-// on the first response.
+// 404, 429, 500, 502, 503, 504, and Cloudflare 520-530 are transient edge or
+// origin startup states while the route or guest comes up. 403 is Cloudflare
+// in front of a new machine address (error 1010). A status that lasts until
+// the deadline still fails the probe. Any other status (such as 401) fails on
+// the first response so callers can decide whether to retry auth.
 func probeRetry(code int) bool {
+	if code >= 520 && code <= 530 {
+		return true
+	}
 	switch code {
 	case http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
 		http.StatusBadGateway,
 		http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout:

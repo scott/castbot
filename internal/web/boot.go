@@ -152,7 +152,7 @@ func (s *Server) settleGreetRun(job run.Job, status string) {
 
 func (s *Server) bootHealthy(ctx context.Context, userID, agentID string) bool {
 	vm, err := s.store.LiveVM(ctx, userID, agentID)
-	if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+	if err != nil || (vm.State != "running" && vm.State != "paused") || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
 		return false
 	}
 	if _, err := s.store.LatestBundle(ctx, userID, agentID); err != nil {
@@ -163,7 +163,7 @@ func (s *Server) bootHealthy(ctx context.Context, userID, agentID string) bool {
 		return false
 	}
 	for _, ev := range events {
-		if ev.Kind == store.EventGuestReady {
+		if ev.Kind == store.EventGuestReady || ev.Kind == store.EventReplaceSwitch {
 			return true
 		}
 	}
@@ -344,6 +344,9 @@ func (s *Server) bootCard(ctx context.Context, user store.User, agent store.Agen
 		view.TryAgain = true
 		view.Steps = s.bootSteps(agent, vm, vmErr, healthy, greeted != "", true)
 		return view
+	}
+	if !healthy && !failed && vmErr == nil && vm.State == "running" && vm.MicroVMID != "" && vm.MicroVMID != "pending" {
+		s.ensureBootProbe(ctx, user.ID, agent.ID)
 	}
 	view.Title = agent.Name + " is starting up"
 	view.Body = "Its own machine is getting ready. This usually takes under a minute."

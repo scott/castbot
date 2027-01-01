@@ -85,6 +85,7 @@ func (s *Server) postRollback(w http.ResponseWriter, r *http.Request) {
 			log.Printf("rollback finished agent %s class %s", agent.ID, replaceClass(err))
 		}
 		if !s.replacing(ctx, user.ID, agent.ID) {
+			s.maybeGreet(ctx, user.ID, agent.ID)
 			s.fireAfterRun(ctx, user.ID, agent.ID)
 		}
 	}()

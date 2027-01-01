@@ -260,6 +260,22 @@ func TestReplaceLockAndTokenBinding(t *testing.T) {
 	if err != nil || got != next {
 		t.Fatal("new token was not copied onto the live row")
 	}
+	afterEvents, err := st.ListVMEvents(ctx, owner.ID, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawSwitch, sawReady bool
+	for _, ev := range afterEvents {
+		if ev.AgentVMID == row.NewVMID && ev.Kind == EventReplaceSwitch {
+			sawSwitch = true
+		}
+		if ev.AgentVMID == row.NewVMID && ev.Kind == EventGuestReady {
+			sawReady = true
+		}
+	}
+	if !sawSwitch || !sawReady {
+		t.Fatalf("switch events missing: switch=%v ready=%v", sawSwitch, sawReady)
+	}
 }
 
 func TestReplacePrecheckLines(t *testing.T) {
