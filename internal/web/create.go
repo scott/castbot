@@ -709,7 +709,20 @@ func (s *Server) describeAgent(w http.ResponseWriter, r *http.Request) {
 	redacted, stripped := redactSecrets(raw)
 	prop, err := s.describer().Describe(r.Context(), redacted)
 	if err != nil {
-		s.logger().Info("describe", "user_id", user.ID, "ok", false, "fallback", true)
+		attrs := []any{"user_id", user.ID, "ok", false, "fallback", true}
+		var derr *describeError
+		if errors.As(err, &derr) {
+			if derr.reason != "" {
+				attrs = append(attrs, "reason", derr.reason)
+			}
+			if derr.model != "" {
+				attrs = append(attrs, "model", derr.model)
+			}
+			if derr.status != 0 {
+				attrs = append(attrs, "status", derr.status)
+			}
+		}
+		s.logger().Warn("describe", attrs...)
 	} else {
 		s.logger().Info("describe", "user_id", user.ID, "ok", true)
 	}

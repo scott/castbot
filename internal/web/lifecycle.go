@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -80,8 +81,80 @@ func (s *Server) kickProbe(userID, agentID string) {
 		if h == nil {
 			return
 		}
-		s.probeGuest(ctx, h, userID, agentID, vm, endpoint, token, time.Time{})
+		if s.probeGuest(ctx, h, userID, agentID, vm, endpoint, token, time.Time{}) {
+			s.maybeGreet(ctx, userID, agentID)
+		}
 	}()
+}
+
+// ensureBootProbe retries a guest health probe in the background when a live
+// running machine has credentials but has not recorded guest_ready yet.
+// Concurrent probes and rapid repeats are skipped so /boot polling stays cheap.
+func (s *Server) ensureBootProbe(ctx context.Context, userID, agentID string) {
+	vm, err := s.store.LiveVM(ctx, userID, agentID)
+	if err != nil || vm.State != "running" || vm.MicroVMID == "" || vm.MicroVMID == "pending" {
+		return
+	}
+	endpoint, token, err := s.store.VMCredentials(ctx, userID, agentID)
+	if err != nil || endpoint == "" || token == "" {
+		return
+	}
+	var h host.AgentHost
+	if vm.HostKind != "" {
+		h, _, _ = s.hostConfigFor(vm.HostKind)
+	} else {
+		h, _, _ = s.hostConfigForAgentID(ctx, userID, agentID)
+	}
+	if h == nil {
+		return
+	}
+	now := time.Now()
+	s.probeMu.Lock()
+	if s.probing[agentID] > 0 || now.Before(s.probeNext[agentID]) {
+		s.probeMu.Unlock()
+		return
+	}
+	if s.probing == nil {
+		s.probing = map[string]int{}
+	}
+	s.probing[agentID]++
+	s.probeMu.Unlock()
+
+	parent := s.base
+	if parent == nil {
+		parent = context.Background()
+	}
+	go func() {
+		defer s.endProbe(agentID)
+		pctx, cancel := context.WithTimeout(parent, 30*time.Second)
+		defer cancel()
+		if s.runProbeGuest(pctx, h, userID, agentID, vm, endpoint, token, time.Time{}) {
+			s.maybeGreet(pctx, userID, agentID)
+		}
+	}()
+}
+
+func (s *Server) beginProbe(agentID string) {
+	s.probeMu.Lock()
+	if s.probing == nil {
+		s.probing = map[string]int{}
+	}
+	s.probing[agentID]++
+	s.probeMu.Unlock()
+}
+
+func (s *Server) endProbe(agentID string) {
+	s.probeMu.Lock()
+	if s.probing[agentID] > 1 {
+		s.probing[agentID]--
+	} else {
+		delete(s.probing, agentID)
+	}
+	if s.probeNext == nil {
+		s.probeNext = map[string]time.Time{}
+	}
+	s.probeNext[agentID] = time.Now().Add(5 * time.Second)
+	s.probeMu.Unlock()
 }
 
 // waitRunningGuest polls until the live machine is running and has an agent token.
@@ -113,18 +186,25 @@ func (s *Server) waitRunningGuest(ctx context.Context, userID, agentID string, l
 // probeGuest records guest ready when health succeeds.
 // A 401 is retried. The guest installs the agent token after the bootstrap
 // response, and the edge probe does not retry 401 on its own. Any other
-// probe error stops. The chat stays on Starting until this records ready.
-func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agentID string, vm store.VM, endpoint, token string, started time.Time) {
+// probe error stops and is logged so boot failures are visible.
+func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agentID string, vm store.VM, endpoint, token string, started time.Time) bool {
 	if h == nil || endpoint == "" || token == "" {
-		return
+		return false
 	}
-	for attempt := 0; attempt < 8; attempt++ {
+	s.beginProbe(agentID)
+	defer s.endProbe(agentID)
+	return s.runProbeGuest(ctx, h, userID, agentID, vm, endpoint, token, started)
+}
+
+func (s *Server) runProbeGuest(ctx context.Context, h host.AgentHost, userID, agentID string, vm store.VM, endpoint, token string, started time.Time) bool {
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
 		if attempt > 0 {
-			timer := time.NewTimer(200 * time.Millisecond)
+			timer := time.NewTimer(250 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return
+				return false
 			case <-timer.C:
 			}
 		}
@@ -140,16 +220,49 @@ func (s *Server) probeGuest(ctx context.Context, h host.AgentHost, userID, agent
 				d = 0
 			}
 			s.noteGuestReady(ctx, userID, agentID, vm.MicroVMID, d)
-			return
+			return true
 		}
+		lastErr = err
 		if ctx.Err() != nil || !probeUnauthorized(err) {
-			return
+			break
 		}
 	}
+	if lastErr != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		s.logger().Warn("guest probe failed",
+			"agent_id", agentID,
+			"vm_id", vm.ID,
+			"microvm_id", vm.MicroVMID,
+			"reason", probeErrReason(lastErr),
+		)
+	}
+	return false
 }
 
 func probeUnauthorized(err error) bool {
 	return err != nil && err.Error() == "probe status 401"
+}
+
+func probeErrReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "probe status ") {
+		return "status_" + strings.TrimSpace(strings.TrimPrefix(msg, "probe status "))
+	}
+	if strings.HasPrefix(msg, "probe ") {
+		return strings.ReplaceAll(strings.TrimSpace(strings.TrimPrefix(msg, "probe ")), " ", "_")
+	}
+	if strings.Contains(msg, "invalid") {
+		return "invalid_endpoint"
+	}
+	return "edge"
 }
 
 func (s *Server) noteVM(ctx context.Context, userID, agentID, microID, kind string, d time.Duration) {

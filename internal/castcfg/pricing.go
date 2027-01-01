@@ -88,6 +88,7 @@ var modelRates = []rateEntry{
 	{prefix: "deepseek-v4.1-flash", rate: ModelRate{InputPer1M: 200_000, CacheReadPer1M: 50_000, OutputPer1M: 800_000}},
 
 	// MiniMax
+	{prefix: "minimax-m3.1-flash", rate: ModelRate{InputPer1M: 150_000, CacheReadPer1M: 15_000, OutputPer1M: 600_000}},
 	{prefix: "minimax-m2.5", rate: ModelRate{InputPer1M: 300_000, CacheReadPer1M: 30_000, OutputPer1M: 1_200_000}},
 	{prefix: "minimax-m2", rate: ModelRate{InputPer1M: 300_000, CacheReadPer1M: 30_000, OutputPer1M: 1_200_000}},
 

@@ -1,10 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -210,6 +212,43 @@ func TestGreetWaitingWording(t *testing.T) {
 	plain := greetCopy("Alex", "Scout", "Check links.", "", []string{"Start with the pricing page."})
 	if !strings.Contains(plain, "pricing page") || strings.Contains(strings.ToLower(plain), "start with start with") {
 		t.Fatal(plain)
+	}
+}
+
+func TestDescribeLogsStructuredFailureReason(t *testing.T) {
+	h := newHarness(t)
+	var logBuf bytes.Buffer
+	h.srv.SetLogger(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	_, secret := h.account("desc-log@example.com", "Alex Rivera", "correct-horse-1")
+	ip := "203.0.113.231:9"
+	h.login("desc-log@example.com", "correct-horse-1", secret, ip, false)
+
+	// HTTP 502 from upstream should log WARN with reason=http, status=502, model, and no body/secret.
+	token := strings.Join([]string{"sk", "demo", "SECRET", "9999"}, "-")
+	model := defaultModelID()
+	inf, ok := castcfg.InferenceFor(model)
+	if !ok || inf.EnvVar == "" {
+		t.Fatal("default model")
+	}
+	clearDescribeKeys(t)
+	t.Setenv(castcfg.ProviderKeyEnv(inf.Key), token)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream body "+token, http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	h.srv.SetDescribe(providerDescribe{client: srv.Client(), base: srv.URL})
+
+	code, _, _ := h.do(http.MethodPost, "/new-agent/describe", h.form(urlValues("Check example-org/docs for broken links every morning.")), ip, nil)
+	if code != http.StatusSeeOther {
+		t.Fatalf("describe %d", code)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, `"level":"WARN"`) || !strings.Contains(logged, `"msg":"describe"`) || !strings.Contains(logged, `"reason":"http"`) || !strings.Contains(logged, `"status":502`) {
+		t.Fatalf("unexpected describe log: %s", logged)
+	}
+	if strings.Contains(logged, token) || strings.Contains(logged, "upstream body") {
+		t.Fatalf("describe log leaked sensitive content: %s", logged)
 	}
 }
 

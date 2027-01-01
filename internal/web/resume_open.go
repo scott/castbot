@@ -95,6 +95,7 @@ func (s *Server) wakeLocked(ctx context.Context, userID, agentID string, onlyPau
 			s.noteVM(ctx, userID, agentID, vm.MicroVMID, store.EventWakeReady, time.Since(actionAt))
 		}
 	}
+	s.maybeGreet(ctx, userID, agentID)
 	s.fireAfterRun(ctx, userID, agentID)
 	if err := s.runReload(ctx, userID, agentID); err != nil {
 		out.Code = http.StatusBadGateway

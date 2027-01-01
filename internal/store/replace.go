@@ -700,6 +700,11 @@ VALUES (?, ?, ?, ?, ?, ?, 0)`,
 		row.NewVMID, row.WorkspaceID, userID, row.AgentID, EventReplaceSwitch, stamp); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO vm_events(agent_vm_id, workspace_id, user_id, agent_id, kind, at, duration_ms)
+VALUES (?, ?, ?, ?, ?, ?, 0)`,
+		row.NewVMID, row.WorkspaceID, userID, row.AgentID, EventGuestReady, stamp); err != nil {
+		return err
+	}
 	var size string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(size, '') FROM agents WHERE id = ? AND user_id = ? AND deleted_at IS NULL`, row.AgentID, userID).Scan(&size); err != nil {
 		return err

@@ -76,6 +76,20 @@ func TestEstimateModelCostMicroMath(t *testing.T) {
 		t.Fatalf("anthropic cost = %d, want 22050000", got)
 	}
 
+	// MiniMax M3.1-Flash: $0.15/1M input, $0.015/1M cache read, $0.60/1M output.
+	// 1M input + 10M cache read + 500k output = $0.15 + $0.15 + $0.30 = $0.60 = 600,000 micro.
+	if rate, ok := ModelRateFor("digitalocean/minimax-m3.1-flash"); !ok || rate.InputPer1M != 150_000 || rate.CacheReadPer1M != 15_000 || rate.OutputPer1M != 600_000 {
+		t.Fatalf("minimax-m3.1-flash rate ok=%v rate=%+v", ok, rate)
+	}
+	got = EstimateModelCostMicro("digitalocean/minimax-m3.1-flash", TokenUsage{
+		InputTokens:     1_000_000,
+		CacheReadTokens: 10_000_000,
+		OutputTokens:    500_000,
+	})
+	if got != 600_000 {
+		t.Fatalf("minimax-m3.1-flash cost = %d, want 600000", got)
+	}
+
 	// Negative token counts clamp to 0.
 	got = EstimateModelCostMicro("openai-api/gpt-4o", TokenUsage{InputTokens: -10, OutputTokens: -5})
 	if got != 0 {

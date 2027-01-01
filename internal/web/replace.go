@@ -636,6 +636,7 @@ func (s *Server) launchReplace(w http.ResponseWriter, r *http.Request, upgrade s
 			log.Printf("replace finished agent %s class %s", agent.ID, replaceClass(err))
 		}
 		if !s.replacing(ctx, user.ID, agent.ID) {
+			s.maybeGreet(ctx, user.ID, agent.ID)
 			s.fireAfterRun(ctx, user.ID, agent.ID)
 		}
 	}()

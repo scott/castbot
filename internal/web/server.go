@@ -166,6 +166,9 @@ type Server struct {
 	bootFor          time.Duration
 	greetMu          sync.Mutex
 	greetRuns        map[string]struct{}
+	probeMu          sync.Mutex
+	probing          map[string]int
+	probeNext        map[string]time.Time
 
 	statusMu   sync.Mutex
 	statusWant map[string]statusJob

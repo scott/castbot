@@ -186,6 +186,27 @@ func TestProbeRetriesForbiddenThenReady(t *testing.T) {
 	}
 }
 
+func TestProbeRetriesTransientEdgeStatuses(t *testing.T) {
+	codes := []int{http.StatusNotFound, http.StatusInternalServerError, 521, 530, http.StatusTooManyRequests, http.StatusOK}
+	var hits int
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		code := codes[len(codes)-1]
+		if hits < len(codes) {
+			code = codes[hits]
+		}
+		hits++
+		w.WriteHeader(code)
+	}))
+	t.Cleanup(edge.Close)
+	m := newTestClient(t, newScriptAPI(t, ""), "machine-token-for-tests")
+	if err := m.Probe(context.Background(), edge.URL, "agent-token"); err != nil {
+		t.Fatal(err)
+	}
+	if hits != len(codes) {
+		t.Fatalf("hits %d, want %d", hits, len(codes))
+	}
+}
+
 func TestProbeStopsOnUnauthorized(t *testing.T) {
 	var hits int
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
